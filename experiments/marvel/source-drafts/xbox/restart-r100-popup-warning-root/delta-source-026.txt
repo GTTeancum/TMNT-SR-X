@@ -1,0 +1,4406 @@
+
+
+===== SOURCE egr-stage/source/player.c BYTE 367644 =====
+KICK:    return "SuperFlyingKick";
+	case PLAYER_STATE_SHOULDER_BASH:        return "ShoulderBashAttack";
+	case PLAYER_STATE_HEAVY_SWING_CHARGING: return "HeavySwingCharging";
+	case PLAYER_STATE_HEAVY_SWING:          return "HeavySwingAttack";
+	case PLAYER_STATE_HEAVY_SWING_SECOND:   return "HeavySwingSecondAttack";
+	case PLAYER_STATE_DIVE_KICK:            return "DiveKick";
+	case PLAYER_STATE_RISING_KICK:          return "RisingKick";
+	case PLAYER_STATE_GRAB:                 return "Grab";
+	case PLAYER_STATE_GRAB_ABORT:           return "GrabAbort";
+	case PLAYER_STATE_THROW:                return "Throw";
+	case PLAYER_STATE_SLAM:                 return "Slam";
+	case PLAYER_STATE_TOSS:                 return "Toss";
+	case PLAYER_STATE_SUPLEX:               return "Suplex";
+	case PLAYER_STATE_HURT:                 return "Hurt";
+	case PLAYER_STATE_KNOCKDOWN_FALL:       return "KnockdownFall";
+	case PLAYER_STATE_GRAB_REACTION:        return "GrabReaction";
+	case PLAYER_STATE_GET_UP:               return "GetUp";
+	case PLAYER_STATE_ROLL:                 return "Roll";
+	case PLAYER_STATE_KO:                   return "KO";
+	case PLAYER_STATE_KO_BNO:               return "KO_BNO";
+	case PLAYER_STATE_CHEER_UP:             return "CheerUp";
+	case PLAYER_STATE_CHEERED_UP:           return "CheeredUp";
+	case PLAYER_STATE_CHEERED_UP_NO_EFFECT: return "CheeredUpNoEffect";
+	case PLAYER_STATE_REVIVE:               return "Revive";
+	case PLAYER_STATE_REVIVE_RECOVERY:      return "ReviveRecovery";
+	case PLAYER_STATE_REVIVE_REACTION:      return "ReviveReaction";
+	case PLAYER_STATE_CUTSCENE:             return "Cutscene";
+	case PLAYER_STATE_LEVEL_CELEBRATION:    return "LevelCelebration";
+	case PLAYER_STATE_HOWTOPLAY_HOP:        return "HowToPlayHop";
+	case PLAYER_STATE_HOWTOPLAY_DRAMATIC_PAUSE: return "HowToPlayDramaticPause";
+	case PLAYER_STATE_BACKFLIP:             return "Backflip";
+	case PLAYER_STATE_FLYING_KICK:          return "FlyingKick";
+	case PLAYER_STATE_FLYING_GUILLOTINE:    return "FlyingGuillotine";
+	case PLAYER_STATE_SOMERSAULT:           return "SomersaultAttack";
+	case PLAYER_STATE_ROUND_OFF:            return "RoundOff";
+	case PLAYER_STATE_SLIDING_KICK:         return "SlidingKick";
+	case PLAYER_STATE_WHIRLWIND_ATTACK:     return "WhirlwindAttack";
+	case PLAYER_STATE_LASSO_GRAB_REACTION:  return "LassoGrabReaction";
+	case PLAYER_STATE_WHIP_GRAB_REACTION:   return "WhipGrabReaction";
+	case PLAYER_STATE_BURNT_REACTION:       return "BurntReaction";
+	case PLAYER_STATE_FROZEN_REACTION:      return "FrozenReaction";
+	case PLAYER_STATE_TELEPORT_RANDOM:      return "TeleportRandom";
+	case PLAYER_STATE_ELECTROCUTED_REACTION: return "ElectrocutedReaction";
+	case PLAYER_STATE_DIZZY:                return "Dizzy";
+	case PLAYER_STATE_SQUISHED:             return "Squished";
+	case PLAYER_STATE_FALL_IN_HOLE:         return "FallInHole";
+	case PLAYER_STATE_WAIT_FOR_GAME_LOAD:   return "WaitForGameToLoad";
+	case PLAYER_STATE_WALL_JUMP:            return "WallJumpTransition";
+	default:                                return "?";
+	}
+}
+
+// ---- Survival ----
+
+void (*gSurvivalCrystalHook)(Player* p, int dimension);
+
+void playerSetupPushback(Player* p)
+{
+	float k = gSurvival && gSurvival->info->modifierBouncingEnemies ? gSurvival->data->bouncingEnemiesPushbackFactor : 1.0f;
+	p->c.pbSpeedFactor = p->cls.pushbackSpeedFactor * k;
+}
+
+void playerRemoveFromScene(Player* p, Scene* s)
+{
+	sceneSetActive(s, &p->c.obj, false);
+	sceneRemovePlayer(s, p);
+}
+
+
+void playerSurvivalFullHeal(Player* p) { p->c.hp = p->c.maxHP; }
+
+void playerHeal(Player* p, int amount)
+{
+	int hp = p->c.hp + amount;
+	p->c.hp = hp < p->c.maxHP ? hp : p->c.maxHP;
+}
+
+void playerSetHP(Player* p, int hp) { p->c.hp = hp < p->c.maxHP ? hp : p->c.maxHP; }
+
+void playerSpawnHealFX(Player* p)
+{
+	const Character* c = &p->c;
+	const TanmFrame* f = &c->anim.set->frames[animatorFrame(&c->anim)];
+	FX* fx = fxSpawn(c->scene, gSettings.healFXPath, (Vec3){ c->obj.pos.x, c->obj.pos.y + 0.1f, c->obj.pos.z + (float)(f->rectH / 2) });
+	if (fx)
+		fxSetLink(fx, (SceneObject*)&p->c.obj);
+}
+
+void playerStartPerk(Player* p, int perk)
+{
+#ifdef SURVIVAL_DEBUG
+	extern int gSurvivalDebugFrame;
+	if (getenv("SCNPERK"))
+		printf("  f%d start perk %d (effects %d, state %d)\n", gSurvivalDebugFrame, perk, p->statusEffectCount, p->c.state);
+#endif
+	playerAddStatusEffect(p, perk, false, 0);
+	switch (perk) {
+	case PLAYER_STATUS_VAMPIRE:
+		p->vampireHPLossTimer = 1.0f / gSurvival->data->vampireHPLossPerSec;
+		break;
+	case PLAYER_STATUS_ULTRA_RAD:
+		scenePlaySound(S(p), "VO\\RadicalModeActivate");
+		onRadicalModeStarted(p);
+		break;
+	case PLAYER_STATUS_RUSH:
+		computeMovementSpeedMultiplier(p);
+		break;
+	}
+}
+
+void playerStopPerk(Player* p, int perk)
+{
+	switch (perk) {
+	case PLAYER_STATUS_ULTRA_RAD:
+		p->radicalModeTimer = 0.0001f;
+		break;
+	case PLAYER_STATUS_RUSH:
+		p->movementSpeedMultiplier = 1;
+		break;
+	}
+	removeStatusEffect(p, perk);
+}
+
+bool playerIsInStateKO(const Player* p) { return p->c.state == PLAYER_STATE_KO || p->c.state == PLAYER_STATE_KO_BNO; }
+bool playerIsInStateKO_BNO(const Player* p) { return p->c.state == PLAYER_STATE_KO_BNO; }
+void playerReviveReaction(Player* p, bool instant) { (void)p; (void)instant; }
+bool playerIsActivePlayerObject(const Player* p) { return p->c.obj.active && p->c.obj.index >= 0; }
+
+void playerRequestSuckedInSurvivalPortal(Player* p, struct SurvivalPortal* portal)
+{
+	// CanBeSuckedInSurvivalPortal: in control, not KO
+	if (!portal || !playerHasControl(p) || playerIsInStateKO(p))
+		return;
+	Vec3 sp = survivalPortalSpawnPosition(portal);
+	p->portalSuckEnd = (Vec3){ sp.x, sp.y + 16, 0 };
+	p->portalSucker = portal;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_SUCKED_IN_SURVIVAL_PORTAL);
+}
+
+static float splineAxis(float v1, float v2, float v3, float v4, float amount) // (Vector3.CatmullRom)
+{
+	double sq = (double)(amount * amount);
+	double cu = sq * (double)amount;
+	return (float)(0.5 * (2.0 * (double)v2 + (double)((v3 - v1) * amount) +
+	                      (2.0 * (double)v1 - 5.0 * (double)v2 + 4.0 * (double)v3 - (double)v4) * sq +
+	                      (3.0 * (double)v2 - (double)v1 - 3.0 * (double)v3 + (double)v4) * cu));
+}
+
+static void suckTweenTick(Player* p, float dt) // (SplinePositionTween.Tick)
+{
+	p->portalSuckTimer += dt;
+	float t = p->portalSuckDuration != 0 ? p->portalSuckTimer / p->portalSuckDuration : 1;
+	p->portalSuckProgress = t < 0 ? 0 : t > 1 ? 1 : t;
+	Vec3 c = p->portalSuckControl, s0 = p->portalSuckStart, e = p->portalSuckEnd;
+	p->portalSuckPos = (Vec3){ splineAxis(c.x, s0.x, e.x, c.x, p->portalSuckProgress),
+	                           splineAxis(c.y, s0.y, e.y, c.y, p->portalSuckProgress),
+	                           splineAxis(c.z, s0.z, e.z, c.z, p->portalSuckProgress) };
+}
+
+extern const FlashAnim gFlashSuckInSurvivalPortal, gFlashSpitOutSurvivalPortal;
+
+// Player.StateTeleportRandom (the Trickster perk's taunt): out ("Teleport"), then in again ("Teleport" reversed) at the
+// furthest of 20 random spots on screen with ground under it (or where it was)
+static void stateTeleportRandom(Ctx* c, int step, float dt)
+{
+	(void)dt;
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		playAnimation(p, "Teleport", false, 1);
+		ch->canBeHurt = false;
+		break;
+	case STEP_TICK:
+		if (!ch->anim.finished)
+			break;
+		if (!ch->anim.reversed && animIs(p, "Teleport")) {
+			Vec3 position = ch->obj.pos;
+			float best = -FLT_MAX;
+			const BodyBox b = ch->box;
+			int left = b.w + (int)s->camera->x, top = b.h + (int)s->camera->y; // (offset by the camera's Position2D.ToPoint)
+			int width = (int)((float)CAMERA_FRAME_W - (float)(b.w * 2)), height = (int)((float)CAMERA_FRAME_H - (float)(b.h * 2));
+			for (int i = 0; i < 20; i++) {
+				float rx = (float)sceneRandomInt(s, "Player.StateTeleportRandom", left, left + width); // (Rectangle.GetRandom)
+				float ry = (float)sceneRandomInt(s, "Player.StateTeleportRandom", top, top + height);
+				uint16_t flags;
+				bool empty;
+				int16_t h = findFloor(c->map, b, rx, ry, &flags, &empty);
+				if ((flags & (s->allowSpawningOverPits ? TSTG_HM_FLOOR | TSTG_HM_PIT : TSTG_HM_FLOOR)) && h < 32767) {
+					float dx = rx - ch->obj.pos.x, dy = ry - ch->obj.pos.y;
+					float d = dx * dx + dy * dy;
+					if (d > best) {
+						position = (Vec3){ rx, ry, (float)h };
+						best = d;
+					}
+				}
+			}
+			ch->obj.pos = position;
+			sceneInvalidate(s, &ch->obj);
+			playAnimation(p, "Teleport", false, 1);
+			animatorPlayReversed(&ch->anim);
+		} else {
+			changeState(c, PLAYER_STATE_IDLE);
+		}
+		break;
+	case STEP_DESTRUCTOR:
+		ch->canBeHurt = true;
+		break;
+	}
+}
+
+static void stateSuckedInSurvivalPortal(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	Scene* s = S(p);
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		p->portalSuckStart = ch->obj.pos;
+		p->portalSuckControl = (Vec3){ p->portalSuckEnd.x, p->portalSuckEnd.y, p->portalSuckEnd.z - gSurvival->data->rewardPortalSuckInIntensity };
+		p->portalSuckTimer = 0;
+		p->portalSuckDuration = gSurvival->data->rewardPortalSuckInDuration;
+		suckTweenTick(p, 0);
+		playAnimation(p, "JumpRoll", false, 1);
+		charSetBodyEnabled(ch, s, false);
+		sceneInvalidate(s, &ch->obj);
+		ch->accel = (Vec3){ 0, 0, charGravityAccel(&p->c) };
+		ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		ch->speed = ch->maxSpeed;
+		ch->canBeHurt = false;
+		ch->localTimer = gSurvival->data->rewardPortalSuckInDuration;
+		break;
+	case STEP_TICK: {
+		suckTweenTick(p, dt);
+		ch->obj.pos = p->portalSuckPos;
+		float before = ch->localTimer;
+		ch->localTimer -= dt;
+		if (before > 0.1f && ch->localTimer <= 0.1f)
+			charStartTintedFlash(ch, &gFlashSuckInSurvivalPortal, FLASH_PLAY_ONCE);
+		if (p->portalSuckProgress >= 1 && ch->visible) {
+			p->portalSuckTimer = p->portalSuckDuration; // (Stop)
+			if (p->portalSucker)
+				survivalPortalFlash(p->portalSucker);
+			ch->visible = false;
+			ch->shadowVisible = false; // (ToggleShadow(false))
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		p->portalSuckTimer = p->portalSuckDuration;
+		p->portalSucker = NULL;
+		charSetBodyEnabled(ch, s, true);
+		sceneInvalidate(s, &ch->obj);
+		ch->canBeHurt = true;
+		break;
+	}
+}
+
+void playerStartSpitOutFlash(Player* p) { charStartTintedFlash(&p->c, &gFlashSpitOutSurvivalPortal, FLASH_PLAY_ONCE); }
+
+// Character.PlayOverlayAnimation for the game over's lightmote (its overlay animator: the player's own set)
+static void lightmotePlay(Player* p, const char* name)
+{
+	if (p->lightmote.set != p->c.anim.set)
+		animatorInit(&p->lightmote, p->c.anim.set);
+	int a = animFind(p->lightmote.set, name);
+	if (a >= 0) {
+		animatorSetAnim(&p->lightmote, a);
+		animatorReplay(&p->lightmote);
+		p->lightmote.visible = true;
+	}
+}
+
+void playerStartSurvivalGameOver(Player* p)
+{
+	p->hudSpawnIDShowTimer = 4;
+	animatorStop(&p->c.anim); // (StopAnimation)
+	lightmotePlay(p, "LightmoteStart");
+	charResetSpeed(&p->c);
+	p->lightmotePos = p->c.obj.pos;
+	p->lightmoteSpeed = (Vec3){ 0, 0, 0 };
+	p->survivalGameOverActive = true;
+	scenePlaySound(S(p), "SurvivalGameOver_EnergyBall");
+	p->lightmoteFailsafeTimer = 2;
+}
+
+#define PI_D 3.14159265358979323846 // (Math.PI)
+// ParisMath's Vector2.Angle (in [0, 2pi)) and AngleBetween (b's less a's, each normalized; zero for a zero one)
+static float vec2Angle(float x, float y)
+{
+	float num = (float)atan2((double)y, (double)x);
+	if (fabsf(num - (float)PI_D * 2.0f) < 1.401298e-45f)
+		num = 0;
+	if (num < 0)
+		num = (float)PI_D * 2.0f + num;
+	return num;
+}
+
+static float vec2AngleBetween(float ax, float ay, float bx, float by)
+{
+	if ((ax == 0 && ay == 0) || (bx == 0 && by == 0))
+		return 0;
+	float ia = 1.0f / (float)sqrt((double)(ax * ax + ay * ay)), ib = 1.0f / (float)sqrt((double)(bx * bx + by * by));
+	float num = vec2Angle(bx * ib, by * ib) - vec2Angle(ax * ia, ay * ia);
+	if (num > (float)PI_D)
+		num -= (float)PI_D * 2.0f;
+	else if (num < -(float)PI_D)
+		num += (float)PI_D * 2.0f;
+	return num;
+}
+
+// Vector3.NormalizedOrZero (Normalize: times one over its length)
+static Vec3 vec3NormalizedOrZero(Vec3 v)
+{
+	if (v.x == 0 && v.y == 0 && v.z == 0)
+		return v;
+	float f = 1.0f / (float)sqrt((double)(v.x * v.x + v.y * v.y + v.z * v.z));
+	return (Vec3){ v.x * f, v.y * f, v.z * f };
+}
+
+bool playerUpdateSurvivalGameOver(Player* p, float dt, struct SurvivalPortal* portal, Vec3 portalPos)
+{
+	p->lightmoteFailsafeTimer -= dt;
+	Animator* ov = &p->lightmote;
+#ifdef SURVIVAL_DEBUG
+	extern int gSurvivalDebugFrame;
+	if (getenv("SCNMOTE"))
+		printf("  f%d mote set %d vis %d anim %s fin %d pos (%.3f %.3f %.3f)\n", gSurvivalDebugFrame, ov->set != NULL, ov->visible,
+		       ov->set ? animatorName(ov) : "-", ov->finished, p->lightmotePos.x, p->lightmotePos.y, p->lightmotePos.z);
+#endif
+	if (!ov->set || !ov->visible)
+		return false;
+	const char* name = animatorName(ov);
+	if (ov->finished && name && !strcmp(name, "LightmoteStart")) {
+		lightmotePlay(p, "LightmoteLoop");
+		p->lightmoteSpeed = (Vec3){ 0, 0, 55 };
+		SceneObject* fx = gSurvival ? sceneSpawnPooled(S(p), gSurvival->data->lightmoteTrailPool, p->lightmotePos) : NULL;
+		p->lightmoteFX = fx && fx->kind == OBJ_PARTICLEFX ? (ParticleFX*)fx : NULL;
+	} else if (name && !strcmp(name, "LightmoteLoop")) {
+		Vec3 d = vec3NormalizedOrZero((Vec3){ portalPos.x - p->lightmotePos.x, portalPos.y - p->lightmotePos.y,
+		                                      portalPos.z - p->lightmotePos.z });
+		d = (Vec3){ d.x * 0.5f, d.y * 0.5f, d.z * 0.5f };
+		Vec3 sn = vec3NormalizedOrZero(p->lightmoteSpeed);
+		float angle = vec2AngleBetween(d.x, d.y, sn.x, sn.y);
+		p->lightmoteSpeed.x += d.x * 20;
+		p->lightmoteSpeed.y += d.y * 20;
+		p->lightmoteSpeed.z += d.z * 20;
+		if (fabsf(angle) > (float)PI_D * 9.0f / 10.0f || p->lightmoteFailsafeTimer <= 0) {
+			if (portal)
+				survivalPortalFlash(portal);
+			playerStopSurvivalGameOver(p);
+			return false;
+		}
+	}
+	p->lightmotePos.x += p->lightmoteSpeed.x * dt;
+	p->lightmotePos.y += p->lightmoteSpeed.y * dt;
+	p->lightmotePos.z += p->lightmoteSpeed.z * dt;
+	if (p->lightmoteFX) { // (its trail goes with it)
+		p->lightmoteFX->obj.pos = p->lightmotePos;
+		sceneInvalidate(S(p), &p->lightmoteFX->obj);
+	}
+	return true;
+}
+
+void playerStopSurvivalGameOver(Player* p)
+{
+	if (p->lightmote.set)
+		animatorStop(&p->lightmote); // (its overlay animator: Stop)
+	p->c.shadowVisible = false;
+	if (p->lightmoteFX)
+		particleFXStopEmitters(p->lightmoteFX);
+	p->lightmoteFX = NULL;
+}
+
+bool playerIsSurvivalGameOverActive(const Player* p) { return p->survivalGameOverActive; }
+
+void playerAddSurvivalCrystal(Player* p, int dimension)
+{
+	if (gSurvivalCrystalHook)
+		gSurvivalCrystalHook(p, dimension);
+}
+
+#include "mutation.inl"
+
+static float curWalkSpeed(const Player* p) { return mutApplied(p) ? mutWalkSpeed(p) : p->chr->walkSpeed * p->movementSpeedMultiplier; }
+static float curRunSpeed(const Player* p) { return mutApplied(p) ? mutRunSpeed(p) : p->chr->runSpeed * p->movementSpeedMultiplier; }
+static Vec2 curWalkAccel(const Player* p)
+{
+	if (mutApplied(p))
+		return (Vec2){ p->mutation.info->walkAcceleration, p->mutation.info->walkAcceleration };
+	return (Vec2){ p->chr->walkAcceleration[0], p->chr->walkAcceleration[1] };
+}
+
+// Player.NP / NinjaPowerStackCount getters: mutated, the special's recharge (rounded, to even) and whether it's full
+int playerNP(const Player* p)
+{
+	if (!mutApplied(p))
+		return p->np;
+	double v = rint((double)p->mutation.specialRechargeTimer);
+	return (int)(v < 0 ? 0 : v > gSettings.maxNP ? gSettings.maxNP : v);
+}
+
+int playerNinjaPowerStackCount(const Player* p)
+{
+	if (!mutApplied(p))
+		return p->ninjaPowerStacks;
+	return playerNP(p) < gSettings.maxNP ? 0 : 1;
+}
+
+// Player.DiveKickGravity / SuperDiveKickGravity / FlyingGuillotineGravityAcceleration / RisingKickVerticalAcceleration:
+// survival's low gravity has its own
+static float playerDiveKickGravity(const Player* p) { return gLowGravity.active ? gSurvival->data->lowGravityDiveKick : p->chr->diveKickGravity; }
+static float playerSuperDiveKickGravity(const Player* p)
+{
+	(void)p;
+	return gLowGravity.active ? gSurvival->data->lowGravitySuperDiveKick : gSettings.superDiveKickGravity;
+}
+static float playerFlyingGuillotineGravity(const Player* p)
+{
+	return gLowGravity.active ? gSurvival->data->lowGravityFlyingGuillotine : p->chr->flyingGuillotineGravityAcceleration;
+}
+static float playerRisingKickAccel(const Player* p)
+{
+	return gLowGravity.active ? gSurvival->data->lowGravityRisingKick : p->chr->risingKickVerticalAcceleration;
+}
+
+
+===== SOURCE egr-stage/source/player.h BYTE 0 =====
+// The player character: a port of the game's Player (with its Character, Actor2d and RigidBody
+// behaviour): standing, walking, sprinting, jumping, falling and landing; attacks (combo openers, heavy
+// swings, jump attacks, rising kick, shoulder bash, sliding kick, flying kick) and dodges (backflip,
+// round-off, Mondo's air dodge); and each character's differences (Usagi's double jump and aerial
+// combo, Mondo's skateboard and wall jump). Attacks don't hit anything yet: there are no enemies, so,
+// as in the game without a hit, combos don't continue past their first attack. Specials, taunts and
+// grabs aren't ported yet.
+//
+// Pure C with no 3DS dependencies; tools/player_test checks it against traces of the original game.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "animdata.h"
+#include "camera.h"
+#include "character_format.h"
+#include "character.h"
+#include "combatring.h"
+#include "physics.h"
+#include "scene.h"
+
+// The game's FSM state numbers for the states ported so far.
+enum {
+	PLAYER_STATE_IDLE                     = 0,
+	PLAYER_STATE_WALK                     = 1,
+	PLAYER_STATE_SPRINT                   = 2,
+	PLAYER_STATE_JUMP                     = 3,
+	PLAYER_STATE_FALL                     = 4,
+	PLAYER_STATE_LAND                     = 5,
+	PLAYER_STATE_STATIONARY_ATTACK        = 6,  // ...7-9 continue the combo, 10 is its finisher
+	PLAYER_STATE_STATIONARY_ATTACK_FINISHER = 10,
+	PLAYER_STATE_MOVING_ATTACK            = 11, // ...12-14, 15 finisher
+	PLAYER_STATE_MOVING_ATTACK_FINISHER   = 15,
+	PLAYER_STATE_AERIAL_ATTACK            = 16, // ...17-18, 19 finisher (double jumpers)
+	PLAYER_STATE_AERIAL_ATTACK_FINISHER   = 19,
+	PLAYER_STATE_BACK_KICK                = 20,
+	PLAYER_STATE_SPECIAL_ATTACK           = 22,
+	PLAYER_STATE_SHOULDER_BASH            = 23,
+	PLAYER_STATE_HEAVY_SWING_CHARGING     = 24,
+	PLAYER_STATE_HEAVY_SWING              = 25,
+	PLAYER_STATE_HEAVY_SWING_SECOND       = 26,
+	PLAYER_STATE_DIVE_KICK                = 27,
+	PLAYER_STATE_SUPER_DIVE_KICK          = 28,
+	PLAYER_STATE_RISING_KICK              = 29,
+	PLAYER_STATE_WHIRLWIND_ATTACK         = 30,
+	PLAYER_STATE_GRAB                     = 31,
+	PLAYER_STATE_GRAB_ABORT               = 32,
+	PLAYER_STATE_THROW                    = 33,
+	PLAYER_STATE_SLAM                     = 34,
+	PLAYER_STATE_TOSS                     = 35,
+	PLAYER_STATE_SUPLEX                   = 36,
+	PLAYER_STATE_HURT                     = 37,
+	PLAYER_STATE_KNOCKDOWN_FALL           = 38,
+	PLAYER_STATE_GRAB_REACTION            = 40,
+	PLAYER_STATE_DIZZY                    = 39,
+	PLAYER_STATE_LASSO_GRAB_REACTION      = 41,
+	PLAYER_STATE_WHIP_GRAB_REACTION       = 42,
+	PLAYER_STATE_SMALL_BITE_GRAB_REACTION = 43,
+	PLAYER_STATE_BIG_BITE_GRAB_REACTION   = 44,
+	PLAYER_STATE_PIZZA_MONSTER_BITE_GRAB_REACTION = 45,
+	PLAYER_STATE_RAT_KING_GRAB_REACTION   = 46,
+	PLAYER_STATE_RAT_KING_GRAB_REACTION_END = 47,
+	PLAYER_STATE_SUPER_SHREDDER_GRAB_REACTION = 48,
+	PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION = 49,
+	PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION_END = 50,
+	PLAYER_STATE_THROWN                   = 51,
+	PLAYER_STATE_FROZEN_REACTION          = 75,
+	PLAYER_STATE_BURNT_REACTION           = 76,
+	PLAYER_STATE_ELECTROCUTED_REACTION    = 77,
+	PLAYER_STATE_SQUISHED                 = 81,
+	PLAYER_STATE_FALL_IN_HOLE             = 65,
+	PLAYER_STATE_GET_UP                   = 52,
+	PLAYER_STATE_BACKFLIP                 = 53,
+	PLAYER_STATE_FLYING_KICK              = 54,
+	PLAYER_STATE_SUPER_FLYING_KICK        = 55,
+	PLAYER_STATE_FLYING_GUILLOTINE        = 56,
+	PLAYER_STATE_SOMERSAULT               = 57,
+	PLAYER_STATE_ROUND_OFF                = 58,
+	PLAYER_STATE_ROLL                     = 59,
+	PLAYER_STATE_SLIDING_KICK             = 60,
+	PLAYER_STATE_TAUNT                    = 61,
+	PLAYER_STATE_KO                       = 62,
+	PLAYER_STATE_KO_BNO                   = 63, // down, waiting for another player's revive
+	PLAYER_STATE_CUTSCENE                 = 64,
+	PLAYER_STATE_CHEER_UP                 = 66,
+	PLAYER_STATE_CHEERED_UP               = 67,
+	PLAYER_STATE_CHEERED_UP_NO_EFFECT     = 68,
+	PLAYER_STATE_REVIVE                   = 69,
+	PLAYER_STATE_REVIVE_RECOVERY          = 70,
+	PLAYER_STATE_REVIVE_REACTION          = 71,
+	PLAYER_STATE_HOWTOPLAY_HOP            = 72,
+	PLAYER_STATE_HOWTOPLAY_DRAMATIC_PAUSE = 82,
+	PLAYER_STATE_LEVEL_CELEBRATION        = 73,
+	PLAYER_STATE_RADICAL_MODE_START       = 74,
+	PLAYER_STATE_WAIT_FOR_GAME_LOAD       = 89,
+	PLAYER_STATE_WALL_JUMP                = 90, // Mondo: WallJumpTransition
+	PLAYER_STATE_TELEPORT_RANDOM          = 87, // survival's Trickster perk: its taunt ends in a teleport
+	PLAYER_STATE_SUCKED_IN_SURVIVAL_PORTAL = 88, // survival: pulled into the portal it went into
+	PLAYER_STATE_NONE                     = 255,
+};
+
+// Buttons, as the game's player actions.
+enum {
+	PLAYER_BUTTON_JUMP     = 1 << 0,
+	PLAYER_BUTTON_ATTACK   = 1 << 1,
+	PLAYER_BUTTON_BACKFLIP = 1 << 2, // dodge
+	PLAYER_BUTTON_SPECIAL  = 1 << 3,
+	PLAYER_BUTTON_TAUNT    = 1 << 4,
+	PLAYER_BUTTON_CHEER_UP = 1 << 5, // cheer up an ally, revive a downed one (PlayerCheerUpRevive)
+};
+
+// One frame of controller input, as the game's player controller reports it. Directions have +y up;
+// "pressed" directions and buttons hold only what went down this frame.
+typedef struct {
+	float   analogX, analogY;             // the stick
+	float   digitalX, digitalY;           // the d-pad, -1/0/1
+	float   analogPressedX, analogPressedY;
+	float   digitalPressedX, digitalPressedY;
+	uint8_t held, pressed;                // PLAYER_BUTTON_*
+} PlayerInput;
+
+// Picks a random float in [min, max] (the game's Range.GetRandomFloat), for the idle variations. Tests
+// may supply recorded values; by default the scene's random generator is used.
+typedef float (*PlayerRandomFn)(void* ctx, float min, float max);
+
+// Character.AttackStates
+enum { ATTACK_NONE = ATTACK_STATE_NONE, ATTACK_ANTIC = ATTACK_STATE_ANTIC, ATTACK_DELIVERY = ATTACK_STATE_DELIVERY,
+       ATTACK_RECOVERY = ATTACK_STATE_RECOVERY };
+
+// Player.StatusEffectTypes
+enum {
+	PLAYER_STATUS_WHIRLWIND, PLAYER_STATUS_INFINITE_NINJA_POWER, PLAYER_STATUS_MUTATION, PLAYER_STATUS_VAMPIRE,
+	PLAYER_STATUS_BRUTE, PLAYER_STATUS_ALL_IN, PLAYER_STATUS_TRICKSTER, PLAYER_STATUS_ULTRA_RAD, PLAYER_STATUS_CHEF,
+	PLAYER_STATUS_RUSH, PLAYER_STATUS_HEALTHIER, PLAYER_STATUS_COUNT
+};
+
+// Survival: a boss transformation (PlayerMutation, BebopMutation, RocksteadyMutation): its own animator drawn instead of
+// the player's (and its boxes used) in the states it knows; its attacks, speeds, HP; its sub-state machine (Shredder's
+// counter and dive kick); Bebop's laser frenzy direction and gun charge glow (drawing)
+typedef struct PlayerMutation {
+	const LvlMutation*  info;
+	int                 index;            // PlayerMutationList's
+	Animator            anim;
+	bool                animFlipped;      // (its animator's HorizontalFlipped: set in Reset and its Render only)
+	bool                applied, hitWallComplete, poseActive;
+	char                poseAnim[32];
+	float               hoverTimer;
+	const AttackStats*  currentAttack;
+	const AttackStats*  standard, *standardMoving, *standardAir, *standardFinisher, *standardMovingFinisher, *sprint,
+	                    *heavySwing, *heavySwingCharged, *special, *dive;
+	bool                counterShouldActivate, counterActivated;
+	float               counterChargeTimeoutTimer, localTimer, diveKickTimer;
+	float               specialRechargeTimer;
+	uint8_t             subState, subPrevious, subNext; // (_subStateFSM: Inactive, SpecialCounterCharging, SpecialCounterAttack,
+	bool                subChanged;                     // DiveKick)
+	float               outlineGlowTimer;
+	float               laserDir;         // BebopMutation._lazerFrenzyShotDirection
+	Animator            blastFX;          // BebopMutation._blastFXAnim (drawing)
+	bool                hasBlastFX;
+	TintedFlash         flash;            // its own TintedFlashFX (drawing)
+	struct {
+		bool     visible;
+		float    x, y;                    // where its animator was (screen space: y less height)
+		uint32_t frame;
+		bool     flipped;
+	} trail[6];                           // _outlineMotionTrail.Items, oldest first (MotionTrail(3, 0.02, 2): drawing only)
+	int                 trailCount, trailFirst;
+	float               trailTimer;
+} PlayerMutation;
+
+// Player.Render's mutation part (PlayerMutation.Render, BebopMutation.Render), for drawing: the mutation's animator drawn
+// instead of the player's (ShouldRenderMutation), its tinted flash, its outline's color now, its outline trail's
+// afterimages (oldest first, each an outline only in its color) and Bebop's gun glow (at its frame's first anchor)
+typedef struct {
+	const Animator*    anim;
+	const TintedFlash* flash;
+	uint8_t            outline[4];
+	int                ghostCount;
+	struct { uint32_t frame; float x, y; bool flipped; uint8_t color[4]; } ghosts[3];
+	const Animator*    blastFX;           // (NULL: none shown)
+	float              blastX, blastY;
+} PlayerMutationDraw;
+
+typedef struct Player {
+	Character            c;               // must stay first: a Player is a Character
+	CharClass            cls;
+	const TchrCharacter* chr;
+	const TchrSettings*  settings;
+	const AttackStats*   attackStats[TCHR_ATTACK_COUNT]; // each attack slot's entry in the game's attack list
+	const PlayerInput*   in;              // this frame's input (NULL outside a frame)
+	Animator             underlay;        // Mondo's skateboard, drawn under him
+	bool                 underlayVisible;
+	bool                 underlayOver;    // (IsRenderedOver: drawn over him instead, from OverlayStart to OverlayEnd)
+	Animator             vfxLayer;        // Player._vfxLayerAnimator: "<animation>Fx" (sword slashes), drawn over the player
+	bool                 vfxBehind;       // (_vfxLayerAnimatorPriorityOverride set: the player's priority + 0.0001, the
+	                                      // burnt flames drawn just beneath him)
+	CombatRing           ring;            // the enemies' positions around this player
+
+	bool  spawnDroppingIn;
+	float dizzyDuration;   // _dizzyDuration: how long the dizziness it was just hit with lasts
+	int   fallInHoleDamage;      // _fallInHoleDamage: a pit's, taken on climbing back out
+	// Its way out of the room (RoomExit message 114): the exit, the wait before it sets off, the step it's on and
+	// the spot it heads for
+	const LvlRoomExit* roomExit;
+	float roomExitStartTimer;
+	int   roomExitStep;
+	float roomExitTarget[2];
+	float smallBiteGrabTimer;    // _smallBiteGrabTimer: no mouser bite again until it's out
+	bool  smallBiteImmediateFromSpawn; // _smallBiteGrabType: SmallBiteImmediateFromSpawn (a rat's)
+	Vec3  smallBiteEndGrabPosition;    // SmallBiteEndGrabPosition: where the biter lets go
+	int   ratKingSwingCount;           // _ratKingSwingCount
+	bool  damageOnLand;                // _damageOnLand / _landDamage: thrown, it's hurt landing
+	float landDamage;
+	// The cutscene that has the player (Player._currentCutscene): it stands in its cutscene state while one
+	// plays; and whether the cutscene lets it collide (CutsceneCollisionsEnabled).
+	SceneObject*           currentCutscene; // (an ICutsceneController: a cutscene player, or the Tenderizer's intro)
+	bool                   shouldCelebrate;        // the level is complete: celebrate once on the ground
+	bool                   shouldCelebrateWithVO;  // ...with the character's victory line (the local player)
+	bool                   postBossInvincibility;  // a boss is beaten: nothing hurts anymore
+	bool  cutsceneCollisionsEnabled;
+
+	// Input
+	float actionBuffers[6];               // input back buffers: attack, special, jump, backflip, taunt, pause
+	float attackButtonHeldTimer, specialButtonHeldTimer;
+	bool  attackButtonForceReleaseHold, specialButtonForceReleaseHold;
+	float idleWaitTimer;
+	int   idleWaitCount;
+
+	// Sprint detection (double tap / analog flick)
+	float sprintAnalogFlickTimer, sprintAnalogDoubleTapTimer, sprintDigitalDoubleTapTimer;
+	bool  sprintAnalogCheckDoubleTap, sprintDigitalCheckDoubleTap;
+	float sprintDir;
+	float timeSprinting;
+
+	// Jumps
+	bool  isSprintJump, isSuperJump, isDoubleJump, isFullJump;
+	float superJumpDoubleTapTimer;
+	float timeInAir;
+
+	// Attacks
+	int   currentAttack;                  // TCHR_ATTACK_* slot, or -1 (the attack itself is c.currentAttack)
+	int   attackMovementState;
+	float heavyAttackTriggerTimer;
+	bool  forceHeavyAttackFullyCharged;
+	bool  hasDoneAerialRisingKick;
+	int   somersaultAttackCount;
+	bool  somersaultLoopFinishedOnce;
+	int   ninjaPowerStacks;
+	int   np;                              // GamePlayerInfo.NP: hits toward the next ninja power stack
+	struct FX* heavySwingChargeFX;         // the heavy swing's charge glow
+	struct FX* ninjaPowerFlashFX;
+
+	// Specials: the activation (the scene holds while the player's special starts), and the super dive kick's
+	// ground impact
+	bool  specialActivationFreezeFramePending, specialActivationFreezeFrameActive, specialActivationCanHoldFrame;
+	float specialActivationFreezeFrameTimer;
+	struct FX* specialSparkFX;
+	bool  superDiveKickImpactActive, superDiveKickDunked;
+	float superDiveKickImpactTimer;
+	struct FX* superDiveKickSpeedlines, *superDiveKickImpact, *superDiveKickImpact2;
+	SceneObject* groundImpactVictims[32];
+	int   groundImpactVictimCount;
+	// Karai's slam (Karai.StateSlam): up with the victim, then down onto the ground
+	const AttackStats* karaiSlamGroundImpactAttack;
+	bool               karaiHasSlammedOnGround, karaiIsSlammedVictimThawed;
+	float              karaiSlamInitialZ;
+	// Each character's super flying kick
+	const AttackStats* superFlyingKickPreAttack; // Mondo's charge-up (MondoPreSuperFlyingKick)
+	bool  superFlyingKickAttack1LoopedOnce;
+	// The enemy caught by Michelangelo's, April's or Raphael's (SuperFlyingKickVictimInfo), and theirs alike
+	struct Enemy* sfkVictim;
+	float sfkVictimHitTimer, sfkVictimRepositionTimer, sfkVictimHurtTimer;
+	Vec3  sfkVictimRepositionStart;
+	bool  sfkVictimInFinisherFreeze;
+	int   sfkVictimBounceCount;
+	bool  superFlyingKickHasHit, superFlyingRollWaitingForFreezeEnd, isWaitingForCollisionUpdate;
+	float superFlyingKickStartingZ, superFlyingKickRollHeight;
+	int   superFlyingKickHitCount;
+	int   superFlyingKickHitDamageAccumulated; // Raphael's on a boss: the bounces' share of the hit so far
+	// Donatello's (and Usagi's): every enemy caught floats a while, then takes a few hits
+	struct { struct Enemy* victim; float timer; bool isFloating; int hitCount; } sfkVictims[16];
+	int   sfkVictimCount;
+	float sfkDustFXTimer;
+	int   sfkDustFXRemaining;
+	// Splinter's clones and Karai's lightning: every one shot (the game's list only empties on reset), and how
+	// many this kick has shot
+	struct Projectile* sfkProjectiles[512];
+	int   sfkProjectileCount, sfkShotCount;
+	// Karai's special: its projectiles (this special's), and the animation numbers left to pick from (the game's
+	// list is only ever appended to and picked from)
+	struct Projectile* karaiSpecialProjectiles[32];
+	int   karaiSpecialProjectileCount;
+	int   karaiSpecialAnims[256];
+	int   karaiSpecialAnimCount;
+	bool  monaShotFlyingKickLoopProjectile;    // Mona: her flying kick's loop shoots once
+	const AttackStats* usagiAirSuperDiveKick;    // Usagi's super dive kick starts with this one
+	bool  mondoSuperDiveKickHasSpeedOverride;  // Mondo's, out of a backflip: keeps its horizontal speed
+	float mondoSuperDiveKickSpeedOverride;
+	bool  trailActive;                     // Trail (drawing only): afterimages in the special trail color
+	struct {
+		bool     visible;
+		float    x, y;                        // where the animator drew it (screen space: y less height)
+		uint32_t frame;
+		bool     flipped;
+	} trailItems[3];                          // MotionTrail.Items, oldest first (a circular list of 3)
+	int   trailItemCount, trailItemFirst;
+	float trailIntervalTimer;
+	int   comboPoints, score, enemiesDefeated;
+	int   totalHitCount, longestStreak;   // GamePlayerInfo's: hits added to combos, the longest combo (the completion screen)
+	float comboPointsExpirationTimer;
+	float movementSpeedMultiplier;        // Player.MovementSpeedMultiplier (walk and run speeds)
+	// Karai's lightning mode: a long combo speeds her up (animations and movement) until it ends and wears off
+	bool  lightningModeActive;
+	float lightningModeValue, lightningModeComboPointsHigh;
+
+	// Grabs: Player's class settings, its grab attacks, the walk-into-an-enemy trigger and the recovery
+	// after being let go
+	const LvlPlayerFields* pf;
+	FlashAnim              reviveFlash;  // CharacterInfo.ReviveFlash (pf's colors)
+	FlashAnim              superJumpFlash; // CharacterInfo.SuperJumpFlash
+	FlashAnim              whirlwindFlash, infiniteNinjaPowerFlash, ninjaPowerGainFlash; // CharacterInfo's
+	// Status effects (Player.StatusEffect: a type, its time left unless it lasts), and the Whirlwind attack's dust
+	struct {
+		uint8_t type;
+		bool    timed;
+		float   timeRemaining;
+	} statusEffects[PLAYER_STATUS_COUNT];
+	int                  statusEffectCount;
+	// Survival: its celebration's end (FinishCelebration), the vampire perk's HP loss, the portal pulling it in (a
+	// SplinePositionTween), the game over's lightmote (its overlay animator), whether that's on
+	bool                 finishCelebration;
+	float                vampireHPLossTimer;
+	Vec3                 portalSuckStart, portalSuckEnd, portalSuckControl, portalSuckPos;
+	float                portalSuckTimer, portalSuckDuration, portalSuckProgress;
+	struct SurvivalPortal* portalSucker;
+	Animator             lightmote;
+	Vec3                 lightmotePos, lightmoteSpeed;
+	float                lightmoteFailsafeTimer;
+	struct ParticleFX*   lightmoteFX;          // _survivalGameOverLightmoteFX (its trail)
+	bool                 survivalGameOverActive;
+	struct FX*           whirlwindFX;
+	bool                 heldAttackNoManualRelease, heldAttackShouldUnleash; // (HeldAttack*: a held attack let go by itself)
+	bool                 lastMovementFlip;
+	// Survival: its mutation (loaded: _mutation set), the next attack it starts, its morph's FX, the delays after a morph,
+	// whether its last state showed the mutation; GamePlayerInfo's LoadedMutationIndex, ActiveMutationIndex, MutationHP,
+	// MutationMaxHP (255: none), PlayerHealthStat.MutationActive (HP and MaxHP are the mutation's: its own kept here)
+	PlayerMutation       mutation;
+	bool                 mutationLoaded;
+	const AttackStats*   mutationNextAttack;
+	struct FX*           mutationMorphFX;
+	float                mutationPostMorphDelay, mutationQuickMorphCooldown;
+	bool                 mutationWasRecognizedState;
+	int                  loadedMutationIndex, activeMutationIndex;
+	int                  mutationHP, mutationMaxHP;
+	bool                 mutationHPActive;
+	int                  normalHP, normalMaxHP;
+	// A recurring-damage grab (Roadkill Rodney's lasso): the hit it repeats, how often, and how long it lasts
+	// (shortened by struggling)
+	DamageInfo           recurringDamage;
+	struct Enemy*        specialGrabInstigator;
+	float                recurringDamageDelay, recurringDamageTimer;
+	int                  recurringDamageCount;
+	bool                 grabReactionFrozen, frozenBrokeFree; // (GrabType.Frozen: no instigator to lose)
+	bool                 recurringDamageHitsLimited; // (_recurringDamageHitsBeforeCleared: has a value)
+	int                  recurringDamageHitsBeforeCleared;
+	bool                 frozenCanBeHurtFromOutside, frozenParadoxCrystal; // (the Paradox Shredder's crystal)
+	float                grabReactionDurationMaxTimeRemoved, grabReactionDurationTimeRemoved, grabReactionAlternateAnimTimer;
+	float                burntHurtDuration; // StateBurntReaction's and StateSquished's _hurtDuration
+	bool                 drawFlat;          // AnimatorOrientation.Flat (squished: drawing only)
+	LvlPlayerFields      defaultPf;
+	const AttackStats*   shoulderThrowAttack, *flingSlamAttack, *flingTossAttack, *suplexAttack;
+	float                grabTriggerTimer;
+	Character*           grabTriggerPotentialTarget, *grabAbortTarget;
+	bool                 isInGrabRecovery;
+	float                grabRecoveryTimer;
+	int                  enemiesThrown;
+	float                grabReactionDuration;
+	int                  lifeCount;           // the player info's lives (an arcade game starts with the game's)
+	bool                 isKOAtRest;          // out of lives, down for good
+	// Story mode: the hero's power level (GamePlayerInfo.PowerLevel), GamePlayerInfo.MaxNPStacks, and the specials it
+	// has unlocked (Player.LoadPlayerInfo: arcade has the air and dodge ones, not radical mode)
+	int                  powerLevel, maxNPStacks;
+	bool                 unlockedSpecialAir, unlockedSpecialDodge, unlockedRadicalMode;
+	int                  powerLevelUps;       // (message 34, PowerLevelUp: the HUD's popups not shown yet)
+	uint8_t              powerLevelUpTypes[12][2]; // (each one's PowerLevelUnlockType and BonusPowerLevelUnlockType)
+	// Radical mode: its time left (IsInRadicalMode while above 0), its start waiting for the scene to unfreeze, its
+	// trail (the trail in its three colors, kept on), its tinted flash (CharacterInfo's colors: built at the start)
+	float                radicalModeTimer;
+	bool                 radicalModeWaitingToActivate, radicalModeTrailActive;
+	FlashAnim            radicalModeFlash;
+	uint8_t              radicalModeFlashColors[10][4];
+	bool                 radicalModeFlashBuilt;
+	// MainHUD's RadicalModeHUD, its instigator this player (one player): the cinematic that holds the scene while
+	// radical mode starts. State 0 hidden, 1 the start (three trails close in on the player), 2 the flash.
+	struct {
+		int            state;
+		float          backgroundProgress;          // (its background box's color: 0 clear to 1 its color)
+		float          backgroundShown;             // (the box's color as last set: only the ticks set it)
+		float          trailProgress[3], trailStartDelay;
+		int            trailIndexToStart;
+		bool           trailVisible[3];
+		bool           instigatorOnGround;          // (at its start: the player's RadicalModeStart, else its held frame)
+		float          playerX, playerY;            // (the player's screen position at its start: the world's, here)
+		bool           playerFlipped;
+		Animator       player;                      // RadicalModePlayer (the player's animation set)
+		Animator       underlay;                    // RadicalModePlayerUnderlay (the same set: Mondo's skateboard)
+		Animator       trails[3];                   // (each trail's four copies: the same animator)
+		Animator       flash;                       // RadicalModeFlash (FX/RadicalMode: Fx<character>)
+		const AnimSet* flashSet;
+		TintedFlash    trailFlash[3], flashFlash;   // (their trail-mode tints: the start colors, the flash's base color)
+	} radicalHud;
+
+	// What the HUD shows over the player (drawing only): the spawn ID bubble's and the 1-UP's timers, the score
+	// popups, and the grab reaction's and the special attack reminder's prompts.
+	float hudSpawnIDShowTimer, hudOneUpTimer;
+	struct {
+		int   type;          // 0 score, 1 infinite ninja power
+		char  text[48];      // (the HUD wraps it)
+		float timer;
+	} scorePopups[4];
+	int   scorePopupCount;
+	bool  showGrabReactionHUD, showSpecialAttackReminderHUD;
+	// _buttonMashAnim (the HUD's ButtonMash over it while lassoed, whipped, bitten or frozen: drawing only): shown, which
+	// one (Buttonhold: the hold to escape option), and a count of its Plays (the HUD replays it on each)
+	bool    buttonMashVisible, buttonMashHold;
+	uint8_t buttonMashSerial;
+	float specialAttackReminderDelayTimer, specialAttackReminderShowTimer;
+	int   hudLastNinjaPowerStacks;
+	int   notEnoughNinjaPowerCount; // (message 26 each time: the panel's ninja power bar shakes)
+
+	// Safety net: where to put the player back (the last plain floor it stood on, on screen) when the
+	// camera crushes it against a wall
+	Vec3  climbOutPos;
+	float climbOutRepositionDelay;
+	float crushedTimer;
+
+	// Getting hit
+	bool  isDoingQuickStand;
+	float knockdownEscapeRollWindowTimer;
+	float invulnerabilityTimer;           // after getting up
+
+	// Mondo
+	bool  hasWallJumped, hasAirDodged;
+	float wallJumpMovementDelayTimer;
+	// Mondo's jump after a dive kick that hit (_wantsToJumpAfterDiveKick, _isJumpAfterDiveKick)
+	bool  wantsToJumpAfterDiveKick, isJumpAfterDiveKick;
+	float diveKickBounceMovementDelayTimer;
+
+	// How To Play (a HowToPlaySequence's player: Player.HowToPlay*), and its hop in and out (_howToPlayHopTween, a
+	// SplinePositionTween; _howToPlayHopRestoreCollisions; the dramatic pause's next state)
+	struct {
+		bool    controlled; // (its controller a HowToPlayPlayerController)
+		bool    active, allowBackAttacks, disallowGrabbingEnemies, invincibility, hasBeenHurt;
+		float   hurtReactionDelayTimer;
+		bool    hurtShouldPause, hurtDidPause, escapeRollOnHit, wakeUpRollOnHit, quickStandOnHit, radicalMode;
+		Vec3    hopStart, hopEnd, hopControl, hopPos;
+		float   hopTimer, hopDuration, hopProgress;
+		bool    hopRestoreCollisions;
+		uint8_t dramaticPauseNextState;
+	} htp;
+	// Co-op (another player in the scene): cheering it up (_cheerUpTarget: the HP passed on, then given back, and the
+	// ease to its side), reviving it (_reviveTarget: the hold's timer) or being revived (_myReviveInstigator; the KO's
+	// revive animation, paused while someone revives it)
+	struct Player* cheerUpTarget;
+	struct Player* reviveTarget;
+	struct Player* myReviveInstigator;
+	int     cheerUpHPToGive, cheerUpHPTransfered;
+	float   cheerUpEaseInDuration, reviveEasingTimer, reviveInstigatorTimer;
+	float   cheerUpInitialPosition[2];
+	bool    cheerUpFXHasPlayed, reviveSuccess, isAcknowledgedReviveInstigator, isMyReviveInstigatorAcknowledged;
+	bool    reviveAnimVisible, reviveAnimPaused, reviveAnimWasPaused;
+	bool    showReviveInstigatorHUD; // (its button and gauge over it: someone down in its reach, or reviving them)
+	// Its input read anew as its tick starts (a scripted controller's, the How To Play's); NULL: none
+	void (*inputRefresh)(void* ctx);
+	void*  inputRefreshCtx;
+
+	PlayerRandomFn random;
+	void*          randomCtx;
+
+    /* Optional Marvel native PlayerIndex belongs to this exact physical
+     * actor incarnation. A zero or mismatched placing identity means
+     * unresolved, never the currently selected hero's index. */
+    uint64_t marvelPlacementIdentity;
+    unsigned marvelPlayerIndex;
+} Player;
+
+// Sets up a player of character `chr` using animation set `set` (which must outlive the player; so must
+// the player itself, which its animators call back), in scene `s` (which it joins). Its attacks come from
+// the game's attack list. Like the game, the player then waits to be spawned. random may be NULL to use
+// the scene's random generator.
+// Animation sets by path (data only), for the player's own extras (radical mode's flash, FX/RadicalMode): the game's or
+// the harness's loader; NULL: none (radical mode's start then ends as soon as it starts).
+extern const AnimSet* (*gPlayerSetLoader)(const char* path);
+// IsInRadicalMode
+bool playerInRadicalMode(const Player* p);
+
+void playerInit(Player* p, const TchrCharacter* chr, const TchrSettings* settings, const AnimSet* set,
+                const AttackList* attacks, Scene* s, PlayerRandomFn random, void* randomCtx);
+
+// Spawns the player at a position, as at the start of a stage: standing if on the ground, otherwise
+// dropping in from above.
+// (forced: Scene2d.SpawnPlayer's forceSpawn, a cutscene's spawn: never dropping in)
+void playerSpawn(Player* p, float x, float y, float z, bool forced);
+
+// The frame's input, read during the scene's frame.
+void playerSetInput(Player* p, const PlayerInput* in);
+
+// The How To Play's players:
+// GamePlayerInfo.StartGame (and StartLevel): the game's starting health, one ninja power stack at most and an arcade
+// game's lives for the difficulty; in story mode, ApplyStoryStats': the health, stacks and lives its power level gives
+// (p->powerLevel: the save hero's, as its score, set by the caller first: AddPlayer gives them the local save). Then
+// health full, no ninja power, no combo.
+void playerStartGame(Player* p);
+// A HUD holding the RadicalModeHUD (MainHUD, HowToPlay): its tick of it while open and the scene isn't held, and its
+// menu's tick (GameMenu.Tick) of the RadicalMode group while that's shown: the drawn player's and the flash's
+// animations (the How To Play HUD ticks its menu in freeze frames too: a second tick of theirs then)
+void playerRadicalHudTick(Player* p, float dt);
+void playerRadicalHudMenuTick(Player* p, float dt);
+// EnterHowToPlay: its special moves unlocked, a hop in from off the screen's left to where it is (a second)
+void playerEnterHowToPlay(Player* p);
+// ExitHowToPlay: a hop out under the screen's bottom (a second)
+void playerExitHowToPlay(Player* p);
+// StartHowToPlayHop: the hop from start to end, pulled by the control point (its collisions back after it, or not)
+void playerStartHowToPlayHop(Player* p, Vec3 start, Vec3 end, Vec3 control, float duration, bool restoreCollisions);
+// HowToPlayHoppingToTarget
+bool playerHowToPlayHopping(const Player* p);
+// ForceIdle
+void playerForceIdle(Player* p);
+// IsInStateGrab
+bool playerIsInStateGrab(const Player* p);
+// Uses the character's class settings from the level data (getting hit, health, grabs).
+void playerSetClass(Player* p, const LvlPlayerClass* cls);
+// Player.ShouldCameraTarget: a downed player (not still falling, not waiting for a revive) isn't followed.
+bool playerShouldCameraTarget(const Player* p);
+// The point a GameCamera2d follows the player at (GetAverageTargetsPosition's: its Position plus its collision
+// rectangle's center, less its floor height); false if it isn't to follow it (inactive, or ShouldCameraTarget false)
+bool playerCameraPoint(const Player* p, float* x, float* y);
+// Player.HasControl: in play (alive, not waiting, not in a cutscene or celebrating).
+bool playerHasControl(const Player* p);
+// Player.ProcessMessage 114 (RoomExit): off along the exit's steps after its delay (delay01: this player's share of
+// the exit's random delays)
+void playerStartRoomExit(Player* p, const LvlRoomExit* exit, float delay01);
+// What a player's info (GamePlayerInfo) keeps from one room's player to the next room's (each room spawns its own)
+typedef struct {
+	int   hp, maxHP, np, ninjaPowerStacks, lifeCount, score, comboPoints, totalHitCount, longestStreak, enemiesDefeated;
+	float comboPointsExpirationTimer, timeInAir, timeSprinting;
+	int   loadedMutationIndex, activeMutationIndex, mutationHP, mutationMaxHP; // (survival: its mutation, 255 none)
+	// (survival's pooled player, spawned again in the same scene: not initialized again, it keeps its pushback's speed
+	// factor, which SetActiveModifier may have set; a new scene's is set up anew)
+	bool  keepsPushback;
+	float pushbackSpeedFactor;
+	bool  isDoingQuickStand; // (the same object's: Player.Reset leaves _isDoingQuickStand as it was)
+	// (GamePlayerInfo.MaxNPStacks, and the PowerLevel it reads from the save's hero in story mode: the next room's player
+	// starts with the level the last one had reached, its unlocks Player.LoadPlayerInfo's)
+	int   maxNPStacks, powerLevel;
+} PlayerCarry;
+PlayerCarry playerSaveCarry(const Player* p);
+void playerApplyCarry(Player* p, const PlayerCarry* k);
+bool playerIsDoingRoomExit(const Player* p);
+// For cutscenes: Player.IsReadyForCutsceneLock, and the CutsceneCollisionsEnabled setter.
+bool playerIsReadyForCutsceneLock(const Player* p);
+void playerSetCutsceneCollisions(Player* p, bool enabled);
+// Player.ClimbOutPosition's setter (where they come back after a fall; spots off the camera's sides are ignored)
+void playerSetClimbOutPosition(Player* p, Vec3 v);
+// Character.VehicleType's setter: what the player rides (VehicleSpawner, on the autoscroll stages)
+void playerSetVehicle(Player* p, uint8_t type);
+// Player.ProcessMessage for the messages it links (cutscene lock and unlock).
+void playerLinkMessages(Player* p);
+// Player.CutscenePlayAnimation
+void playerCutscenePlayAnimation(Player* p, const char* anim);
+
+// One frame for the player alone, in the game's order (without the rest of a scene). The caller updates
+// the camera afterwards (cameraUpdate). (Putting a crushed player back on the path can move the camera's
+// path search, as in the game.)
+void playerUpdate(Player* p, const PlayerInput* in, float dt);
+
+const char* playerStateName(int state);
+
+// The motion trail's afterimages to draw (oldest first), each in its trail color.
+typedef struct {
+	uint32_t frame;
+	float    x, y;
+	bool     flipped;
+	uint8_t  color[4];
+} PlayerTrailGhost;
+int playerTrailGhosts(const Player* p, PlayerTrailGhost* out, int max);
+
+// What enemies ask of a player.
+CombatRing* playerCombatRing(Player* p);
+bool playerCanBeAttacked(const Player* p);
+bool playerIsInDiveKick(const Player* p);
+Vec3 playerGroundPosition(const Player* p, const Scene* s);
+void playerIncreaseCombo(Player* p, bool increaseNP);
+// Player.IncrementScore: the score goes up (arcade: a life for every ArcadeScoreForLife points crossed; story: the
+// power levels its total reaches, UpdatePowerLevel).
+void playerIncrementScore(Player* p, int value);
+// A story mode game's player (GamePlayerInfo.ApplyStoryStats and Player.LoadPlayerInfo): the hero's power level and
+// score from the save; its health, ninja power stacks and lives from the power levels it has, and its unlocks.
+void playerSetStoryProgress(Player* p, int powerLevel, int score);
+// (survival's start: the hero's crystal total's HP, NP stacks and lives; kids mode: all of them)
+void playerSetSurvivalStats(Player* p, const LvlSurvival* d, int crystalTotal, bool kidsMode);
+// Player.IncrementScore with its popup (Player.SpawnScorePopup: "+{0} Pts." over the player).
+void playerIncrementScoreWithPopup(Player* p, int value, const char* format);
+// Player.AddStatusEffect (a duration, or none: lasting) and HasStatusEffect
+void playerAddStatusEffect(Player* p, int type, bool timed, float duration);
+// Player.StartLassoGrab / InterruptLassoGrab (Roadkill Rodney's lasso: state 41)
+void playerStartLassoGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions);
+void playerInterruptLassoGrab(Player* p);
+// Player.StartWhipGrab / InterruptWhipGrab: the same hold, by a FootWhip (state 42)
+void playerStartWhipGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions);
+void playerInterruptWhipGrab(Player* p);
+// The mousers' bites (Player.StartSmallBiteGrab / InterruptSmallBiteGrab, the mother mouser's StartBigBiteGrab /
+// InterruptBigBiteGrab), and CanCurrentlyBeSmallBiteGrabbed
+void playerStartSmallBiteGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions,
+                              bool immediateFromSpawn);
+void playerInterruptSmallBiteGrab(Player* p);
+void playerStartBigBiteGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions);
+void playerInterruptBigBiteGrab(Player* p);
+// The pizza monster's bite (Player.StartPizzaMonsterBiteGrab / InterruptPizzaMonsterBiteGrab)
+void playerStartPizzaMonsterBiteGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions);
+void playerInterruptPizzaMonsterBiteGrab(Player* p);
+bool playerCanCurrentlyBeSmallBiteGrabbed(const Player* p);
+// Player.StartGrabRecovery: not grabbed again for a moment
+void playerStartGrabRecovery(Player* p);
+// The Rat King's grab: Player.CanCurrentlyBeGrabbedForBigGrab, StartRatKingGrab (swung round), PreEndRatKingGrab,
+// EndRatKingGrab (thrown: hurt on landing), SetGrabReactionPosition (held where its grabber says)
+bool playerCanCurrentlyBeGrabbedForBigGrab(const Player* p);
+void playerStartRatKingGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, int swingCount);
+void playerPreEndRatKingGrab(Player* p);
+void playerEndRatKingGrab(Player* p, const DamageInfo* dmg);
+// MouserModel3's grab: caught in its arms' claw and pulled in, swung round, thrown (StartMouserModel3Grab, then
+// StartMouserModel3Swing once it holds them, InterruptMouserModel3Grab, PreEndMouserModel3Grab, EndMouserModel3Grab)
+void playerStartMouserModel3Grab(Player* p, struct Enemy* attacker, const AttackStats* attack, int swingCount);
+void playerStartMouserModel3Swing(Player* p);
+void playerInterruptMouserModel3Grab(Player* p);
+void playerPreEndMouserModel3Grab(Player* p);
+void playerEndMouserModel3Grab(Player* p, const DamageInfo* dmg);
+// Super Shredder's face grab: Player.StartSuperShredderGrab (held at his hand), InterruptSuperShredderGrab,
+// EndSuperShredderGrab (thrown: hurt on landing)
+void playerStartSuperShredderGrab(Player* p, struct Enemy* attacker, const AttackStats* attack);
+void playerInterruptSuperShredderGrab(Player* p);
+void playerEndSuperShredderGrab(Player* p, const DamageInfo* dmg);
+void playerSetGrabReactionPosition(Player* p, Vec3 pos);
+// Player.StartThrown: Character's, then its thrown state
+void playerStartThrown(Player* p, Character* instigator, Vec3 startPosition, float dir, Impulse horizontal, Impulse vertical,
+                       const float impulseFactors[2], Impulse depth, const DamageInfo* throwDamage);
+// SettingsSaveGame.StaticGrabEscapeType: struggling out by mashing (true, the game's default setting) or by holding
+extern bool gGrabEscapeMash;
+// SettingsSaveGame.StaticAutoBackAttack (off by default) and StaticSprintOnAnalogFlick (-1: the character settings'
+// default; 0 off, 1 on)
+extern bool gAutoBackAttack;
+extern int  gSprintOnAnalogFlickOverride;
+// _buttonMashAnim.Play (Buttonmash, or Buttonhold without gGrabEscapeMash): shown over it, from its start
+void playerShowButtonMash(Player* p);
+bool playerHasStatusEffect(const Player* p, int type);
+// ---- Survival (survival.c's manager and portals) ----
+struct SurvivalPortal;
+// Character.SetupPushback: its pushback factor (times the bouncing enemies modifier's)
+void playerSetupPushback(Player* p);
+// Scene2d.RemovePlayer (CleanupBeforeArena): out of the scene's players, inactive (IPlayer.Removed)
+void playerRemoveFromScene(Player* p, Scene* s);
+// Player.IsMutationApplied / IsMutationMorphDelayActive, LoadMutation + ActivateMutation (boss transformations)
+bool playerIsMutationApplied(const Player* p);
+void playerMutationRender(Scene* s);            // (the frame's Render: the mutation animator's facing)
+// What Player.Render draws of the mutation (drawing only): false when ShouldRenderMutation isn't (the player's own
+// animator is drawn, if any); menuColor is the hero's CharacterInfo.MenuColor (RGBA)
+bool playerMutationDraw(const Player* p, const uint8_t menuColor[4], PlayerMutationDraw* out);
+// Player.StopTintedFlashEffect: its own flash and, while mutated, the mutation's
+void playerStopTintedFlash(Player* p);
+int playerNP(const Player* p);                 // (Player.NP: a mutation's special recharge while mutated)
+int playerNinjaPowerStackCount(const Player* p); // (Player.NinjaPowerStackCount)
+// Survival: the mutations' animation sets by path (the host loads them; NULL: none)
+extern const AnimSet* (*gMutationSetLoader)(const char* path);
+// Player.ActivateMutation (after LoadMutation)
+void playerActivateMutation(Player* p, bool keepOldMutationHP, bool animateMorph);
+bool playerIsMutationMorphDelayActive(const Player* p);
+void playerApplyMutation(Player* p, int mutation);
+// PlayerHealthStat.FullHealNoMutation; Character.Heal; HP set (a revive's)
+void playerSurvivalFullHeal(Player* p);
+void playerHeal(Player* p, int amount);
+void playerSetHP(Player* p, int hp);
+// The heal effect over the player (GameSettings.HealFXPath, linked to it)
+void playerSpawnHealFX(Player* p);
+// Player.StartPerk / StopPerk (the perks' status effects, 3..10)
+void playerStartPerk(Player* p, int perk);
+void playerStopPerk(Player* p, int perk);
+bool playerIsInStateKO(const Player* p);
+bool playerIsInStateKO_BNO(const Player* p);
+// Message 71 (a revive reaction): co-op only, nothing alone
+void playerReviveReaction(Player* p, bool instant);
+// IsActivePlayerObject (a portal's voters: in the scene, active, not leaving)
+bool playerIsActivePlayerObject(const Player* p);
+// Player.RequestSuckedInSurvivalPortal (message 144: state 88)
+void playerRequestSuckedInSurvivalPortal(Player* p, struct SurvivalPortal* portal);
+// The game over's lightmote: StartSurvivalGameOver, UpdateSurvivalGameOver (false once it's in), StopSurvivalGameOver
+void playerStartSurvivalGameOver(Player* p);
+bool playerUpdateSurvivalGameOver(Player* p, float dt, struct SurvivalPortal* portal, Vec3 portalPos);
+void playerStopSurvivalGameOver(Player* p);
+bool playerIsSurvivalGameOverActive(const Player* p);
+// TintedFlashAnimation.SPITOUTSURVIVALPORTAL (SurvivalSpawnInCutsceneAction)
+void playerStartSpitOutFlash(Player* p);
+// GamePlayerInfo.AddSurvivalCrystals(1, dimension): the host's (the save's hero); NULL: nothing
+extern void (*gSurvivalCrystalHook)(Player* p, int dimension);
+void playerAddSurvivalCrystal(Player* p, int dimension);
+// Player.StartReviveFlashFX: the flash over a player healed by a pizza (or revived).
+void playerStartReviveFlashFX(Player* p);
+
+
+===== SOURCE egr-stage/source/playlog.c BYTE 0 =====
+#include "playlog.h"
+
+#include <3ds.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "crash.h"
+
+#ifdef PERF_LOG
+
+#include "tmnx_paths.h"
+#define PLAYLOG_PATH TMNX_SAVE_ROOT "playtest.log"
+#define PLAYLOG_KEEP  (48 * 1024) // (written out before it's full)
+#define SLOW_FRAME_MS 18.0f       // (a frame that missed its vsync: 16.7 ms, a margin for timing jitter)
+#define BUDGET_MS     16.6f
+
+static char     gBuf[PLAYLOG_KEEP + 512];
+static size_t   gLen;
+static char     gContext[64] = "menu";
+static unsigned gFrame;
+static bool     gSkipNext; // (the frame after a write)
+
+static void append(const char* fmt, va_list ap)
+{
+	if (gLen >= PLAYLOG_KEEP)
+		playlogFlush();
+	int n = vsnprintf(gBuf + gLen, sizeof(gBuf) - gLen, fmt, ap);
+	if (n > 0)
+		gLen += (size_t)n < sizeof(gBuf) - gLen ? (size_t)n : sizeof(gBuf) - gLen - 1;
+}
+
+static void entry(const char* fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	append(fmt, ap);
+	va_end(ap);
+}
+
+void playlogSetContext(const char* context)
+{
+	snprintf(gContext, sizeof(gContext), "%s", context);
+	crashSetWhere(context);
+}
+
+void playlogNewStage(void)
+{
+	gFrame = 0;
+	crashNewStage();
+	gSkipNext = true;
+}
+
+void playlogFrame(float tickMs, float cpuMs, float gpuMs, float frameMs, const char* state, float x, float y)
+{
+	gFrame++;
+	crashFrame();
+	if (gSkipNext) {
+		gSkipNext = false;
+		return;
+	}
+	if (frameMs > SLOW_FRAME_MS || tickMs + cpuMs > BUDGET_MS || gpuMs > BUDGET_MS)
+		entry("SLOW\t%s\tframe %u\t%s\tframe %.1f ms\tupdate %.1f\tcpu %.1f\tgpu %.1f\tat %.0f,%.0f\n", gContext, gFrame,
+		      state, frameMs, tickMs, cpuMs, gpuMs, x, y);
+}
+
+void playlogLateLoad(const char* sheet) { entry("LATE\t%s\tframe %u\t%s\n", gContext, gFrame, sheet); }
+
+void playlogNote(const char* fmt, ...)
+{
+	entry("NOTE\t%s\tframe %u\t", gContext, gFrame);
+	va_list ap;
+	va_start(ap, fmt);
+	append(fmt, ap);
+	va_end(ap);
+	entry("\n");
+}
+
+void playlogFlush(void)
+{
+	if (!gLen)
+		return;
+	FILE* f = fopen(PLAYLOG_PATH, "a");
+	if (f) {
+		fwrite(gBuf, 1, gLen, f);
+		fclose(f);
+	}
+	gLen = 0;
+	gSkipNext = true;
+}
+
+void playlogCrash(const char* line)
+{
+	Handle f;
+	if (R_FAILED(FSUSER_OpenFileDirectly(&f, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, ""),
+	                                     fsMakePath(PATH_ASCII, PLAYLOG_PATH + 5), FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+		return;
+	u64 size = 0;
+	FSFILE_GetSize(f, &size);
+	u32 done = 0, n = (u32)strlen(line);
+	if (gLen)
+		FSFILE_Write(f, &done, size, gBuf, (u32)gLen, 0);
+	FSFILE_Write(f, &done, size + gLen, line, n, FS_WRITE_FLUSH);
+	FSFILE_Close(f);
+	gLen = 0;
+}
+
+#else
+
+// (where in the game and its frames: still kept, for a crash's report)
+void playlogSetContext(const char* context) { crashSetWhere(context); }
+void playlogNewStage(void) { crashNewStage(); }
+void playlogFrame(float tickMs, float cpuMs, float gpuMs, float frameMs, const char* state, float x, float y)
+{
+	(void)tickMs, (void)cpuMs, (void)gpuMs, (void)frameMs, (void)state, (void)x, (void)y;
+	crashFrame();
+}
+void playlogLateLoad(const char* sheet) { (void)sheet; }
+void playlogNote(const char* fmt, ...) { (void)fmt; }
+void playlogFlush(void) {}
+void playlogCrash(const char* line) { (void)line; }
+
+#endif
+
+
+===== SOURCE egr-stage/source/roomexit.c BYTE 0 =====
+#include "roomexit.h"
+
+#include <string.h>
+
+#include "autoscroll.h"
+#include "camblock.h"
+#include "character.h"
+#include "player.h"
+#include "random.h"
+
+static void exitReset(SceneObject* o, Scene* s)
+{
+	// GameObject2d.Reset (Trigger.Reset: its body, a TRIGGER only players touch)
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	o->pos = o->initialPos;
+}
+
+static const ObjectVT exitVT = { .reset = exitReset };
+
+void roomExitInit(RoomExit* x, const LvlRoomExit* data, const LvlObject* obj, Scene* s)
+{
+	memset(x, 0, sizeof(*x));
+	x->obj.vt = &exitVT;
+	x->obj.kind = OBJ_ROOM_EXIT;
+	x->obj.name = obj->name;
+	x->obj.startActive = x->obj.active = obj->startActive;
+	x->obj.initialPos = x->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	x->obj.initialized = true;
+	x->data = data;
+	sceneAdd(s, &x->obj);
+}
+
+// RoomExit.DoRoomExit (in a stage): message 114 to everyone, with each player's delay before they set off (from a
+// generator of their own, seeded from the game's), then it's spent.
+static void doRoomExit(RoomExit* x, Scene* s)
+{
+	Random r;
+	randomSeed(&r, (int)sceneRandomNext(s, "RoomExit.DoRoomExit")); // RoomExitExtraInfo.GeneratePlayerDelays
+	if (s->localPlayerCount > 1) {
+		for (unsigned id = 0; id < s->localPlayerCount; id++) {
+			const float delay = (float)randomDouble(&r);
+			Player* p = scenePlayerById(s, (int)id);
+			if (p) playerStartRoomExit(p, x->data, delay);
+		}
+	} else {
+		const float delay0 = (float)randomDouble(&r);
+		for (int i = 0; i < s->playerCount; i++) playerStartRoomExit(s->players[i], x->data, delay0);
+	}
+	for (int i = 0; i < s->objectCount; i++) // (Bumper.ProcessMessage 114: its body off, so everyone walks out)
+		if (s->objects[i]->kind == OBJ_BUMPER)
+			((Bumper*)s->objects[i])->bodyEnabled = false;
+	AutoScroll* scroll = sceneAutoScroll(s); // (AutoScrollController.ProcessMessage 114: the elevators stop)
+	if (scroll)
+		autoScrollOnRoomExit(scroll, x->data, s);
+	if (s->roomExit)
+		s->roomExit(s, x->data, s->roomExitCtx); // (Stage.ProcessMessage)
+	sceneSetActive(s, &x->obj, false);
+}
+
+// ParisMath.GetMinimumIntersectionDepth on one axis: zero unless the spans overlap
+static bool spansOverlap(float a, float wa, float b, float wb)
+{
+	float ha = wa / 2.0f, hb = wb / 2.0f;
+	float d = (a + ha) - (b + hb);
+	float m = ha + hb;
+	return d < m && d > -m;
+}
+
+void roomExitCollide(RoomExit* x, Scene* s, struct Player* p)
+{
+	if (!x->obj.active)
+		return;
+	Rect z = x->data->zone;
+	const Character* c = &p->c;
+	if (!c->obj.active || !c->bodyEnabled)
+		return;
+	float bx = c->obj.pos.x + (float)c->box.x, by = c->obj.pos.y + (float)c->box.y;
+	if (spansOverlap((float)z.x, (float)z.w, bx, (float)c->box.w) && spansOverlap((float)z.y, (float)z.h, by, (float)c->box.h))
+		doRoomExit(x, s); // Trigger.OnCollision: DoTrigger (message 10 to the player: nothing it does)
+}
+
+
+===== SOURCE egr-stage/source/save.c BYTE 0 =====
+#include "save.h"
+#include "crash.h"
+
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <3ds.h>
+
+#include "data.h"
+
+// The save, and the new one written beside it before it takes its place: power lost or the app closed while saving
+// leaves the old save or the new one whole. Each ends with its CRC-32 (the first saves had none: still read).
+#define SAVE_PATH     TMNX_SAVE_ROOT "story.sav"
+#define SAVE_TMP_PATH TMNX_SAVE_ROOT "story.sav.tmp"
+#define SAVE_VERSION  4
+// (version 1's: the save without the side missions; version 2's: without the achievements; version 3's: without
+// survival)
+#define SAVE_V1_SIZE  offsetof(SaveGame, revealedCameoCount)
+#define SAVE_V2_SIZE  offsetof(SaveGame, achievements)
+#define SAVE_V3_SIZE  offsetof(SaveGame, highestSurvivalLevel)
+
+static SaveGame gSave;
+static bool     gLoaded;
+
+// CRC-32 (the zlib one)
+static uint32_t crc32(const void* data, size_t size)
+{
+	const uint8_t* p = data;
+	uint32_t c = 0xFFFFFFFFu;
+	for (size_t i = 0; i < size; i++) {
+		c ^= p[i];
+		for (int k = 0; k < 8; k++)
+			c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+	}
+	return ~c;
+}
+
+// A save file read whole into *s and checked: its version's size (a version 1 save's, without the side missions:
+// theirs then fresh, none done; a version 2 save's, without the achievements: all locked, the stats 0; a version 3
+// save's, without survival: no crystals, no level reached), its CRC-32 after it (or with `crcNeeded` false none at all:
+// the first saves'); false
+// if it isn't there or isn't whole (*s then holds whatever was read). (Read in place: a SaveGame is too big for a
+// second copy on the 3DS's 32 KB stack.)
+static bool readSave(const char* path, SaveGame* s, bool crcNeeded)
+{
+	FILE* f = fopen(path, "rb");
+	if (!f)
+		return false;
+	memset(s, 0, sizeof(*s));
+	uint32_t crc = 0;
+	const size_t head = offsetof(SaveGame, storyDifficulty);
+	bool ok = fread(s, 1, head, f) == head && !memcmp(s->magic, "TSAV", 4) &&
+	          s->version >= 1 && s->version <= SAVE_VERSION;
+	size_t size = !ok ? sizeof(*s) : s->version == 1 ? SAVE_V1_SIZE : s->version == 2 ? SAVE_V2_SIZE
+	            : s->version == 3 ? SAVE_V3_SIZE : sizeof(*s);
+	ok = ok && fread((uint8_t*)s + head, 1, size - head, f) == size - head;
+	size_t crcSize = ok ? fread(&crc, 1, sizeof(crc), f) : 0;
+	ok = ok && fgetc(f) == EOF;
+	fclose(f);
+	ok = ok && (crcSize == sizeof(crc) ? crc == crc32(s, size) : crcSize == 0 && !crcNeeded);
+	s->version = SAVE_VERSION;
+	return ok && s->heroCount >= 0 && s->heroCount <= SAVE_MAX_HEROES && s->levelCount >= 0 &&
+	       s->levelCount <= SAVE_MAX_LEVELS && s->revealedCameoCount <= SAVE_MAX_IDS &&
+	       s->completedSideCount <= SAVE_MAX_IDS && s->redeemableCount <= SAVE_MAX_IDS;
+}
+
+// The new save in the old one's place (the SD card's rename doesn't replace a file)
+static bool replaceSave(void)
+{
+	remove(SAVE_PATH);
+	return rename(SAVE_TMP_PATH, SAVE_PATH) == 0;
+}
+
+void saveResetStory(SaveGame* s)
+{
+	s->levelCount = 0;
+	memset(s->levels, 0, sizeof(s->levels));
+	memset(s->lastStagePlayed, 0, sizeof(s->lastStagePlayed));
+	memset(&s->lastVisitedWaypoint, 0, sizeof(s->lastVisitedWaypoint));
+	s->revealedCameoCount = s->completedSideCount = s->redeemableCount = 0;
+	memset(s->revealedCameos, 0, sizeof(s->revealedCameos));
+	memset(s->completedSide, 0, sizeof(s->completedSide));
+	memset(s->redeemable, 0, sizeof(s->redeemable));
+	s->storyDifficulty = 1; // (Difficulty.Normal)
+}
+
+void saveResetHeroes(SaveGame* s)
+{
+	for (int i = 0; i < s->heroCount; i++) {
+		s->heroes[i].score = 0;
+		s->heroes[i].powerLevel = 0;
+		s->heroes[i].endingViewed = 0;
+	}
+}
+
+static void saveReset(SaveGame* s)
+{
+	memset(s, 0, sizeof(*s));
+	memcpy(s->magic, "TSAV", 4);
+	s->version = SAVE_VERSION;
+	saveResetStory(s);
+}
+
+SaveGame* saveGet(void)
+{
+	if (gLoaded)
+		return &gSave;
+	gLoaded = true;
+	// (a whole new save still beside the old one, its swap cut off: the newest, put in its place now; else the save;
+	// else a fresh one)
+	if (readSave(SAVE_TMP_PATH, &gSave, true))
+		replaceSave();
+	else if (!readSave(SAVE_PATH, &gSave, false))
+		saveReset(&gSave);
+	return &gSave;
+}
+
+// (a write going on, and one made since saveWasWriting last looked: set by whichever thread writes)
+static volatile bool gWritingNow, gWroteSince;
+
+bool saveWasWriting(void)
+{
+	bool w = gWroteSince || gWritingNow;
+	gWroteSince = false;
+	return w;
+}
+
+static bool writeSaveFile(const SaveGame* s);
+
+// A save written out (the new one beside the old, then in its place)
+static bool writeSave(const SaveGame* s)
+{
+	gWritingNow = gWroteSince = true;
+	bool ok = writeSaveFile(s);
+	gWritingNow = false;
+	return ok;
+}
+
+static bool writeSaveFile(const SaveGame* s)
+{
+	FILE* f = fopen(SAVE_TMP_PATH, "wb");
+	if (!f)
+		return false;
+	uint32_t crc = crc32(s, sizeof(*s));
+	bool ok = fwrite(s, 1, sizeof(*s), f) == sizeof(*s) && fwrite(&crc, 1, sizeof(crc), f) == sizeof(crc);
+	ok = fclose(f) == 0 && ok;
+	if (!ok) { // (the old save kept)
+		remove(SAVE_TMP_PATH);
+		return false;
+	}
+	return replaceSave();
+}
+
+// The background writer (SaveSystem's: a save requested during play is written by its own thread, the game going on):
+// the save as it was asked for (a copy), written by a thread of lower priority than the game's, which runs while the
+// game's waits for the screen. The file is one writer's at a time; a write asked for later supersedes one not begun.
+static Thread     gWriter;
+static LightEvent gWriteAsked;
+static LightLock  gCopyLock, gFileLock;
+static SaveGame   gCopy, gWriting; // (the one asked for, the one being written: too big for a stack)
+static bool       gCopyPending;
+
+static void writerMain(void* arg)
+{
+	(void)arg;
+	crashCatch("save writer");
+	for (;;) {
+		LightEvent_Wait(&gWriteAsked);
+		LightLock_Lock(&gFileLock);
+		LightLock_Lock(&gCopyLock);
+		bool pending = gCopyPending;
+		if (pending)
+			gWriting = gCopy;
+		gCopyPending = false;
+		LightLock_Unlock(&gCopyLock);
+		if (pending)
+			writeSave(&gWriting);
+		LightLock_Unlock(&gFileLock);
+	}
+}
+
+void saveWriteLater(void)
+{
+	if (!gWriter) {
+		LightEvent_Init(&gWriteAsked, RESET_ONESHOT);
+		LightLock_Init(&gCopyLock);
+		LightLock_Init(&gFileLock);
+		s32 prio = 0x30;
+		svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+		gWriter = threadCreate(writerMain, NULL, 16 * 1024, prio + 1, -1, true);
+		if (!gWriter) { // (no thread: written now)
+			saveWrite();
+			return;
+		}
+	}
+	LightLock_Lock(&gCopyLock);
+	gCopy = *saveGet();
+	gCopyPending = true;
+	LightLock_Unlock(&gCopyLock);
+	LightEvent_Signal(&gWriteAsked);
+}
+
+bool saveWrite(void)
+{
+	if (!gWriter)
+		return writeSave(saveGet());
+	// (the writer's write finished first; one it hasn't begun is this one's to make)
+	LightLock_Lock(&gFileLock);
+	LightLock_Lock(&gCopyLock);
+	gCopyPending = false;
+	LightLock_Unlock(&gCopyLock);
+	bool ok = writeSave(saveGet());
+	LightLock_Unlock(&gFileLock);
+	return ok;
+}
+
+SaveHero* saveHero(SaveGame* s, const char* name)
+{
+	for (int i = 0; i < s->heroCount; i++)
+		if (!strncmp(s->heroes[i].name, name, SAVE_NAME_LEN - 1))
+			return &s->heroes[i];
+	if (s->heroCount >= SAVE_MAX_HEROES)
+		return NULL;
+	memset(s->survivalCrystals[s->heroCount], 0, sizeof(s->survivalCrystals[0]));
+	SaveHero* h = &s->heroes[s->heroCount++];
+	memset(h, 0, sizeof(*h));
+	snprintf(h->name, sizeof(h->name), "%s", name);
+	return h;
+}
+
+uint8_t* saveHeroCrystals(SaveGame* s, const char* name)
+{
+	SaveHero* h = saveHero(s, name);
+	return h ? s->survivalCrystals[h - s->heroes] : NULL;
+}
+
+int saveHeroCrystalTotal(SaveGame* s, const char* name)
+{
+	const uint8_t* c = saveHeroCrystals(s, name);
+	int n = 0;
+	for (int i = 0; c && i < SAVE_SURVIVAL_DIMENSIONS; i++)
+		n += c[i];
+	return n;
+}
+
+SaveLevelInfo* saveLevelInfo(SaveGame* s, const char* stage)
+{
+	for (int i = 0; i < s->levelCount; i++)
+		if (!strncmp(s->levels[i].stage, stage, SAVE_NAME_LEN - 1))
+			return &s->levels[i];
+	return NULL;
+}
+
+SaveLevelInfo* saveLevelInfoOrCreate(SaveGame* s, const char* stage)
+{
+	SaveLevelInfo* l = saveLevelInfo(s, stage);
+	if (l || s->levelCount >= SAVE_MAX_LEVELS)
+		return l;
+	l = &s->levels[s->levelCount++];
+	memset(l, 0, sizeof(*l));
+	snprintf(l->stage, sizeof(l->stage), "%s", stage);
+	l->bestTime = -1; // (SaveGame.INVALID_TIME)
+	return l;
+}
+
+bool saveHasGuid(const SaveGuid* list, int count, const SaveGuid* g)
+{
+	for (int i = 0; i < count; i++)
+		if (!memcmp(&list[i], g, sizeof(*g)))
+			return true;
+	return false;
+}
+
+bool saveAddGuid(SaveGuid* list, uint8_t* count, const SaveGuid* g)
+{
+	if (saveHasGuid(list, *count, g) || *count >= SAVE_MAX_IDS)
+		return false;
+	list[(*count)++] = *g;
+	return true;
+}
+
+void saveRemoveGuid(SaveGuid* list, uint8_t* count, const SaveGuid* g)
+{
+	for (int i = 0; i < *count; i++)
+		if (!memcmp(&list[i], g, sizeof(*g))) {
+			memmove(&list[i], &list[i + 1], sizeof(*g) * (size_t)(*count - i - 1));
+			(*count)--;
+			return;
+		}
+}
+
+
+===== SOURCE egr-stage/source/scene.c BYTE 0 =====
+#include <stdio.h>
+#include "scene.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "breakable.h"
+#include "character.h"
+#include "pickup.h"
+#include "player.h"
+#include "roomexit.h"
+#include "spawncoord.h"
+#include "spawner.h"
+#include "particles.h"
+#include "enemy.h"
+#include "settings.h"
+#ifdef __3DS__
+#include <malloc.h>
+#endif
+
+void* sceneObjectsAlloc(size_t count, size_t size)
+{
+#ifdef __3DS__
+	void* p = memalign(32, count * size);
+	if (p)
+		memset(p, 0, count * size);
+	return p;
+#else
+	return calloc(count, size);
+#endif
+}
+
+void sceneInit(Scene* s, StageCamera* camera, const CollisionMap* map, const AttackList* attacks)
+{
+	memset(s, 0, sizeof(*s));
+	s->camera = camera;
+	s->map = map;
+	s->attacks = attacks;
+	s->difficulty = 1;
+}
+
+/* The list itself is the authority; the sidecar can only authenticate
+ * the incarnations of entries admitted through native list operations.
+ * Any bypass or mismatched row closes the product binding, rather than
+ * trusting a surviving address or manufacturing new registration. */
+static bool membershipMatches(const SceneNativeMembership* m, const Scene* s)
+{
+    if (!m || !s || m->scene != s || s->nativeMembership != m ||
+        !m->serial || s->objectCount < 0 || s->objectCount > SCENE_MAX_OBJECTS ||
+        m->count != (unsigned)s->objectCount)
+        return false;
+    for (unsigned i = 0; i < m->count; ++i)
+        if (!m->rows[i].incarnation || !m->rows[i].body ||
+            m->rows[i].body != s->objects[i])
+            return false;
+    return true;
+}
+
+bool sceneNativeMembershipAttach(Scene* s, SceneNativeMembership* m,
+    uint64_t* serial, bool (*retire)(void*, SceneObject*, uint64_t), void* ctx)
+{
+    if (!s || !m || !serial || !retire || m->scene || m->count ||
+        s->nativeMembership || s->objectCount || s->started ||
+        *serial == UINT64_MAX)
+        return false;
+    memset(m, 0, sizeof *m);
+    m->scene = s;
+    m->serial = serial;
+    m->retire = retire;
+    m->retireCtx = ctx;
+    s->nativeMembership = m;
+    return true;
+}
+
+void sceneNativeMembershipDetach(Scene* s)
+{
+    if (!s || !s->nativeMembership)
+        return;
+    SceneNativeMembership* m = s->nativeMembership;
+    s->nativeMembership = NULL;
+    if (m->scene != s)
+        return;
+    /* Invalidate reads before any retirement callback. Rows retain only
+     * opaque addresses and serials, so the callback need not resolve them. */
+    m->scene = NULL;
+    if (m->count <= SCENE_MAX_OBJECTS && m->retire)
+        for (unsigned i = 0; i < m->count; ++i) {
+            SceneNativeMember row = m->rows[i];
+            if (row.body && row.incarnation &&
+                !m->retire(m->retireCtx, row.body, row.incarnation))
+                m->fault = true;
+        }
+    else
+        m->fault = true;
+    memset(m->rows, 0, sizeof m->rows);
+    m->count = 0;
+    m->serial = NULL;
+    m->retire = NULL;
+    m->retireCtx = NULL;
+}
+
+bool sceneNativeMembershipRead(void* ctx, const Scene* s,
+    const SceneObject* body, uint64_t* out)
+{
+    SceneNativeMembership* m = ctx;
+    if (!m || !s || !body || !out || m->fault ||
+        m->scene != s || s->nativeMembership != m)
+        return false;
+    if (!membershipMatches(m, s)) {
+        m->fault = true;
+        return false;
+    }
+    uint64_t found = 0;
+    for (unsigned i = 0; i < m->count; ++i)
+        if (m->rows[i].body == body) {
+            if (found) { // duplicate native admission is ambiguous
+                m->fault = true;
+                return false;
+            }
+            found = m->rows[i].incarnation;
+        }
+    if (!found)
+        return false;
+    *out = found;
+    return true;
+}
+
+/* Called after the one real append, never before the body exists in the
+ * native list. No callback creates/replaces actors. */
+static void membershipAdded(Scene* s, SceneObject* body)
+{
+    SceneNativeMembership* m = s->nativeMembership;
+    if (!m || m->fault)
+        return;
+    if (m->scene != s || !m->serial || *m->serial == UINT64_MAX ||
+        m->count >= SCENE_MAX_OBJECTS ||
+        s->objectCount != (int)m->count + 1 || s->objects[m->count] != body) {
+        m->fault = true;
+        return;
+    }
+    for (unsigned i = 0; i < m->count; ++i)
+        if (!m->rows[i].incarnation || m->rows[i].body != s->objects[i] ||
+            m->rows[i].body == body) {
+            m->fault = true;
+            return;
+        }
+    m->rows[m->count++] = (SceneNativeMember){ body, ++*m->serial };
+}
+
+/* Called after the central native list compaction, with the removed
+ * address captured before memmove. Surviving incarnation rows compact
+ * with their native members; stale pooled addresses cannot resolve. */
+static void membershipRemoved(Scene* s, unsigned index, SceneObject* body)
+{
+    SceneNativeMembership* m = s->nativeMembership;
+    if (!m)
+        return;
+    if (m->scene != s || m->count > SCENE_MAX_OBJECTS ||
+        s->objectCount < 0 || m->count != (unsigned)s->objectCount + 1 ||
+        index >= m->count || m->rows[index].body != body ||
+        !m->rows[index].incarnation) {
+        m->fault = true;
+        return;
+    }
+    const SceneNativeMember removed = m->rows[index];
+    memmove(m->rows + index, m->rows + index + 1,
+        (m->count - index - 1) * sizeof m->rows[0]);
+    m->rows[--m->count] = (SceneNativeMember){0};
+    const bool retired = m->retire &&
+        m->retire(m->retireCtx, removed.body, removed.incarnation);
+    if (!membershipMatches(m, s) || !retired)
+        m->fault = true;
+}
+
+void sceneFree(Scene* s)
+{
+    s->productContactPhase = NULL;
+    s->productContactCtx = NULL;
+    sceneNativeMembershipDetach(s);
+	for (int i = 0; i < s->poolCount; i++)
+		if (s->pools[i].ownsObjects)
+			free(s->pools[i].objects);
+	for (int i = 0; i < 256; i++)
+		free(s->links[i]);
+	memset(s->links, 0, sizeof(s->links));
+	free(s->unlinkPending);
+	s->unlinkPending = NULL;
+	s->unlinkPendingCount = s->unlinkPendingCap = 0;
+}
+
+// The passes of sceneTick an object takes part in (Scene.objectInfo, above its kind)
+enum {
+	INFO_TICK = 0x40,  // a pre-tick or a tick
+	INFO_POST = 0x80,  // a post-tick
+	INFO_VIS = 0x100,  // a visibility update
+	INFO_BODY = 0x200, // a body (sceneHasBody)
+};
+
+static uint16_t infoOf(const SceneObject* o)
+{
+	return (uint16_t)(o->kind | (o->vt->preTick || o->vt->tick ? INFO_TICK : 0) | (o->vt->postTick ? INFO_POST : 0) |
+	                  (o->vt->updateVisibility ? INFO_VIS : 0) | (sceneHasBody(o) ? INFO_BODY : 0));
+}
+
+// (the list's object at i gone: the ones after it, and their infos, a place down)
+static void listRemoveAt(Scene* s, int i)
+{
+    SceneObject* removed = s->objects[i];
+	memmove(&s->objects[i], &s->objects[i + 1], (size_t)(s->objectCount - i - 1) * sizeof(SceneObject*));
+	memmove(&s->objectInfo[i], &s->objectInfo[i + 1], (size_t)(s->objectCount - i - 1) * sizeof(uint16_t));
+	s->objectCount--;
+    membershipRemoved(s, (unsigned)i, removed);
+}
+
+static void sceneAddWithViews(Scene* s, SceneObject* o,
+    bool retainLevel, bool publishSeat)
+{
+	if (s->objectCount >= SCENE_MAX_OBJECTS)
+		return;
+	s->staticBodies = NULL; // (the collision pass's list: out of date)
+	o->index = s->objectCount;
+	s->objectInfo[s->objectCount] = infoOf(o);
+	s->objects[s->objectCount++] = o;
+	if (!o->pooled || !o->animAudibleSet) { // (a pooled one's animator keeps what it last had: JustSpawned redoes it)
+		o->animAudible = true;
+		o->animAudibleSet = true;
+	}
+	if (retainLevel && !s->started)
+		s->level[s->levelCount++] = o;
+	if (publishSeat && o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
+		s->players[s->playerCount++] = (struct Player*)o;
+    membershipAdded(s, o);
+}
+
+void sceneAdd(Scene* s, SceneObject* o)
+{
+    sceneAddWithViews(s, o, true, true);
+}
+
+bool sceneAddPooledPlayerBody(Scene* s, SceneObject* o)
+{
+    if (!s || !o || o->kind != OBJ_PLAYER || !o->pooled || !o->disposed ||
+        !o->vt || !s->nativeMembership || s->nativeMembership->fault ||
+        !membershipMatches(s->nativeMembership, s) ||
+        s->objectCount >= SCENE_MAX_OBJECTS)
+        return false;
+    for (int i = 0; i < s->objectCount; ++i)
+        if (s->objects[i] == o)
+            return false;
+    // Both selected and reserve heroes are physical bodies in the same
+    // layer, not authored rows or a pair of controlling seats.
+    sceneAddWithViews(s, o, false, false);
+    uint64_t incarnation;
+    return sceneNativeMembershipRead(s->nativeMembership, s, o, &incarnation);
+}
+
+void sceneAddTransient(Scene* s, SceneObject* o)
+{
+	if (s->objectCount >= SCENE_MAX_OBJECTS)
+		return;
+	o->transient = true;
+	s->staticBodies = NULL;
+	o->index = s->objectCount;
+	s->objectInfo[s->objectCount] = infoOf(o);
+	s->objects[s->objectCount++] = o;
+	o->animAudible = true;
+    membershipAdded(s, o);
+}
+
+void sceneRemoveObject(Scene* s, SceneObject* o)
+{
+	int i = o->index;
+	if (i < 0 || i >= s->objectCount || s->objects[i] != o)
+		return;
+	o->active = false;
+	s->staticBodies = NULL;
+	listRemoveAt(s, i);
+	for (; i < s->objectCount; i++)
+		s->objects[i]->index = i;
+	o->index = -1;
+}
+
+void sceneLoseFocus(Scene* s)
+{
+	for (int i = s->objectCount - 1; i >= 0; i--) {
+		SceneObject* o = s->objects[i];
+		if (o->vt && o->vt->loseFocus)
+			o->vt->loseFocus(o, s);
+	}
+}
+
+static void playfieldPostTick(Scene* s, float dt);
+
+void sceneRegainFocus(Scene* s)
+{
+	for (int i = s->objectCount - 1; i >= 0; i--) {
+		SceneObject* o = s->objects[i];
+		if (o->vt && o->vt->regainFocus)
+			o->vt->regainFocus(o, s);
+	}
+	for (int i = s->objectCount - 1; i >= 0; i--) {
+		SceneObject* o = s->objects[i];
+		if (o->vt && o->vt->postRegainFocus)
+			o->vt->postRegainFocus(o, s);
+	}
+	playfieldPostTick(s, 0); // (Scene2d.RegainFocus ends with Playfield.PostTick(0))
+}
+
+void sceneRemovePlayer(Scene* s, struct Player* p)
+{
+	for (int i = 0; i < s->playerCount; i++)
+		if (s->players[i] == p) {
+			memmove(&s->players[i], &s->players[i + 1], (size_t)(s->playerCount - i - 1) * sizeof(s->players[0]));
+			s->playerCount--;
+			break;
+		}
+}
+
+// GroupAttackDelayManager.CanStart / Start (AttackDelayGroup.FootWhip)
+bool sceneWhipAttackCanStart(const Scene* s, const struct Player* p)
+{
+	for (int i = 0; i < s->whipDelayCount; i++)
+		if (s->whipDelayPlayers[i] == p)
+			return s->whipDelayTimers[i] <= 0;
+	return true;
+}
+
+void sceneWhipAttackStart(Scene* s, struct Player* p)
+{
+	for (int i = 0; i < s->whipDelayCount; i++)
+		if (s->whipDelayPlayers[i] == p) {
+			s->whipDelayTimers[i] = gSettings.footWhipGroupAttackDelay;
+			return;
+		}
+	if (s->whipDelayCount < SCENE_MAX_PLAYERS) {
+		s->whipDelayPlayers[s->whipDelayCount] = p;
+		s->whipDelayTimers[s->whipDelayCount++] = gSettings.footWhipGroupAttackDelay;
+	}
+}
+
+// ---- Scene2d's player spawner ----
+
+void sceneAddSpawnPoint(Scene* s, int playerIndex, Vec3 pos)
+{
+	if (s->spawnPointCount >= SCENE_MAX_SPAWN_POINTS)
+		return;
+	s->spawnPointIndex[s->spawnPointCount] = playerIndex;
+	s->spawnPoints[s->spawnPointCount++] = pos;
+}
+
+void sceneRequestSpawnerDisabled(Scene* s, SceneObject* o)
+{
+	for (int i = 0; i < s->spawnDisablerCount; i++)
+		if (s->spawnDisablers[i] == o)
+			return;
+	if (s->spawnDisablerCount < SCENE_MAX_SPAWN_DISABLERS)
+		s->spawnDisablers[s->spawnDisablerCount++] = o;
+}
+
+void sceneStopRequestSpawnerDisabled(Scene* s, SceneObject* o)
+{
+	for (int i = 0; i < s->spawnDisablerCount; i++)
+		if (s->spawnDisablers[i] == o) {
+			memmove(&s->spawnDisablers[i], &s->spawnDisablers[i + 1], (size_t)(s->spawnDisablerCount - i - 1) * sizeof(SceneObject*));
+			s->spawnDisablerCount--;
+			break;
+		}
+	if (s->spawnDisablerCount == 0)
+		s->delayEnableSpawn = 0.1f;
+}
+
+// Scene2d.SpawnerEnabled (SpawnerEnabledOnStart: on)
+static bool spawnerEnabled(const Scene* s) { return !s->spawnerOff && s->spawnDisablerCount == 0 && s->delayEnableSpawn <= 0; }
+
+// Scene2d.GetSpawnPosition: the first spawn point, or the player's own, where it is (or on screen). (Without
+// any: where the other players are, or a floor found from the screen's bottom; not with one player spawning
+// at its point first.)
+static bool spawnPosition(const Scene* s, int index, bool atSpawnPoint, Vec3* out)
+{
+	Rect z = sceneScreenZone(s);
+	bool found = false, any = false;
+	for (int i = 0; i < s->spawnPointCount; i++) {
+		if (s->spawnPointIndex[i] == index || !any) {
+			any = true;
+			const Vec3* p = &s->spawnPoints[i];
+			if (atSpawnPoint || ((float)z.x <= p->x && p->x < (float)(z.x + z.w) && (float)z.y <= p->y &&
+			                     p->y < (float)(z.y + z.h))) { // (Rectangle.Contains(Position2D))
+				found = true;
+				*out = *p;
+			}
+		}
+	}
+	return found;
+}
+
+/* A local actor can be allocated through playerInit before it enters the
+ * scene. Only report it as a cast target once it has actually joined. */
+struct Player* scenePlayerById(const Scene* s, int id)
+{
+	if (id < 0 || id >= SCENE_MAX_PLAYERS) return NULL;
+	if (!s->localPlayerCount)
+		return id == 0 && s->playerCount > 0 && s->players[0]->c.obj.active ? s->players[0] : NULL;
+	if ((unsigned)id >= s->localPlayerCount || !s->localPlayers[id]) return NULL;
+	for (int i = 0; i < s->playerCount; i++)
+		if (s->players[i] == s->localPlayers[id] && s->players[i]->c.obj.active) return s->players[i];
+	return NULL;
+}
+
+bool scenePartySpawnPosition(const Scene* s, int id, bool authored, Vec3* out)
+{
+	if (id < 0 || (unsigned)id >= s->localPlayerCount) return false;
+	const Rect zone = sceneScreenZone(s);
+	for (int i = 0; i < s->spawnPointCount; i++) {
+		const Vec3 p = s->spawnPoints[i];
+		if (s->spawnPointIndex[i] == id && (authored || rectContainsPoint(zone, p.x, p.y))) {
+			*out = p;
+			return true;
+		}
+	}
+	/* Some authored rooms only have a lead spawn. Use the original
+	 * spawner's fallback point, or a live party member's established floor. */
+	if (spawnPosition(s, id, authored, out)) return true;
+	for (int i = 0; i < s->playerCount; i++) {
+		const Player* p = s->players[i];
+		if (p->c.obj.active && !charIsDead(&p->c) && rectContainsPoint(zone, p->c.obj.pos.x, p->c.obj.pos.y)) {
+			*out = (Vec3){ p->c.obj.pos.x, p->c.obj.pos.y, p->c.floorHeight };
+			return true;
+		}
+	}
+	return false;
+}
+
+// Scene2d.SpawnPlayers / SpawnPlayer
+static void spawnPlayers(Scene* s, bool atSpawnPoint);
+void sceneSpawnPlayers(Scene* s, bool atSpawnPoint) { spawnPlayers(s, atSpawnPoint); }
+static void spawnPlayers(Scene* s, bool atSpawnPoint)
+{
+	if (s->localPlayerCount > 1) {
+		if (!spawnerEnabled(s)) return;
+		if (s->spawnPlayer)
+			for (unsigned id = 0; id < s->localPlayerCount && id < SCENE_MAX_PLAYERS; id++) {
+				Vec3 pos;
+				if (!s->localPlayers[id] || scenePlayerById(s, (int)id) ||
+				    !scenePartySpawnPosition(s, (int)id, atSpawnPoint, &pos)) continue;
+				if (s->spawnPlayer(s, (int)id, pos, false, s->spawnPlayerCtx)) {
+					Player* added = scenePlayerById(s, (int)id);
+					if (added) sceneBroadcast(s, NULL, MSG_PLAYER_SPAWNED, added);
+				}
+			}
+		s->attemptedToSpawnPlayersOnce = true;
+		return;
+	}
+	if (spawnerEnabled(s) && s->playerCount == 0 && s->spawnPlayer) {
+		Vec3 pos;
+		if (spawnPosition(s, 0, atSpawnPoint, &pos) && s->spawnPlayer(s, 0, pos, false, s->spawnPlayerCtx))
+			sceneBroadcast(s, NULL, MSG_PLAYER_SPAWNED, s->players[0]);
+	}
+	if (spawnerEnabled(s))
+		s->attemptedToSpawnPlayersOnce = true;
+}
+
+void sceneTickSpawner(Scene* s, float dt)
+{
+	spawnPlayers(s, !s->attemptedToSpawnPlayersOnce);
+	// CleanUpCutsceneLockRequests
+	if (s->delayEnableSpawn > 0)
+		s->delayEnableSpawn -= dt;
+	for (int i = s->spawnDisablerCount - 1; i >= 0; i--)
+		if (!s->spawnDisablers[i]->active) {
+			memmove(&s->spawnDisablers[i], &s->spawnDisablers[i + 1], (size_t)(s->spawnDisablerCount - i - 1) * sizeof(SceneObject*));
+			s->spawnDisablerCount--;
+		}
+}
+
+bool gDisableCameraShake;
+
+void sceneReset(Scene* s)
+{
+	s->whipDelayCount = 0; // (GameInfo.SceneReset: GroupAttackDelayManager.Reset)
+	s->hudCutsceneActive = false; // (Scene2d.Reset: MainHUD.Reset)
+	s->disableCameraShake = gDisableCameraShake; // (and the shaking as the options have it)
+	memset(s->bubbles, 0, sizeof(s->bubbles)); // (the pooled speech bubbles back to their pool)
+	// (Scene2d.Reset: the spawner back to on (SpawnerEnabledOnStart), nothing disabling it, before the objects reset)
+	s->spawnerOff = s->spawnerOffOnStart;
+	s->spawnDisablerCount = 0;
+	s->attemptedToSpawnPlayersOnce = false;
+	s->allowSpawningOverPits = false; // (then the autoscroll controller's reset, with the objects)
+	// (Scene2d.Reset: the ambient colors back to transparent; ColorOverlayGameObject.Reset: no flash)
+	memset(s->backgroundAmbient, 0, sizeof(s->backgroundAmbient));
+	memset(s->foregroundAmbient, 0, sizeof(s->foregroundAmbient));
+	memset(&s->backgroundOverlay, 0, sizeof(s->backgroundOverlay));
+	memset(&s->foregroundOverlay, 0, sizeof(s->foregroundOverlay));
+	// (GameCamera2d.Reset: Fader.Reset)
+	s->faderState = FADER_FADED_IN;
+	s->faderDuration = s->faderTimer = 0;
+	memcpy(s->faderColor, (const uint8_t[4]){ 0, 0, 0, 255 }, 4);
+	// GameObjectLayer.Reset: spawned pool objects go back to their pools (Unspawn) and other unsaved ones go
+	// (Uninit); every other object resets, then post-resets, last to first (unsaved ones added meanwhile neither);
+	// then the screen visibility.
+	for (int i = s->objectCount - 1; i >= 0; i--) {
+		SceneObject* o = s->objects[i];
+		if (!o->pooled && !o->transient)
+			continue;
+		o->active = false;
+		o->disposed = o->pooled;
+		if (o->transient)
+			o->index = -1;
+		s->staticBodies = NULL;
+		listRemoveAt(s, i);
+	}
+	for (int i = 0; i < s->objectCount; i++)
+		s->objects[i]->index = i;
+	for (int i = s->objectCount - 1; i >= 0; i--)
+		if (s->objects[i]->vt->reset)
+			s->objects[i]->vt->reset(s->objects[i], s);
+	for (int i = s->objectCount - 1; i >= 0; i--)
+		if (!s->objects[i]->transient && s->objects[i]->vt->postReset)
+			s->objects[i]->vt->postReset(s->objects[i], s);
+	// (NeedsVisibilityCheck: only the active ones; an inactive one keeps what it had, not visible from the start)
+	for (int i = 0; i < s->objectCount; i++)
+		if (s->objects[i]->active && s->objects[i]->vt->updateVisibility) {
+			s->objects[i]->vt->updateVisibility(s->objects[i], s);
+			s->objects[i]->animAudible = s->objects[i]->visibleOnScreen; // (its animator told)
+		}
+	s->started = true;
+	// GameInfo.SceneReset: SnapCameraToSpawnPosition (the first spawn point's closest spot on the camera's path)
+	if (s->camera && s->spawnPointCount > 0)
+		cameraSnapToClosestWaypoint(s->camera, s->spawnPoints[0].x, s->spawnPoints[0].y);
+	spawnPlayers(s, true); // (Scene2d.Reset's end)
+}
+
+SceneObject* sceneLevelObject(const Scene* s, int index)
+{
+	return index >= 0 && index < s->levelCount ? s->level[index] : NULL;
+}
+
+SceneObject* sceneSpawnPooled(Scene* s, int pool, Vec3 pos)
+{
+	if (pool < 0 || pool >= s->poolCount)
+		return NULL;
+	ScenePool* p = &s->pools[pool];
+	SceneObject* o = NULL;
+	for (int i = 0; i < p->count && !o; i++)
+		if (p->objects[i]->disposed)
+			o = p->objects[i];
+	if (!o && s->growPool && p->count > 0) {
+		// All in use: GameObjectPoolManager makes a fifth more (rounded up), then spawns from them
+		int n = (int)ceil((double)((float)p->count * 0.2f));
+		SceneObject** grown = malloc((size_t)(p->count + n) * sizeof(SceneObject*));
+		if (grown) {
+			memcpy(grown, p->objects, (size_t)p->count * sizeof(SceneObject*));
+			int made = s->growPool(s, pool, grown + p->count, n, s->growPoolCtx);
+			if (p->ownsObjects)
+				free(p->objects);
+			p->objects = grown;
+			p->ownsObjects = true;
+			p->count += made;
+			for (int i = 0; i < p->count && !o; i++)
+				if (p->objects[i]->disposed)
+					o = p->objects[i];
+		}
+	}
+	if (!o)
+		return NULL;
+	// (The pools are the stage's: one made in a room's scene may join another's.)
+	if (sceneHasBody(o))
+		((Character*)o)->scene = s;
+	else if (o->kind == OBJ_SPAWNER)
+		((AnimatedSpawner*)o)->scene = s;
+	else if (o->kind == OBJ_PARTICLEFX)
+		particleFXSetScene((ParticleFX*)o, s);
+	else if (o->kind == OBJ_SPAWN_COORDINATOR)
+		((SpawnCoordinator*)o)->scene = s;
+	sceneAdd(s, o);
+	o->disposed = false;
+	o->initialPos = pos;
+	o->startActive = true;
+	if (o->kind == OBJ_ENEMY) // (Creator = null)
+		((Enemy*)o)->creator = NULL;
+	if (o->vt->reset)
+		o->vt->reset(o, s);
+	if (o->vt->postReset)
+		o->vt->postReset(o, s);
+	// JustSpawned (RecomputeVisibleAudibleOnScreen only: OnMovedOutsideScene is the layer's tick's)
+	if (o->vt->updateVisibility) {
+		s->justSpawning = true;
+		o->vt->updateVisibility(o, s);
+		o->animAudible = o->visibleOnScreen;
+		s->justSpawning = false;
+	}
+	if (o->kind == OBJ_BREAKABLE) {
+		extern void breakableJustSpawned(struct Breakable * b, Scene * s);
+		breakableJustSpawned((struct Breakable*)o, s);
+	}
+	return o;
+}
+
+// GameObjectLayer.ProcessRemoval: pooled objects that have gone inactive (and objects marked for removal)
+// leave the scene's list.
+static void processRemoval(Scene* s)
+{
+	bool removed = false;
+	for (int i = s->objectCount - 1; i >= 0; i--) {
+		SceneObject* o = s->objects[i];
+		if (o->markForRemove || (o->pooled && !o->active && !o->keepFromPoolRemoval)) {
+			if (o->pooled)
+				o->disposed = true;
+			s->staticBodies = NULL;
+			listRemoveAt(s, i);
+			removed = true;
+		}
+	}
+	if (removed)
+		for (int i = 0; i < s->objectCount; i++)
+			s->objects[i]->index = i;
+}
+
+// ---- Random ----
+
+uint32_t sceneRandomU32(Scene* s, const char* site)
+{
+	if (s->randomOverride)
+		return s->randomOverride(s->randomCtx, site);
+	return randomU32(&gRandom);
+}
+
+double sceneRandomDouble(Scene* s, const char* site) { return (double)sceneRandomU32(s, site) * 2.3283064365386963E-10; }
+
+int sceneRandomNext(Scene* s, const char* site)
+{
+	for (;;) { // (MersenneTwister.Next: [0, int.MaxValue))
+		uint32_t v = s->randomUnrecorded ? s->randomUnrecorded(s->randomCtx, site) : sceneRandomU32(s, site);
+		int n = (int)(v >> 1);
+		if (n != 0x7FFFFFFF)
+			return n;
+	}
+}
+
+int sceneRandomInt(Scene* s, const char* site, int start, int end)
+{
+	if (start > end) {
+		int t = start;
+		start = end;
+		end = t;
+	}
+	// Next(start, end + 1) through DoSampleInteger (end + 1 is never int.MaxValue here)
+	return (int)(sceneRandomDouble(s, site) * (double)(end + 1 - start)) + start;
+}
+
+float sceneRandomFloat(Scene* s, const char* site, float start, float end)
+{
+	if (start > end) {
+		float t = start;
+		start = end;
+		end = t;
+	}
+	return (float)sceneRandomDouble(s, site) * (end - start) + start;
+}
+
+// ---- Messages ----
+
+void sceneLink(Scene* s, int message, SceneObject* o)
+{
+	if (s->unlinkPendingCount)
+		sceneUnlinkFlush(s);
+	if (message < 0 || message >= 256)
+		return;
+	if (s->linkCount[message] == s->linkCap[message]) {
+		int cap = s->linkCap[message] ? s->linkCap[message] * 2 : 32;
+		SceneObject** links = realloc(s->links[message], (size_t)cap * sizeof(SceneObject*));
+		if (!links)
+			return;
+		s->links[message] = links;
+		s->linkCap[message] = cap;
+	}
+	s->links[message][s->linkCount[message]++] = o;
+}
+
+static int byPointer(const void* a, const void* b)
+{
+	uintptr_t x = (uintptr_t) * (SceneObject* const*)a, y = (uintptr_t) * (SceneObject* const*)b;
+	return x < y ? -1 : x > y;
+}
+
+void sceneUnlinkFlush(Scene* s)
+{
+	int n = s->unlinkPendingCount;
+	if (!n)
+		return;
+	s->unlinkPendingCount = 0;
+	SceneObject** gone = s->unlinkPending;
+	qsort(gone, (size_t)n, sizeof(gone[0]), byPointer);
+	for (int m = 0; m < 256; m++) {
+		int kept = 0;
+		for (int i = 0; i < s->linkCount[m]; i++) {
+			SceneObject* o = s->links[m][i];
+			int lo = 0, hi = n;
+			while (lo < hi) {
+				int mid = (lo + hi) / 2;
+				if ((uintptr_t)gone[mid] < (uintptr_t)o)
+					lo = mid + 1;
+				else
+					hi = mid;
+			}
+			if (lo == n || gone[lo] != o)
+				s->links[m][kept++] = o;
+		}
+		s->linkCount[m] = kept;
+	}
+}
+
+void sceneUnlinkLater(Scene* s, SceneObject* o)
+{
+	if (s->unlinkPendingCount == s->unlinkPendingCap) {
+		int cap = s->unlinkPendingCap ? s->unlinkPendingCap * 2 : 256;
+		SceneObject** p = realloc(s->unlinkPending, (size_t)cap * sizeof(SceneObject*));
+		if (!p) {
+			sceneUnlinkAll(s, o); // (now, the ones before it first)
+			return;
+		}
+		s->unlinkPending = p;
+		s->unlinkPendingCap = cap;
+	}
+	s->unlinkPending[s->unlinkPendingCount++] = o;
+}
+
+void sceneUnlinkAll(Scene* s, SceneObject* o)
+{
+	if (s->unlinkPendingCount)
+		sceneUnlinkFlush(s);
+	for (int m = 0; m < 256; m++) {
+		int n = 0;
+		for (int i = 0; i < s->linkCount[m]; i++)
+			if (s->links[m][i] != o)
+				s->links[m][n++] = s->links[m][i];
+		s->linkCount[m] = n;
+	}
+}
+
+void sceneRelink(Scene* s, SceneObject* o)
+{
+	if (o->vt && o->vt->addMessageLinks)
+		o->vt->addMessageLinks(o, s);
+}
+
+void sceneSendTo(Scene* s, SceneObject* sender, SceneObject* recipient, int message, const void* param)
+{
+	if (recipient && recipient->initialized && recipient->vt->message)
+		recipient->vt->message(recipient, s, sender, message, param);
+}
+
+void sceneBroadcast(Scene* s, SceneObject* sender, int message, const void* param)
+{
+	if (s->unlinkPendingCount)
+		sceneUnlinkFlush(s);
+	if (message < 0 || message >= 256)
+		return;
+	if (message == MSG_CUTSCENE_LOCK || message == MSG_CUTSCENE_UNLOCK) // (MainHUD's: linked to both)
+		s->hudCutsceneActive = message == MSG_CUTSCENE_LOCK;
+	for (int i = s->linkCount[message] - 1; i >= 0; i--) {
+		SceneObject* o = s->links[message][i];
+		if (!o->disposed && o->vt->message)
+			o->vt->message(o, s, sender, message, param);
+	}
+}
+
+// ---- Collision manager (attack boxes) ----
+
+void sceneInvalidate(Scene* s, SceneObject* o)
+{
+    SceneNativeMembership* m=s?s->nativeMembership:NULL;
+    if(m&&m->originalInvalidationOps){
+        bool suppress=false;
+        if(m->fault||m->scene!=s||!o||m->inOriginalInvalidation){
+            m->fault=true;
+            return;
+        }
+        m->inOriginalInvalidation=true;
+        bool accepted=m->originalInvalidationOps->invalidate_original_game_object(
+            m->originalInvalidationOps->ctx,s,o,&suppress);
+        m->inOriginalInvalidation=false;
+        if(!accepted||m->fault){m->fault=true;return;}
+        if(suppress)return;
+    }
+	for (int i = 0; i < s->invalidatedCount; i++)
+		if (s->invalidated[i] == o)
+			return;
+	if (s->invalidatedCount < SCENE_MAX_OBJECTS)
+		s->invalidated[s->invalidatedCount++] = o;
+}
+
+static void listAdd(SceneObject** list, int* count, SceneObject* o)
+{
+	for (int i = 0; i < *count; i++)
+		if (list[i] == o)
+			return;
+	list[(*count)++] = o;
+}
+
+static void listRemove(SceneObject** list, int* count, SceneObject* o)
+{
+	for (int i = 0; i < *count; i++) {
+		if (list[i] == o) {
+			memmove(&list[i], &list[i + 1], (size_t)(*count - i - 1) * sizeof(*list));
+			(*count)--;
+			return;
+		}
+	}
+}
+
+static bool isCharacter(const SceneObject* o) { return o->kind == OBJ_PLAYER || o->kind == OBJ_ENEMY || o->kind == OBJ_BREAKABLE; }
+
+// GetVulnerabilityBoxDefaultType / GetAttackBoxDefaultType for the characters ported.
+static uint16_t vulnerabilityType(const SceneObject* o)
+{
+	extern bool breakableIsGroundDud(const SceneObject* o);
+	extern bool breakableIsShredderClone(const SceneObject* o);
+	if (breakableIsGroundDud(o) || breakableIsShredderClone(o)) // (MetalheadGroundDud, SuperShredderClone: hit as an enemy)
+		return COL_ENEMY;
+	return o->kind == OBJ_PLAYER ? COL_PLAYER : o->kind == OBJ_ENEMY ? COL_ENEMY : o->kind == OBJ_BREAKABLE ? COL_BREAKABLE : 0;
+}
+
+uint16_t enemyAttackBoxType(const Character* c);
+uint16_t projectileAttackBoxType(const Character* c);
+uint16_t hazardAttackBoxType(const Character* c);
+void hazardOnAttackOutcome(Character* c, Scene* s, const AttackResult* r);
+void projectileOnAttackOutcome(Character* c, Scene* s, const AttackResult* r);
+const SceneObject* projectileIgnored(const Character* c);
+
+static uint16_t attackType(const SceneObject* o)
+{
+	if (o->kind == OBJ_PLAYER) // (Player.GetAttackBoxDefaultType: thrown by an enemy, it hits players)
+		return ((const Character*)o)->isThrownByOpponent ? (COL_PLAYER | COL_BREAKABLE) : (COL_ENEMY | COL_BREAKABLE);
+	if (o->kind == OBJ_ENEMY)
+		return enemyAttackBoxType((const Character*)o);
+	if (o->kind == OBJ_PROJECTILE)
+		return projectileAttackBoxType((const Character*)o);
+	if (o->kind == OBJ_HAZARD)
+		return hazardAttackBoxType((const Character*)o);
+	if (o->kind == OBJ_BAXTER_LASER) // (StaticHazard.GetAttackBoxDefaultType)
+		return COL_PLAYER;
+	if (o->kind == OBJ_BREAKABLE) {
+		// Breakable.GetAttackBoxDefaultType
+		int t = ((const Breakable*)o)->data->b.attackTargets;
+		return t == ATTACK_TARGET_PLAYERS ? COL_PLAYER : t == ATTACK_TARGET_ENEMIES ? COL_ENEMY : (COL_PLAYER | COL_ENEMY);
+	}
+	return 0;
+}
+
+// CollisionManager.UpdateAttackCache
+static void updateAttackCache(Scene* s)
+{
+	for (int i = 0; i < s->invalidatedCount; i++) {
+		SceneObject* o = s->invalidated[i];
+		bool disabled = sceneHasBody(o) && !((Character*)o)->bodyEnabled;
+		uint16_t vt = vulnerabilityType(o);
+		if (!o->active || disabled || vt == 0) {
+			listRemove(s->defenderCache, &s->defenderCount, o);
+			listRemove(s->enemyCache, &s->enemyCount, o);
+			listRemove(s->friendlyCache, &s->friendlyCount, o);
+		} else {
+			listAdd(s->defenderCache, &s->defenderCount, o);
+			if (vt & (COL_ENEMY | COL_BREAKABLE))
+				listAdd(s->enemyCache, &s->enemyCount, o);
+			if (vt & COL_PLAYER)
+				listAdd(s->friendlyCache, &s->friendlyCount, o);
+		}
+		uint16_t at = attackType(o);
+		if (!o->active || disabled || at == 0)
+			listRemove(s->attackerCache, &s->attackerCount, o);
+		else
+			listAdd(s->attackerCache, &s->attackerCount, o);
+	}
+	s->invalidatedCount = 0;
+}
+
+// ParisMath.IntersectHitboxes
+static bool intersectHitboxes(Rect a, float ya, Range da, Rect b, float yb, Range db)
+{
+	if (a.x < b.x + b.w && b.x < a.x + a.w) {
+		float na = ya - (float)a.y, nb = yb - (float)b.y;
+		if (na > nb - (float)b.h && nb > na - (float)a.h && rangeIntersects(da, db))
+			return true;
+	}
+	return false;
+}
+
+// The victims' vulnerability boxes as the attack box pass worked them out (charVulnBoxCount, charVulnBox, its depth),
+// kept for the next attacker's boxes: the same until a hit lands (charApplyAttack and all it sets off are what changes a
+// character in the pass) or Chrome Dome's box puts him at his fist's depth (attackBoxBase). Speed only: a stampede's
+// rats test the player's boxes, each one in turn.
+#define VULN_CACHE       4
+#define VULN_CACHE_BOXES 16
+typedef struct {
+	const Character* victim;
+	uint32_t         serial;
+	int              count;
+	uint16_t         known; // (bit j: box j worked out)
+	Rect             box[VULN_CACHE_BOXES];
+	Range            depth[VULN_CACHE_BOXES];
+} VulnCache;
+static VulnCache gVulnCache[VULN_CACHE];
+static uint32_t  gVulnSerial; // (a new one: every box kept before stale)
+static int       gVulnNext;
+
+static VulnCache* vulnCacheFor(const Character* v)
+{
+	for (int i = 0; i < VULN_CACHE; i++)
+		if (gVulnCache[i].victim == v && gVulnCache[i].serial == gVulnSerial)
+			return &gVulnCache[i];
+	VulnCache* e = &gVulnCache[gVulnNext];
+	gVulnNext = (gVulnNext + 1) % VULN_CACHE;
+	e->victim = v;
+	e->serial = gVulnSerial;
+	e->count = charVulnBoxCount(v);
+	e->known = 0;
+	return e;
+}
+
+static bool vulnBoxCached(VulnCache* e, int j, Rect* box, Range* depth)
+{
+	if (j >= VULN_CACHE_BOXES) {
+		*box = charVulnBox(e->victim, j, true);
+		*depth = charVulnBoxDepthAt(e->victim, j);
+		return !rectIsEmpty(*box);
+	}
+	if (!(e->known & (1u << j))) {
+		e->box[j] = charVulnBox(e->victim, j, true);
+		e->depth[j] = rectIsEmpty(e->box[j]) ? (Range){ 0, 0 } : charVulnBoxDepthAt(e->victim, j);
+		e->known |= (uint16_t)(1u << j);
+	}
+	*box = e->box[j];
+	*depth = e->depth[j];
+	return !rectIsEmpty(*box);
+}
+
+static void doSingleAttackBox(Scene* s, Character* attacker, int boxIndex)
+{
+	Rect box = charAttackBox(attacker, boxIndex);
+	if (attacker->boxAnimFirstPerson) // (his box set his depth: his own boxes kept are stale)
+		gVulnSerial++;
+	if (rectIsEmpty(box))
+		return;
+	const DamageInfo* dmgRef = charAttackBoxDamage(attacker, boxIndex);
+	if (!dmgRef)
+		return;
+	// The game passes the damage info by reference; a hit can't replace it mid-loop for the boxes ported.
+	uint16_t type = attackType(&attacker->obj);
+	SceneObject** list;
+	int* count;
+	if (type == (COL_ENEMY | COL_BREAKABLE)) {
+		list = s->enemyCache;
+		count = &s->enemyCount;
+	} else if (type == COL_PLAYER) {
+		list = s->friendlyCache;
+		count = &s->friendlyCount;
+	} else {
+		list = s->defenderCache;
+		count = &s->defenderCount;
+	}
+	int qx = box.x >> 8, qy = box.y >> 8; // Rectangle.Origin: the top-left corner
+	int nx = (box.w >> 8) + 1, ny = (box.h >> 8) + 1;
+	Range attDepth = { 0, 0 };
+	uint32_t attDepthSerial = gVulnSerial - 1;
+	for (int i = 0; i < *count; i++) {
+		SceneObject* vo = list[i];
+		if (!isCharacter(vo))
+			continue;
+		Character* victim = (Character*)vo;
+		int vx = (int)vo->pos.x >> 8, vy = (int)vo->pos.y >> 8;
+		if ((vx > qx ? vx - qx : qx - vx) > nx || (vy > qy ? vy - qy : qy - vy) > ny)
+			continue;
+		// (what doesn't change from one of its boxes to the next, before them: none of them can hit)
+		if (vo == &attacker->obj || !attacker->obj.active || type == 0 ||
+		    (attacker->obj.kind == OBJ_PROJECTILE && projectileIgnored(attacker) == vo))
+			continue;
+		uint16_t vt = vulnerabilityType(vo);
+		if (!vo->active || vt == 0 || !(vt & type))
+			continue;
+		int hits[16], nhits = 0;
+		VulnCache* vcache = vulnCacheFor(victim);
+		if (attDepthSerial != gVulnSerial) { // (the attacker's depth: again after a hit)
+			attDepth = charAttackBoxDepth(attacker, boxIndex);
+			attDepthSerial = gVulnSerial;
+		}
+		for (int j = 0; j < vcache->count && nhits < 16; j++) {
+			Rect vb;
+			Range vd;
+			if (!vulnBoxCached(vcache, j, &vb, &vd))
+				continue;
+			if (intersectHitboxes(box, attacker->obj.pos.y, attDepth, vb, vo->pos.y, vd))
+				hits[nhits++] = j;
+		}
+		if (nhits == 0)
+			continue;
+		// ProcessAttackBoxCollisionsDetected (JumperGrabber's: its bite only touches its target)
+		if (attacker->obj.kind == OBJ_ENEMY && enemyMeleeOnlyHitsTarget((const Enemy*)attacker, victim))
+			continue;
+		gVulnSerial++; // (the hits change what they hit, and more)
+		DamageInfo dmg = *dmgRef;
+		charFilterVulnerabilityHits(victim, &dmg, hits, nhits);
+		for (int k = 0; k < nhits; k++) {
+			if (hits[k] == -1)
+				continue;
+			const DamageInfo* d = charAttackBoxDamage(attacker, boxIndex);
+			if (!d)
+				d = &dmg;
+			AttackResult r = charApplyAttack(victim, s, attacker, boxIndex, d, hits[k]);
+			if (vo->kind == OBJ_ENEMY)
+				enemyAfterApplyAttack((Enemy*)vo, s, attacker, &r);
+			if (attacker->obj.kind == OBJ_PROJECTILE)
+				projectileOnAttackOutcome(attacker, s, &r);
+			else if (attacker->obj.kind == OBJ_HAZARD)
+				hazardOnAttackOutcome(attacker, s, &r);
+			else if (attacker->obj.kind == OBJ_BAXTER_LASER) // (GameObject2d.OnAttackOutcome: nothing)
+				;
+			else {
+				charOnAttackOutcome(attacker, s, &r);
+				if (attacker->cvt->onAttackOutcome)
+					attacker->cvt->onAttackOutcome(attacker, s, &r);
+			}
+		}
+	}
+}
+
+// CollisionManager.DoAttackBoxCollision
+static void doAttackBoxCollision(Scene* s)
+{
+	gVulnSerial++; // (since the last pass, everything moved)
+	updateAttackCache(s);
+	for (int i = 0; i < s->attackerCount; i++) {
+		SceneObject* o = s->attackerCache[i];
+		if (!sceneHasBody(o))
+			continue;
+		Character* c = (Character*)o;
+		int n = charAttackBoxCount(c);
+		for (int j = 0; j < n; j++)
+			doSingleAttackBox(s, c, j);
+	}
+}
+
+// ---- Frame ----
+
+
+// SpeechBubbleFX.Tick: its FSM (Opening 0.2 s, Opened 1.2 s with its shake, Closing: shrinking over 0.2 s, gone
+// after 0.5 s)
+static void speechBubbleChangeState(SpeechBubble* b, int state)
+{
+	b->state = state;
+	b->localTimer = 0;
+	if (state == BUBBLE_HIDDEN) {
+		b->progress = 0;
+	} else if (state == BUBBLE_OPENED) {
+		b->progress = 1;
+		if (b->shakeOnMessage)
+			b->shakeTimer = 0.1f;
+	}
+}
+
+static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+static void speechBubbleTick(SpeechBubble* b, float dt)
+{
+	switch (b->state) {
+	case BUBBLE_OPENING:
+		b->localTimer += dt;
+		b->progress = clamp01(b->localTimer / 0.2f);
+		if (b->localTimer >= 0.2f)
+			speechBubbleChangeState(b, BUBBLE_OPENED);
+		break;
+	case BUBBLE_OPENED:
+		b->localTimer += dt;
+		b->shakeTimer = fmaxf(b->shakeTimer - dt, 0);
+		if (b->localTimer >= 1.2f)
+			speechBubbleChangeState(b, BUBBLE_CLOSING);
+		break;
+	case BUBBLE_CLOSING:
+		b->localTimer += dt;
+		b->progress = clamp01(1 - b->localTimer / 0.2f);
+		if (b->localTimer >= 0.5f)
+			b->active = false; // (DisappearOnDone)
+		break;
+	}
+}
+
+void sceneSpawnSpeechBubble(Scene* s, float x, float y, const char* locId, bool shake)
+{
+	for (int i = 0; i < SCENE_MAX_BUBBLES; i++) {
+		SpeechBubble* b = &s->bubbles[i];
+		if (b->active)
+			continue;
+		// (Reset, then Start)
+		memset(b, 0, sizeof(*b));
+		b->active = true;
+		b->x = x;
+		b->y = y;
+		snprintf(b->locId, sizeof(b->locId), "%s", locId);
+		b->shakeOnMessage = shake;
+		speechBubbleChangeState(b, BUBBLE_OPENING);
+		return;
+	}
+}
+
+// The static bodies as the last collision pass left them (what a body's collision with them depends on): any change,
+// and what still bodies found then (StillCollision) is stale.
+#define MAX_STATIC_STATES 128 // (the most a stage's recordings have: 78, Stage 3; Stage 10 has 70)
+static StaticBodyState gStaticStates[MAX_STATIC_STATES];
+static int             gStaticStateCount;
+static const Scene*    gStaticStateScene;
+
+static void staticBodyState(const SceneObject* o, StaticBodyState* st)
+{
+	memset(st, 0, sizeof(*st)); // (compared whole, padding too)
+	st->o = o;
+	st->kind = o->kind;
+	st->pos = o->pos;
+	st->active = o->active;
+	if (o->kind == OBJ_BUMPER) {
+		const Bumper* b = (const Bumper*)o;
+		st->box = b->box;
+		st->enabled = b->bodyEnabled;
+		st->repulseX = !b->disableRepulseOnX;
+		st->repulseY = !b->disableRepulseOnY;
+	} else {
+		const Breakable* b = (const Breakable*)o;
+		st->box = b->c.box;
+		st->enabled = b->c.bodyEnabled;
+		st->type = b->c.collisionType;
+		st->repulseX = !b->data->b.disableRepulseOnX;
+		st->repulseY = !b->data->b.disableRepulseOnY;
+	}
+	// (One no body collides with, disabled, inactive or a breakable that's no PLAYFIELD body (crates, turrets): kept
+	// as only that, so it moving, shaking or breaking leaves what still bodies found as it was. keptStaticBody turns
+	// it down all the same.)
+	if (!st->enabled || !st->active || (st->kind != OBJ_BUMPER && !(st->type & COL_PLAYFIELD))) {
+		memset(st, 0, sizeof(*st));
+		st->o = o;
+		st->kind = o->kind;
+	}
+}
+
+// At the pass's start (and after anything in it that could change them): the list against the last one's
+static void checkStaticBodies(Scene* s, SceneObject* const* list, int count)
+{
+	bool same = gStaticStateScene == s && gStaticStateCount == count && count <= MAX_STATIC_STATES;
+	for (int i = 0; i < count && i < MAX_STATIC_STATES; i++) {
+		StaticBodyState st;
+		staticBodyState(list[i], &st);
+		if (same && memcmp(&st, &gStaticStates[i], sizeof(st)) != 0)
+			same = false;
+		memcpy(&gStaticStates[i], &st, sizeof(st));
+	}
+	gStaticStateScene = s;
+	gStaticStateCount = count;
+	if (!same)
+		s->staticEpoch++;
+}
+
+// One of them after its own collision (it may have moved)
+static void recheckStaticBody(Scene* s, const SceneObject* o)
+{
+	for (int i = 0; gStaticStateScene == s && i < gStaticStateCount && i < MAX_STATIC_STATES; i++)
+		if (gStaticStates[i].o == o) {
+			StaticBodyState st;
+			staticBodyState(o, &st);
+			if (memcmp(&st, &gStaticStates[i], sizeof(st)) != 0) {
+				memcpy(&gStaticStates[i], &st, sizeof(st));
+				s->staticEpoch++;
+			}
+			return;
+		}
+	s->staticEpoch++; // (not among them: more than are kept)
+}
+
+const StaticBodyState* sceneStaticBodyStates(const Scene* s, int* count)
+{
+	if (!s->staticBodies || gStaticStateScene != s || gStaticStateCount != s->staticBodyCount ||
+	    gStaticStateCount > MAX_STATIC_STATES)
+		return NULL;
+	*count = gStaticStateCount;
+	return gStaticStates;
+}
+
+bool sceneInstallOriginalFrameOps(Scene* s,const SceneOriginalFrameOps* ops)
+{
+    if(!s||!s->nativeMembership||s->nativeMembership->scene!=s||
+        s->nativeMembership->count||s->nativeMembership->fault||s->nativeMembership->originalFrameOps||
+        !ops||!ops->tick_original_scene||!ops->post_tick_original_playfield)
+        return false;
+    s->nativeMembership->originalFrameOps=ops;
+    return true;
+}
+bool sceneInstallOriginalInvalidationOps(Scene* s,const SceneOriginalInvalidationOps* ops)
+{
+    if(!s||!s->nativeMembership||s->nativeMembership->scene!=s||
+        s->nativeMembership->count||s->objectCount||s->nativeMembership->fault||
+        s->nativeMembership->originalInvalidationOps||
+        !ops||!ops->invalidate_original_game_object)return false;
+    s->nativeMembership->originalInvalidationOps=ops;
+    return true;
+}
+bool sceneUninstallOriginalInvalidationOps(Scene* s,const SceneOriginalInvalidationOps* ops)
+{
+    if(!s||!s->nativeMembership||s->nativeMembership->scene!=s||
+        s->nativeMembership->count||s->objectCount||s->nativeMembership->inOriginalInvalidation||
+        !ops||s->nativeMembership->originalInvalidationOps!=ops)return false;
+    s->nativeMembership->originalInvalidationOps=NULL;
+    return true;
+}
+bool sceneOriginalFrameFaulted(const Scene* s)
+{
+    return s&&s->nativeMembership&&s->nativeMembership->fault;
+}
+bool sceneVisitOriginalFrameMembers(Scene* s,SceneOriginalMemberVisit visit,void* ctx)
+{
+    SceneNativeMembership* m=s?s->nativeMembership:NULL;
+    if(!m||m->fault||!m->inOriginalFrame||!visit||!membershipMatches(m,s))return false;
+    /* Actual original source tick-list snapshot, stable incarnation per
+     * visit. New births are deferred; removed/reused addresses are not
+     * treated as their old actor. Source callback controls reached class. */
+    SceneNativeMember snapshot[SCENE_MAX_OBJECTS];
+    const unsigned count=m->count;
+    if(count>SCENE_MAX_OBJECTS){m->fault=true;return false;}
+    memcpy(snapshot,m->rows,count*sizeof snapshot[0]);
+    for(unsigned i=0;i<count;++i) {
+        uint64_t incarnation=0;
+        if(!sceneNativeMembershipRead(m,s,snapshot[i].body,&incarnation)) {
+            if(m->fault)return false;
+            continue; /* actual removed member */
+        }
+        if(incarnation!=snapshot[i].incarnation)continue; /* actual reused body */
+        if(!visit(ctx,s,snapshot[i].body,incarnation)||m->fault){m->fault=true;return false;}
+    }
+    return true;
+}
+static bool originalFrame(Scene* s,float dt,bool post)
+{
+    SceneNativeMembership* m=s?s->nativeMembership:NULL;
+    if(!m||m->fault)return false;
+    const SceneOriginalFrameOps* ops=m->originalFrameOps;
+    if(!ops||m->inOriginalFrame||!isfinite(dt)||dt<0||!membershipMatches(m,s)){
+        m->fault=true;return false;
+    }
+    m->inOriginalFrame=true;
+    const bool ok=post?ops->post_tick_original_playfield(ops->ctx,s,dt):ops->tick_original_scene(ops->ctx,s,dt);
+    m->inOriginalFrame=false;
+    if(!ok||m->fault||!membershipMatches(m,s)){m->fault=true;return false;}
+    return true;
+}
+
+void sceneTick(Scene* s, float dt)
+{
+    /* Source-owned product classes have real original body/collision/
+     * pickup/message owners, not legacy data offsets. No stock fallback. */
+    if(s&&s->nativeMembership){(void)originalFrame(s,dt,false);return;}
+
+	// GameInfo.Tick (the frame before's, after its stage tick): GroupAttackDelayManager's timers
+	for (int i = 0; i < s->whipDelayCount; i++)
+		s->whipDelayTimers[i] -= dt;
+	s->tickSerial++; // (Scene2d.Tick: ResetCache)
+	s->tickPlayerCount = 0;
+	for (int i = 0; i < s->playerCount; i++)
+		if (((SceneObject*)s->players[i])->active)
+			s->tickPlayers[s->tickPlayerCount++] = s->players[i];
+	// Scene2d.TickFreezeFrame: the whole scene holds (objects only get their freeze-frame tick).
+	s->frozeThisFrame = s->freezeFrameDuration > 0;
+	if (s->freezeFrameDuration > 0) {
+		s->freezeFrameDuration -= dt;
+		for (int i = 0; i < s->objectCount; i++) {
+			SceneObject* o = s->objects[i];
+			if (o->active && o->vt->tickFreezeFrame)
+				o->vt->tickFreezeFrame(o, s, dt);
+		}
+		if (s->hudTick && s->hudTickInFreezeFrame) // (HUD.IgnoreFreezeFrame: the How To Play's; not MainHUD)
+			s->hudTick(s, dt, s->hudTickCtx);
+		return;
+	}
+	// (the speech bubbles, pooled objects that tick with the others: only their own state; spawned this frame, from
+	// the next one, as objects added during the tick)
+	for (int i = 0; i < SCENE_MAX_BUBBLES; i++)
+		if (s->bubbles[i].active)
+			speechBubbleTick(&s->bubbles[i], dt);
+	// GameObjectLayer.Tick: the objects that may tick this frame pre-tick, then tick (one with neither: nothing to do).
+	static SceneObject* toTick[SCENE_MAX_OBJECTS];
+	int n = 0;
+	for (int i = 0; i < s->objectCount; i++)
+		if ((s->objectInfo[i] & INFO_TICK) && s->objects[i]->active)
+			toTick[n++] = s->objects[i];
+	for (int i = 0; i < n; i++)
+		if (toTick[i]->vt->preTick)
+			toTick[i]->vt->preTick(toTick[i], s);
+	for (int i = 0; i < n; i++)
+		if (toTick[i]->vt->tick)
+			toTick[i]->vt->tick(toTick[i], s, dt);
+	// CollisionManager.Tick: every enabled body moves and collides. (UpdateBodiesCache first: a body invalidated since,
+	// enabled with something to collide with, is tested from then on, until it's found disabled; one isn't tested
+	// otherwise, even with a mask set since.)
+	for (int i = 0; i < s->invalidatedCount; i++) {
+		SceneObject* o = s->invalidated[i];
+		if (!sceneHasBody(o))
+			continue;
+		Character* c = (Character*)o;
+		if (!c->bodyEnabled)
+			c->inBodyTest = false;
+		else if (c->collisionMask != 0)
+			c->inBodyTest = true;
+	}
+	// (the static bodies every body collides with: listed once, in the tick list's place, which is done with)
+	int statics = 0;
+	for (int i = 0; i < s->objectCount; i++) {
+		ObjectKind kind = sceneKindAt(s, i);
+		if (kind == OBJ_BUMPER || kind == OBJ_BREAKABLE)
+			toTick[statics++] = s->objects[i];
+	}
+	s->staticBodies = toTick;
+	s->staticBodyCount = statics;
+	checkStaticBodies(s, toTick, statics);
+	for (int i = 0; i < s->objectCount; i++) {
+		uint16_t info = s->objectInfo[i];
+		ObjectKind kind = (ObjectKind)(info & SCENE_INFO_KIND);
+		if (info & INFO_BODY) {
+			SceneObject* o = s->objects[i];
+			charCollide((Character*)o, s, dt);
+			// (a player's body, moved, touches the room exits' triggers: where it is now)
+			if (kind == OBJ_PLAYER) {
+				for (int k = 0; k < s->objectCount; k++)
+					if (sceneKindAt(s, k) == OBJ_ROOM_EXIT)
+						roomExitCollide((RoomExit*)s->objects[k], s, (struct Player*)o);
+				if (s->staticBodies)
+					checkStaticBodies(s, s->staticBodies, s->staticBodyCount);
+			}
+			// (a body's collision moves only itself: a static one may have)
+			if (kind == OBJ_BREAKABLE && s->staticBodies)
+				recheckStaticBody(s, o);
+		} else if (kind == OBJ_PICKUP && s->objects[i]->active) {
+			pickupMove((Pickup*)s->objects[i], dt);
+		}
+	}
+	s->staticBodies = NULL;
+    if (s->productContactPhase && !s->productContactPhase(s->productContactCtx,s)) {
+        if (s->nativeMembership) s->nativeMembership->fault = true;
+        return;
+    }
+	doAttackBoxCollision(s);
+	if (s->hudTick)
+		s->hudTick(s, dt, s->hudTickCtx);
+	if (!s->skipPostTick) // (Scene2d.Tick: not once the HUD's tick has paused the scene)
+		playfieldPostTick(s, dt);
+}
+
+void scenePostTick(Scene* s, float dt)
+{
+    if(s&&s->nativeMembership){(void)originalFrame(s,dt,true);return;}
+    playfieldPostTick(s,dt);
+}
+
+// Playfield.PostTick: GameObjectLayer.PostTick, then screen visibility and the held objects' links
+static void playfieldPostTick(Scene* s, float dt)
+{
+	processRemoval(s);
+	for (int i = 0; i < s->objectCount; i++) {
+		if (!(s->objectInfo[i] & INFO_POST))
+			continue;
+		SceneObject* o = s->objects[i];
+		if (o->active && o->initialized)
+			o->vt->postTick(o, s, dt);
+	}
+	for (int i = 0; i < s->objectCount; i++) {
+		if (!(s->objectInfo[i] & INFO_VIS))
+			continue;
+		SceneObject* o = s->objects[i];
+		if (o->active) {
+			o->vt->updateVisibility(o, s);
+			o->animAudible = o->visibleOnScreen; // (AnimatedGameObject.IsAudibleOnScreen: its animator told)
+		}
+	}
+	// GameObject2d.UpdateChildLink: held objects follow their holders' moves
+	for (int i = 0; i < s->objectCount; i++) {
+		SceneObject* o = s->objects[i];
+		if (!o->active)
+			continue;
+		SceneObject* l = o->link;
+		if (!l || !l->active)
+			continue;
+		if (l->pos.x != o->linkPrevious.x || l->pos.y != o->linkPrevious.y || l->pos.z != o->linkPrevious.z) {
+			o->pos.x += l->pos.x - o->linkPrevious.x;
+			o->pos.y += l->pos.y - o->linkPrevious.y;
+			o->pos.z += l->pos.z - o->linkPrevious.z;
+			o->linkPrevious = l->pos;
+			sceneInvalidate(s, o);
+		}
+	}
+}
+
+// ---- Odds and ends ----
+
+Rect sceneScreenZone(const Scene* s)
+{
+	return (Rect){ (int)s->camera->x, (int)s->camera->y, CAMERA_FRAME_W, CAMERA_FRAME_H };
+}
+
+static void clearCameraShake(Scene* s)
+{
+	s->shakeOffsetX = s->shakeOffsetY = 0;
+	s->shakeTimer = 0;
+}
+
+void sceneCameraShake(Scene* s, float x, float y, float duration)
+{
+	if (duration > 0 && !s->disableCameraShake) {
+		s->shakeTimer = duration;
+		s->shakeX = x;
+		s->shakeY = y;
+		s->shakePerTickX = x / duration;
+		s->shakePerTickY = y / duration;
+		s->shakeOffsetX = x;
+		s->shakeOffsetY = y;
+	} else {
+		clearCameraShake(s);
+	}
+}
+
+// ---- ColorOverlayGameObject ----
+
+void colorOverlayStartFlash(ColorOverlay* o, const uint8_t blendStart[4], const uint8_t blendEnd[4], float blendDuration,
+                            float opacity, float totalDuration)
+{
+	o->flashTimer = o->flashBlendTimer = 0;
+	memcpy(o->flashBlendStart, blendStart, 4);
+	memcpy(o->flashBlendEnd, blendEnd, 4);
+	o->flashBlendDuration = blendDuration;
+	o->flashOpacity = opacity;
+	o->flashDuration = totalDuration;
+}
+
+// ColorHelper.AlphaBlendMerge
+static void alphaBlendMerge(uint8_t out[4], const uint8_t dest[4], const uint8_t source[4], int opacity)
+{
+	int num = source[3] * opacity / 255;
+	int num2 = num + (255 - num) * dest[3] / 255;
+	num = num2 != 0 ? num * 255 / num2 : 0;
+	uint8_t r[4];
+	for (int k = 0; k < 3; k++)
+		r[k] = (uint8_t)(((255 - num) * dest[k] + num * source[k]) / 255);
+	r[3] = (uint8_t)(num2 > 255 ? 255 : num2);
+	memcpy(out, r, 4);
+}
+
+static float clamp01f(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+// ColorOverlayGameObject.TickFlash
+static void colorOverlayTick(ColorOverlay* o, const uint8_t ambient[4], float dt)
+{
+	o->flashTimer += dt;
+	o->flashBlendTimer += dt;
+	uint8_t color[4];
+	memcpy(color, ambient, 4);
+	if (o->flashTimer < o->flashDuration) {
+		float b = o->flashBlendDuration > 0 ? o->flashBlendTimer * 255.0f / o->flashBlendDuration : 255.0f;
+		b = b < 0 ? 0 : b > 255 ? 255 : b;
+		uint8_t c2[4];
+		alphaBlendMerge(c2, o->flashBlendStart, o->flashBlendEnd, (int)b);
+		// (Color.WithAlpha: the float color's alpha, as a byte)
+		c2[3] = (uint8_t)(clamp01f(o->flashDuration > 0 ? o->flashTimer / o->flashDuration * o->flashOpacity : 1) * 255.0f);
+		alphaBlendMerge(color, color, c2, 255);
+	}
+	memcpy(o->output, color, 4);
+}
+
+void sceneTickColorOverlays(Scene* s, float dt)
+{
+	colorOverlayTick(&s->backgroundOverlay, s->backgroundAmbient, dt);
+	colorOverlayTick(&s->foregroundOverlay, s->foregroundAmbient, dt);
+}
+
+void sceneUpdateCameraShake(Scene* s, float dt)
+{
+	if (s->shakeTimer <= 0 || s->disableCameraShake) {
+		clearCameraShake(s);
+		return;
+	}
+	s->shakeTimer -= dt;
+	if (s->shakeTimer > 0) {
+		s->shakeX -= s->shakePerTickX * dt;
+		s->shakeY -= s->shakePerTickY * dt;
+		// new Rectangle(-x, -y, x * 2, y * 2).GetRandom()
+		int rx = (int)(0.0f - s->shakeX), ry = (int)(0.0f - s->shakeY);
+		int rw = (int)(s->shakeX * 2.0f), rh = (int)(s->shakeY * 2.0f);
+		s->shakeOffsetX = (float)sceneRandomInt(s, "GameCamera2d.UpdateCameraShake", rx, rx + rw);
+		s->shakeOffsetY = (float)sceneRandomInt(s, "GameCamera2d.UpdateCameraShake", ry, ry + rh);
+	}
+}
+
+void sceneFaderStart(Scene* s, float duration, const uint8_t color[4])
+{
+	if (duration > 0) {
+		s->faderDuration = duration;
+		s->faderTimer = duration;
+		s->faderState = FADER_FADING_OUT;
+	} else {
+		s->faderState = FADER_FADED_OUT;
+	}
+	memcpy(s->faderColor, color, 4);
+}
+
+void sceneFaderStop(Scene* s, float duration, const uint8_t color[4])
+{
+	if (duration > 0) {
+		s->faderState = FADER_FADING_IN;
+		s->faderDuration = duration;
+		s->faderTimer = duration;
+	} else {
+		s->faderState = FADER_FADED_IN;
+	}
+	memcpy(s->faderColor, color, 4);
+}
+
+void sceneFaderTick(Scene* s, float dt)
+{
+	if (s->faderState == FADER_FADING_IN || s->faderState == FADER_FADING_OUT) {
+		s->faderTimer -= dt;
+		if (s->faderTimer <= 0)
+			s->faderState = s->faderState != FADER_FADING_IN ? FADER_FADED_OUT : FADER_FADED_IN;
+	}
+}
+
+float sceneFaderIntensity(const Scene* s)
+{
+	float progress = 0;
+	if (s->faderDuration != 0) {
+		progress = s->faderTimer / s->faderDuration;
+		progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
+	}
+	switch (s->faderState) {
+	case FADER_FADED_OUT: return 1;
+	case FADER_FADING_OUT: return 1 - progress;
+	case FADER_FADING_IN: return progress;
+	default: return 0;
+	}
+}
+
+ContextFade gContextFade;
+
+void contextFadeReset(void)
+{
+	memset(&gContextFade, 0, sizeof(gContextFade));
+	gContextFade.state = FADER_FADED_IN;
+	gContextFade.color[3] = 255;
+}
+
+void contextFadeOut(float duration, const uint8_t color[4])
+{
+	gContextFade.changed = true; // (the Fadestate setter)
+	gContextFade.requestFadeOut = true;
+	if (duration > 0) {
+		gContextFade.duration = duration;
+		gContextFade.timer = duration;
+		gContextFade.state = FADER_FADING_OUT;
+	} else {
+		gContextFade.state = FADER_FADED_OUT;
+	}
+	memcpy(gContextFade.color, color, 4);
+}
+
+void contextFadeIn(float duration)
+{
+	gContextFade.changed = true;
+	gContextFade.requestFadeOut = false;
+	if (duration > 0) {
+		gContextFade.state = FADER_FADING_IN;
+		gContextFade.duration = duration;
+		gContextFade.timer = duration;
+	} else {
+		gContextFade.state = FADER_FADED_IN;
+	}
+}
+
+void contextFadeTick(float dt)
+{
+	gContextFade.changed = false;
+	if (gContextFade.state == FADER_FADING_IN || gContextFade.state == FADER_FADING_OUT) {
+		gContextFade.timer -= dt;
+		if (gContextFade.timer <= 0) {
+			gContextFade.state = gContextFade.state != FADER_FADING_IN ? FADER_FADED_OUT : FADER_FADED_IN;
+			gContextFade.changed = true;
+		}
+	}
+}
+
+float contextFadeIntensity(void)
+{
+	float progress = 0;
+	if (gContextFade.duration != 0) {
+		progress = gContextFade.timer / gContextFade.duration;
+		progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
+	}
+	switch (gContextFade.state) {
+	case FADER_FADED_OUT: return 1;
+	case FADER_FADING_OUT: return 1 - progress;
+	case FADER_FADING_IN: return progress;
+	default: return 0;
+	}
+}
+
+void sceneUpdateAnimVisibility(Scene* s, SceneObject* o, const Animator* a)
+{
+	if (!a->set || !s->camera)
+		return;
+	const TanmAnim* an = &a->set->anims[a->anim < 0 ? 0 : a->anim];
+	float ax = o->pos.x, ay = o->pos.y - o->pos.z;
+	int x = (int)ax, y = (int)ay, w = 20, h = 20;
+	if (a->frame < (int)an->frameCount) {
+		const TanmFrame* f = &a->set->frames[animatorFrame(a)];
+		x = f->rectX, y = f->rectY, w = f->rectW, h = f->rectH;
+		if (w > 0) {
+			if (o->flipped)
+				x = -w - x;
+			x += (int)ax;
+			y += (int)ay;
+		}
+	}
+	int cx = (int)s->camera->x, cy = (int)s->camera->y;
+	o->visibleOnScreen = !s->camera->forceReset && x < cx + CAMERA_FRAME_W && cx < x + w && y < cy + CAMERA_FRAME_H &&
+	                     cy < y + h;
+}
+
+void scenePlaySound(Scene* s, const char* sound)
+{
+	(void)s;
+	// AudioManager.PlaySound (the game's hook; the tests play none)
+	if (gPlaySoundHook && sound && sound[0])
+		gPlaySoundHook(sound);
+}
+
+void scenePlayMusic(Scene* s)
+{
+	if (gAudioHooks && s->music[0] && strcmp(gAudioHooks->currentMusic(), s->music) != 0)
+		gAudioHooks->playMusic(s->music, s->musicIntro, true, false, 1);
+}
+
+int sceneHomingCandidates(Scene* s, const Character* attacker, Character** out, int max)
+{
+	int n = 0;
+	if (attacker->obj.kind == OBJ_PLAYER) {
+		for (int i = 0; i < s->objectCount && n < max; i++)
+			if (s->objects[i]->kind == OBJ_ENEMY)
+				out[n++] = (Character*)s->objects[i];
+	} else {
+		for (int i = 0; i < s->playerCount && n < max; i++)
+			out[n++] = (Character*)s->players[i];
+	}
+	return n;
+}
+
+// ---- Bumper ----
+
+static void bumperReset(SceneObject* o, Scene* s)
+{
+	Bumper* b = (Bumper*)o;
+	o->active = o->startActive;
+	o->pos = o->initialPos;
+	sceneInvalidate(s, o);
+	b->bodyEnabled = true;
+}
+
+static const ObjectVT bumperVT = { .reset = bumperReset };
+
+void bumperInit(Bumper* b, Scene* s, const char* name, Vec3 pos, bool startActive, BodyBox box, int flags)
+{
+	memset(b, 0, sizeof(*b));
+	b->obj.vt = &bumperVT;
+	b->obj.kind = OBJ_BUMPER;
+	b->obj.name = name;
+	b->obj.initialPos = b->obj.pos = pos;
+	b->obj.startActive = b->obj.active = startActive;
+	b->obj.initialized = true;
+	b->box = box;
+	b->permitAirEnemies = flags & 1;
+	b->disableRepulseOnX = (flags & 2) != 0;
+	b->disableRepulseOnY = (flags & 4) != 0;
+	b->permitProjectiles = (flags & 8) != 0;
+	sceneAdd(s, &b->obj);
+}
+
+// ParisMath.GetMinimumIntersectionDepth on one axis: zero unless the spans overlap.
+static bool spansOverlap(float a, float wa, float b, float wb)
+{
+	float ha = wa / 2.0f, hb = wb / 2.0f;
+	float d = (a + ha) - (b + hb);
+	float m = fabsf(ha) + fabsf(hb);
+	if (fabsf(d) >= m)
+		return false;
+	return (d > 0 ? m - d : -m - d) != 0;
+}
+
+bool sceneRectCollidesWithPlayfield(const Scene* s, Rect r, uint16_t mask) { return sceneRectCollidesWithPlayfieldEx(s, r, mask, false); }
+
+static bool rectCollides(const Scene* s, Rect r, uint16_t mask, bool ignoreFallThru, bool testWithObjects);
+bool sceneRectCollidesWithPlayfieldEx(const Scene* s, Rect r, uint16_t mask, bool ignoreFallThru)
+{
+	return rectCollides(s, r, mask, ignoreFallThru, true);
+}
+
+bool sceneRectCollidesWithTiles(const Scene* s, Rect r, uint16_t mask, bool ignoreFallThru)
+{
+	return rectCollides(s, r, mask, ignoreFallThru, false);
+}
+
+static bool rectCollides(const Scene* s, Rect r, uint16_t mask, bool ignoreFallThru, bool testWithObjects)
+{
+	const CollisionMap* m = s->map;
+	int ts = m->tileSize;
+	float bottom = (float)(r.y + r.h > r.y ? r.y + r.h : r.y);
+	int x0 = (int)((float)r.x / (float)ts);
+	int y0 = (int)((bottom - (float)abs(r.h)) / (float)ts);
+	x0 = x0 < 0 ? 0 : x0;
+	y0 = y0 < 0 ? 0 : y0;
+	int x1 = (int)ceilf((float)(r.x + r.w) / (float)ts) - 1, y1 = (int)ceilf(bottom / (float)ts) - 1;
+	int mx = m->width > 0 ? m->width - 1 : 0, my = m->height > 0 ? m->height - 1 : 0;
+	x1 = x1 < mx ? x1 : mx;
+	y1 = y1 < my ? y1 : my;
+	for (int i = y0; i <= y1; i++)
+		for (int j = x0; j <= x1; j++) {
+			uint16_t t = mapTileMask(m, i * m->width + j);
+			if (!(t & mask) || (t & 0x0040) || (t & 0x0010) || (ignoreFallThru && (t & 0x0008))) // (QUICKSAND, MODIFY_SPEED, FALLTHRU)
+				continue;
+			if (spansOverlap((float)r.x, (float)r.w, (float)(j * ts), (float)ts) &&
+			    spansOverlap((float)r.y, (float)r.h, (float)(i * ts), (float)ts))
+				return true;
+		}
+	// testWithObjects: the PLAYFIELD bodies too (bumpers and playfield breakables: PHYSICALS, which every caller's
+	// mask shares)
+	for (int i = 0; testWithObjects && i < s->objectCount; i++) {
+		const SceneObject* o = s->objects[i];
+		BodyBox b;
+		if (o->kind == OBJ_BUMPER && ((const Bumper*)o)->bodyEnabled)
+			b = ((const Bumper*)o)->box;
+		else if (o->kind == OBJ_BREAKABLE && ((const Character*)o)->bodyEnabled && (((const Character*)o)->collisionType & COL_PLAYFIELD))
+			b = ((const Character*)o)->box;
+		else
+			continue;
+		if (spansOverlap((float)r.x, (float)r.w, o->pos.x + (float)b.x, (float)b.w) &&
+		    spansOverlap((float)r.y, (float)r.h, o->pos.y + (float)b.y, (float)b.h))
+			return true;
+	}
+	return false;
+}
+
+
+===== SOURCE egr-stage/source/scene.h BYTE 0 =====
+// A stage's running scene: its objects in the game's order (the scene's object list, which is also the
+// order they tick in), the camera, and the frame loop (Scene2d.Tick with its playfield layer and
+// collision manager). Pure C with no 3DS dependencies; tools/scene_test checks it against traces of the
+// original game.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "camera.h"
+#include "combat.h"
+#include "physics.h"
+#include "random.h"
+
+typedef struct Scene Scene;
+typedef struct SceneObject SceneObject;
+
+// CollisionFlag
+enum {
+	COL_PLAYFIELD = 0x1, COL_PLAYER = 0x2, COL_ENEMY = 0x4, COL_PROJECTILE = 0x8, COL_TRIGGER = 0x10, COL_PICKUP = 0x20,
+	COL_BREAKABLE = 0x80, COL_CAMERA = 0x400,
+};
+
+// Message types (the game's message ids) the port uses.
+enum {
+	MSG_TRIGGER = 10,
+	MSG_CUTSCENE_LOCK = 14,
+	MSG_PLAYER_SPAWNED = 16, // (param: the Player)
+	MSG_CUTSCENE_UNLOCK = 15,
+	MSG_CAMBLOCK_ACTIVE_START = 20, // (StartTriggeredFade)
+	MSG_CAMBLOCK_ACTIVE_END = 21,   // (StopTriggeredFade)
+	MSG_COMBAT_SLOT_RELEASED = 24,
+	MSG_ATTACK_RESULT = 27,
+	MSG_LEVEL_COMPLETE = 74,
+	MSG_BOSS_STARTED = 122,
+	MSG_BOSS_DEFEATED = 123,
+	MSG_WAVE_RESET = 32,
+	MSG_WAVE_START = 33,
+	MSG_SPAWN_UNPAUSE = 83,
+};
+
+typedef enum {
+	OBJ_OTHER,
+	OBJ_PLAYER,
+	OBJ_ENEMY,
+	OBJ_CAMBLOCK,
+	OBJ_CAMERA,
+	OBJ_BUMPER,
+	OBJ_SPAWNER,
+	OBJ_PROJECTILE,   // Projectile and Throwable (a Character underneath, for its body and boxes)
+	OBJ_BREAKABLE,    // Breakable (a Character)
+	OBJ_TRIGGER3D,
+	OBJ_FX,           // FX (fx.h)
+	OBJ_PARTICLEFX,   // ParticleFX (particles.h)
+	OBJ_BASICANIM,    // BasicAnimatedGameObject (fx.h)
+	OBJ_CUTSCENE,     // CutscenePlayer (cutscene.h; a WaveProxy underneath)
+	OBJ_PICKUP,       // Pickup (pickup.h)
+	OBJ_SPAWN_COORDINATOR, // AnimatedSpawnCoordinator (spawncoord.h)
+	OBJ_HAZARD,       // Hazard and Boulder (hazard.h: a Character underneath)
+	OBJ_AUTOSCROLL,   // AutoScrollController (autoscroll.h)
+	OBJ_SEQUENCER,    // CameraBlockSequencer (autoscroll.h)
+	OBJ_ARRANGEMENT,  // AutoScrollArrangement (autoscroll.h)
+	OBJ_VEHICLE_SPAWNER, // VehicleSpawner (autoscroll.h)
+	OBJ_STATIC_HAZARD, // StaticHazard and Thrower (statichazard.h)
+	OBJ_ROOM_EXIT,    // RoomExit (roomexit.h)
+	OBJ_LEATHERHEAD_TRAP, // LeatherheadTrap (exotic.h)
+	OBJ_FROG_COASTER, // LeatherheadFrogCoaster (exotic.h: a Character underneath)
+	OBJ_VACUUM_PORTAL, // VacuumPortal (exotic.h)
+	OBJ_MOUSER_FACTORY, // MouserFactory (exotic.h)
+	OBJ_FIRE_LINK_PARTICLE, // SuperShredderFireLinkParticle (exotic.h)
+	OBJ_BAXTER_LASER, // BaxterLaser (statichazard.h: a Character underneath)
+	OBJ_TEXTURE,      // TextureGameObject with a triggered fade (fx.h)
+	OBJ_HOWTOPLAY_SEQUENCE, // HowToPlaySequence (howtoplay.h)
+	OBJ_SURVIVAL_PORTAL, // SurvivalPortal and SurvivalSpawnPortal (survival.h)
+	OBJ_MARVEL_CUTSCENE_NODE, // original authored CutsceneNode, not a wave proxy
+	OBJ_MARVEL_CURVE_OBJECT, // original typed CurveObject source
+	OBJ_MARVEL_PLAYER_SPAWN_POINT, // real source PlayerSpawnPoint
+	OBJ_MARVEL_ROOM_ENTRANCE, // real source RoomEntrance
+	OBJ_MARVEL_WAYPOINT_CONTAINER, // original typed route actor
+	OBJ_MARVEL_SOUND_TRIGGER, // source non-solid SoundTrigger body
+	OBJ_MARVEL_ENEMY_SPAWNER, // original AnimatedEnemySpawner, no stock pool
+	OBJ_MARVEL_FALLEN_HERO, // original detached Actor2d FallenHero, never Character
+} ObjectKind;
+
+typedef struct {
+	void (*reset)(SceneObject* o, Scene* s);
+	void (*postReset)(SceneObject* o, Scene* s);
+	void (*preTick)(SceneObject* o, Scene* s);
+	void (*tick)(SceneObject* o, Scene* s, float dt);
+	void (*tickFreezeFrame)(SceneObject* o, Scene* s, float dt);
+	void (*postTick)(SceneObject* o, Scene* s, float dt);
+	void (*updateVisibility)(SceneObject* o, Scene* s);
+	void (*message)(SceneObject* o, Scene* s, SceneObject* sender, int message, const void* param);
+	// Optional: its scene going out of play (another room's turn) and back (LoseFocus, RegainFocus, PostRegainFocus)
+	void (*loseFocus)(SceneObject* o, Scene* s);
+	void (*regainFocus)(SceneObject* o, Scene* s);
+	void (*postRegainFocus)(SceneObject* o, Scene* s);
+	// Optional: its Init's AddMessageLinks again (survival puts wave members back in the scene's list: Init relinks them)
+	void (*addMessageLinks)(SceneObject* o, Scene* s);
+} ObjectVT;
+
+// GameObject2d: what every object in the scene has.
+// (Everything the passes over the list read of most objects in its first 32 bytes, one cache line on the 3DS (the
+// objects are allocated 32-byte aligned): its vtable, kind, flags, position and link. The rest only now and then.)
+struct SceneObject {
+	const ObjectVT* vt;
+	ObjectKind      kind;
+	bool            active, startActive, initialized;
+	bool            flipped;        // HorizontalFlipped
+	// Pooled objects (GameObjectPoolManager) join the scene when spawned and leave it once inactive.
+	bool            pooled, disposed, keepFromPoolRemoval, markForRemove;
+	bool            visibleOnScreen;
+	// Its main animator's own IsAudibleOnScreen (AnimatedGameObject's, which its sounds go by): true from the animator's
+	// constructor until the object's first visibility check (an inactive one has none), then the object's audibility (no
+	// audibility zones here: its visibility). Other animators (weapons, overlays, layers) are never told: always audible.
+	bool            animAudible;
+	bool            scrollEncountered; // AutoScrollController._encounteredObjects: seen on screen while active
+	Vec3            pos;
+	// GameObject2d.Link: held by another object, it moves along with it (each move since the last link pass)
+	SceneObject*    link;
+	int             index;          // place in the scene's list
+	const char*     name;
+	Vec3            initialPos;
+	Vec3            linkPrevious;
+	bool            animAudibleSet; // (animAudible given its first value)
+	// Added while playing and not saved with the stage (GameObjectData.Saveable false): gone at the next reset
+	bool            transient;
+	// Exact original authored occurrence, attached by Marvel room owner before lifecycle. Zero = no authored lease.
+	uint32_t        marvelSourceOrdinalPlusOne;
+};
+
+// (The 3DS's cache line: a type laid out for it starts on one (a Character, and with it every kind built on one), and
+// arrays of them come from sceneObjectsAlloc. Nothing else depends on it.)
+#ifdef __3DS__
+#define CACHE_ALIGNED __attribute__((aligned(32)))
+#else
+#define CACHE_ALIGNED
+#endif
+// calloc for an array of scene objects, the first on a cache line on the 3DS (freed with free)
+void* sceneObjectsAlloc(size_t count, size_t size);
+
+// Objects with a body and boxes (a Character underneath).
+static inline bool sceneHasBody(const SceneObject* o)
+{
+	return o->kind == OBJ_PLAYER || o->kind == OBJ_ENEMY || o->kind == OBJ_PROJECTILE || o->kind == OBJ_BREAKABLE ||
+	       o->kind == OBJ_HAZARD || o->kind == OBJ_FROG_COASTER || o->kind == OBJ_BAXTER_LASER;
+}
+
+#define SCENE_MAX_OBJECTS 1536 // (a survival dimension: ~1100 level objects, its pools' spawned ones)
+#define SCENE_MAX_PLAYERS 4
+
+/* Opt-in product sidecar: native membership incarnations, in exactly the
+ * same order as Scene.objects. The product supplies retained storage and
+ * an independent monotonic serial that survives scene recreation.
+ * No identity is minted from a pointer or an inferred list index. */
+typedef struct {
+    SceneObject* body;
+    uint64_t incarnation;
+} SceneNativeMember;
+
+/* Actual source-owned product wave operations. A metadata OTHER row is
+ * not a stock Enemy/Breakable/WaveProxy object. Every callback operates
+ * on the exact admitted source actor identity and actual native Scene.
+ * A failed visit sets the native membership's sticky fault. */
+typedef struct SceneOriginalWaveOps {
+    void *ctx;
+    bool (*set_active)(void*,Scene*,SceneObject*,bool);
+    bool (*reset)(void*,Scene*,SceneObject*,bool post);
+    bool (*count_blocking)(void*,Scene*,const SceneObject*,bool*);
+    bool (*wander_offsets)(void*,Scene*,float,float,float);
+    bool (*send_message)(void*,Scene*,SceneObject*,SceneObject*,int);
+    bool (*broadcast)(void*,Scene*,SceneObject*,int);
+    bool (*spawn_repeated_group)(void*,Scene*,SceneObject* block,const LvlGroup*,SceneObject**,size_t,size_t*);
+    bool (*cutscene_sender)(void*,Scene*,SceneObject*,bool* controller,bool* takeover);
+} SceneOriginalWaveOps;
+/* Original Scene2d/Playfield frame owner. A positive visit requires the
+ * actual live native source scene and original source lifecycle. Legacy
+ * charCollide/stock pickupMove/stock combat are not valid for source-owned
+ * actor classes or original AttackList sentinel fields. */
+typedef struct SceneOriginalFrameOps {
+    void *ctx;
+    bool (*tick_original_scene)(void*,Scene*,float);
+    bool (*post_tick_original_playfield)(void*,Scene*,float);
+} SceneOriginalFrameOps;
+#define TMNX_MARVEL_ORIGINAL_INVALIDATION 1
+/* Source GameObject invalidation ownership; independent of native body cache. */
+typedef struct SceneOriginalInvalidationOps {
+    void* ctx;
+    bool (*invalidate_original_game_object)(void*,Scene*,SceneObject*,bool*);
+} SceneOriginalInvalidationOps;
+/* Ordered actual native member visit available inside the source owner's
+ * reached original GameObjectLayer phases. Source owner chooses the real
+ * phase/type and validates the exact incarnation before its native action. */
+typedef bool (*SceneOriginalMemberVisit)(void*,Scene*,SceneObject*,uint64_t incarnation);
+typedef struct {
+    const Scene* scene;
+    uint64_t* serial;
+    unsigned count;
+    bool fault;
+    /* Synchronous retirement of the exact old membership. Callback may
+     * retire product identity slots, never inspect freed data or mutate
+     * native Scene membership. */
+    bool (*retire)(void*, SceneObject*, uint64_t);
+    void* retireCtx;
+    SceneNativeMember rows[SCENE_MAX_OBJECTS];
+    const SceneOriginalWaveOps *originalWaveOps;
+    const SceneOriginalFrameOps *originalFrameOps;
+    bool inOriginalFrame;
+    const SceneOriginalInvalidationOps *originalInvalidationOps;
+    bool inOriginalInvalidation;
+} SceneNativeMembership;
+
+// Scene.objectInfo: an object's kind in its low bits (above them: scene.c's passes)
+#define SCENE_INFO_KIND 0x3F
+_Static_assert(OBJ_MARVEL_FALLEN_HERO <= SCENE_INFO_KIND, "an object's kind fits in Scene.objectInfo");
+
+struct Character;
+struct Player;
+
+// GameObjectPoolManager's pool for one template: objects ready to spawn, in pool order.
+#define SCENE_MAX_POOLS          512 // (a survival dimension: up to 446)
+#define SCENE_MAX_POOLED_OBJECTS 3072 // (all the pools' objects, one after another in Scene.poolObjects)
+typedef struct {
+	const char*   key;
+	SceneObject** objects;      // its slice of Scene.poolObjects
+	int           count;
+	int          sceneObject;  // SceneInstance pools: the level object they copy (-1 for others)
+	bool         ownsObjects;  // grown: `objects` is its own allocation (sceneFree frees it)
+} ScenePool;
+
+// SpeechBubbleFX (FX\SpeechBubbleFX, pooled: EngineSettings.MaxPlayers of them): a line over a spot that opens,
+// shakes, holds and closes. Only its state here; drawn by the game (its text by its LocID).
+#define SCENE_MAX_BUBBLES 6
+enum { BUBBLE_HIDDEN, BUBBLE_OPENING, BUBBLE_OPENED, BUBBLE_CLOSING };
+typedef struct {
+	bool  active;
+	int   state;
+	float x, y;                       // Position2D
+	float localTimer, shakeTimer, progress; // _localTimer, _shakeTimer, _bubbleProgress
+	bool  shakeOnMessage;
+	char  locId[64];                  // _message
+} SpeechBubble;
+
+// GameInfo's randomized FX sequence for one list (fx.h).
+#define SCENE_MAX_RANDOMIZED_FX 8
+typedef struct {
+	const void* list;
+	int         order[8];
+	int         orderCount;
+} RandomizedFX;
+
+// Random draws are tagged with the game method that makes them (see tools/scene_test). In the game they
+// all come from one generator; tests can hand each call site its own recorded values instead.
+typedef uint32_t (*RandomOverrideFn)(void* ctx, const char* site);
+
+// ColorOverlayGameObject (the playfield's two: behind the actors and over everything): its ambient color (the
+// scene's BackgroundAmbientColor / ForegroundAmbientColor) with a flash blended over it; drawing only.
+typedef struct ColorOverlay {
+	float   flashTimer, flashBlendTimer;
+	uint8_t flashBlendStart[4], flashBlendEnd[4];
+	float   flashBlendDuration, flashOpacity, flashDuration;
+	uint8_t output[4]; // _outputRawColor (drawn alpha-blended: its premultiplied color)
+} ColorOverlay;
+
+#define SCENE_MAX_SPAWN_DISABLERS 8
+#define SCENE_MAX_SPAWN_POINTS    8
+
+struct Scene {
+	// Nonzero only after real source+Stage draw transaction. All stock scenes remain zero.
+	uint32_t marvelOriginalSourceCount;
+	SceneObject*        objects[SCENE_MAX_OBJECTS]; // the scene's list, in tick order
+	int                 objectCount;
+	// Each object's kind and passes (scene.c's INFO_*, from its functions; neither changes while it's in the list):
+	// set when it joins, moved along with it. The loops over the list each frame read these first, so an object a loop
+	// has nothing to do with isn't read at all (on the Old 3DS each object read is a cache miss).
+	uint16_t            objectInfo[SCENE_MAX_OBJECTS];
+	// During sceneTick's collision pass: the objects that are bumpers or breakables, in the scene's order (the static
+	// bodies every body collides with; sceneTick's scratch list). NULL otherwise, and once an object comes or goes.
+	SceneObject**       staticBodies;
+	int                 staticBodyCount;
+	uint32_t            staticEpoch; // goes up whenever the static bodies change (StillCollision: what was is stale)
+	// The level's own objects by their index in the level file (the scene's list as loaded, before anything
+	// spawns or leaves it).
+	SceneObject*        level[SCENE_MAX_OBJECTS];
+	int                 levelCount;
+	bool                started;
+	ScenePool           pools[SCENE_MAX_POOLS];
+	int                 poolCount;
+	uint32_t            tickSerial;    // Scene2d.Tick's count (GetGameObjectsOfType's cache lasts one)
+	SceneObject*        poolObjects[SCENE_MAX_POOLED_OBJECTS];
+	int                 poolObjectCount;
+	struct Player*      players[SCENE_MAX_PLAYERS];
+	int                 playerCount;
+	/* Fixed authored IDs for a local party; the dense player list above is still the engine's tick order. */
+	struct Player*      localPlayers[SCENE_MAX_PLAYERS];
+	unsigned            localPlayerCount;
+	// PlayerManager's players: their characters' internal names, in the scene yet or not (set by the game; none: the
+	// scene's players stand in)
+	const char*         sessionCharacters[SCENE_MAX_PLAYERS];
+	int                 sessionCharacterCount;
+	// (GetGameObjectsOfType<Player>'s cache for this tick: the players in the list as the tick began, kept even if
+	// one leaves it later in the frame)
+	struct Player*      tickPlayers[SCENE_MAX_PLAYERS];
+	int                 tickPlayerCount;
+	StageCamera*        camera;
+	const CollisionMap* map;
+	const AttackList*   attacks;
+	struct SceneObject* currentCameraBlock;          // BeatEmUpCamera.CameraBlock
+	bool                cameraInCutscene;
+	float               freezeFrameDuration;
+	// GroupAttackDelayManager (GameInfo's), its one group (FootWhip): per player, the time until another whip may
+	// start on them
+	struct Player*      whipDelayPlayers[SCENE_MAX_PLAYERS];
+	float               whipDelayTimers[SCENE_MAX_PLAYERS];
+	int                 whipDelayCount;
+	bool                frozeThisFrame;      // this frame was a freeze frame (the camera and decorations hold too)
+	bool                skipPostTick;        // (the frame MainHUD's tick pauses: Playfield.PostTick waits for the resume)
+	uint8_t             backgroundAmbient[4], foregroundAmbient[4]; // Scene2d's ambient colors (specials, cutscene fades)
+	ColorOverlay        backgroundOverlay, foregroundOverlay;        // (drawing only)
+	// Scene2d.SpawnPlayer, for cutscenes that bring the players in (the game sets it up): true if it did.
+	bool              (*spawnPlayer)(Scene* s, int playerId, Vec3 pos, bool forced, void* ctx);
+	void*               spawnPlayerCtx;
+	// The scene's own HUD ticking with it (Scene2d.Tick's HUD.Tick: after the objects and the collisions): the How To
+	// Play's, survival's MainHUD parts. NULL: none (a stage's MainHUD ticks outside). In a freeze frame, only a HUD with
+	// IgnoreFreezeFrame (the How To Play's: hudTickInFreezeFrame) ticks, after the objects' freeze-frame tick.
+	void              (*hudTick)(Scene* s, float dt, void* ctx);
+	void*               hudTickCtx;
+	bool                hudTickInFreezeFrame;
+	// Scene2d.CurrentCamera is a plain GameCamera2d (the How To Play's), not a stage's BeatEmUpCamera: players' camera
+	// collisions are left as they are
+	bool                plainCamera;
+	// The host's part of GameObjectPoolManager.AddPoolInternal: `count` new objects like the pool's (set up, disposed,
+	// inactive) into `out`; how many it made. NULL: pools don't grow.
+	int               (*growPool)(Scene* s, int pool, SceneObject** out, int count, void* ctx);
+	void*               growPoolCtx;
+	// Stage.ProcessMessage 114: a RoomExit sending everyone on (the stage's part), and Stage.IsSwitchingScene
+	void              (*roomExit)(Scene* s, const LvlRoomExit* exit, void* ctx);
+	void*               roomExitCtx;
+	bool                switchingScene;
+	// Scene2d.AllowSpawningOverPits (a hover board stage's): pits count as floor where things are placed
+	bool                allowSpawningOverPits;
+	// Scene2d's player spawner: off while objects ask it (a level start cutscene), and a moment after the last
+	// lets go; the player spawn points (PlayerSpawnPoint: their player index and position)
+	struct SceneObject* spawnDisablers[SCENE_MAX_SPAWN_DISABLERS];
+	int                 spawnDisablerCount;
+	float               delayEnableSpawn;
+	bool                attemptedToSpawnPlayersOnce;
+	bool                spawnerOff;                  // Scene2d._spawnerEnabled false (survival turns it off and on)
+	bool                justSpawning;                // (GameObject2d.JustSpawned: only the visibility, no OnMovedOutsideScene)
+	bool                spawnerOffOnStart;           // (SpawnerEnabledOnStart false: what Scene2d.Reset sets it back to)
+	int                 spawnPointCount;
+	int                 spawnPointIndex[SCENE_MAX_SPAWN_POINTS];
+	Vec3                spawnPoints[SCENE_MAX_SPAWN_POINTS];
+	int                 difficulty;                  // Difficulty: 0 easy, 1 normal, 2 hard
+	bool                story;                       // GameInfo.GameMode: Story (else Arcade)
+	struct Challenges*  challenges;                  // story mode: the stage's challenges (challenge.h), or NULL
+	// A boss's outro is over: the HUD's level completion screen is due, then this post-credit cutscene.
+	bool                levelCompletionRequested;
+	const char*         postCreditCutscene;
+	// GameInfo.TimeInStage (the game adds each unpaused frame), and GameInfo.CreateLevelCompleteInfo's tally when
+	// the level complete message went out (the player fills it).
+	float               timeInStage;
+	bool                hudCutsceneActive; // MainHUD._cutsceneActive: message 14 (a cutscene's lock) seen, 15 not since
+	char                music[48], musicIntro[48]; // Scene2d.Music, MusicIntro: the stage's music
+	int                 stageNumber;               // StageData.Index (the HUD's: 0 when unknown)
+	bool                levelCompleted;
+	bool                disablePitRendering;         // GameObjectLayer.DisablePitRendering (hover board stages)
+	bool                disableCameraShake;          // Scene2d.DisableCameraShake (the Shaking Effects option off)
+	SpeechBubble        bubbles[SCENE_MAX_BUBBLES];  // the SpeechBubbleFX pool's
+	float               levelCompleteTime;
+	int                 levelCompleteHits, levelCompleteStreak, levelCompleteKOs;
+	// Message links, in registration order (MessageSystem.Link); broadcasts go to them last first.
+	SceneObject**       links[256];
+	int                 linkCount[256], linkCap[256];
+	// (objects out of every list whose lists aren't cut yet: sceneUnlinkLater's, cut before the lists are next used)
+	SceneObject**       unlinkPending;
+	int                 unlinkPendingCount, unlinkPendingCap;
+	// CollisionManager's attack caches (ListOfUnique), and the objects invalidated since the last update.
+	SceneObject*        attackerCache[SCENE_MAX_OBJECTS];
+	int                 attackerCount;
+	SceneObject*        defenderCache[SCENE_MAX_OBJECTS], *enemyCache[SCENE_MAX_OBJECTS], *friendlyCache[SCENE_MAX_OBJECTS];
+	int                 defenderCount, enemyCount, friendlyCount;
+	SceneObject*        invalidated[SCENE_MAX_OBJECTS];
+	int                 invalidatedCount;
+	RandomOverrideFn    randomOverride;
+	// (Replays: the draws a recording can't see, MersenneTwister.Next()'s: the generator's outputs between its
+	// recorded ones)
+	uint32_t          (*randomUnrecorded)(void* ctx, const char* site);
+	void*               randomCtx;
+	// GameCamera2d's shake: it only moves the picture, by shakeOffset.
+	float               shakeX, shakeY, shakeTimer, shakePerTickX, shakePerTickY;
+	float               shakeOffsetX, shakeOffsetY;
+	// GameCamera2d.Fader (a ColorFadeFX): FADER_* state, its timer and color.
+	uint8_t             faderState;
+	float               faderDuration, faderTimer;
+	uint8_t             faderColor[4];
+    SceneNativeMembership* nativeMembership; // optional product sidecar, installed before any admission
+    bool (*productContactPhase)(void*, struct Scene*); // non-solid source owned contact pass
+    void* productContactCtx;
+};
+
+// The kind of the object at i in the list (without reading the object)
+static inline ObjectKind sceneKindAt(const Scene* s, int i) { return (ObjectKind)(s->objectInfo[i] & SCENE_INFO_KIND); }
+
+void sceneInit(Scene* s, StageCamera* camera, const CollisionMap* map, const AttackList* attacks);
+void sceneFree(Scene* s);
+/* Only before the first native room object admission, with a zeroed,
+ * independently retained sidecar. Neither attach nor read admits a body.
+ * Detach happens during sceneFree and before any native room reuse. */
+bool sceneNativeMembershipAttach(Scene*, SceneNativeMembership*, uint64_t*,
+    bool (*retire)(void*, SceneObject*, uint64_t), void*);
+void sceneNativeMembershipDetach(Scene*);
+bool sceneInstallOriginalWaveOps(Scene*,const SceneOriginalWaveOps*);
+bool sceneInstallOriginalFrameOps(Scene*,const SceneOriginalFrameOps*);
+bool sceneInstallOriginalInvalidationOps(Scene*,const SceneOriginalInvalidationOps*);
+bool sceneUninstallOriginalInvalidationOps(Scene*,const SceneOriginalInvalidationOps*);
+bool sceneVisitOriginalFrameMembers(Scene*,SceneOriginalMemberVisit,void*);
+bool sceneOriginalFrameFaulted(const Scene*);
+/* Matches MarvelSceneIdentityOwner.read_lifetime's signature. Caller
+ * serializes this visit against native room/membership removal. */
+bool sceneNativeMembershipRead(void*, const Scene*, const SceneObject*, uint64_t*);
+void sceneAdd(Scene* s, SceneObject* o);
+/* Actual already-allocated product pool Player only: physical native
+ * actor membership without an authored level row or a controller seat.
+ * Caller owns typed pool, Init/Reset and other lifecycle operations.
+ * False can follow a real append if native membership fails closed;
+ * never retry or fall through to sceneAdd in that case. */
+bool sceneAddPooledPlayerBody(Scene* s, SceneObject* o);
+// Scene2d.AddGameObject of an object not saved with the stage (a SelfTriggerHazard's trigger): at the list's end.
+void sceneAddTransient(Scene* s, SceneObject* o);
+// Scene2d.RemoveGameObject (uninit: inactive); nothing if it isn't in the list.
+void sceneRemoveObject(Scene* s, SceneObject* o);
+// !SettingsSaveGame.StaticShakingEnabled: each scene's disableCameraShake at its reset (false unless the options say)
+extern bool gDisableCameraShake;
+// Scene2d.Reset for the objects (each object's Reset, then PostReset).
+void sceneReset(Scene* s);
+// GroupAttackDelayManager.CanStart / Start for the FootWhip group
+bool sceneWhipAttackCanStart(const Scene* s, const struct Player* p);
+void sceneWhipAttackStart(Scene* s, struct Player* p);
+// One frame (Scene2d.Tick).
+void sceneTick(Scene* s, float dt);
+// Playfield.PostTick alone: a pause's resume, its frame's PostTick held back as it paused (Scene.skipPostTick)
+void scenePostTick(Scene* s, float dt);
+// GameObjectPoolManager.SpawnObject: the pool's first free object joins the scene (at the end of its list)
+// at a position, reset; NULL if every one is in use.
+SceneObject* sceneSpawnPooled(Scene* s, int pool, Vec3 pos);
+// A level object by its index in the level file (NULL if none).
+SceneObject* sceneLevelObject(const Scene* s, int index);
+
+// The game's random generator (ParisMath), tagged with the calling game method.
+uint32_t sceneRandomU32(Scene* s, const char* site);
+double sceneRandomDouble(Scene* s, const char* site);                    // ParisMath.GetRandom()
+int sceneRandomNext(Scene* s, const char* site);                         // ParisMath.GetRandomInt(): Next()
+int sceneRandomInt(Scene* s, const char* site, int start, int end);      // GetRandom(int, int), inclusive
+float sceneRandomFloat(Scene* s, const char* site, float start, float end); // GetRandom(float, float) / Range.GetRandomFloat
+
+// MessageSystem
+void sceneLink(Scene* s, int message, SceneObject* o);
+void sceneSendTo(Scene* s, SceneObject* sender, SceneObject* recipient, int message, const void* param);
+void sceneBroadcast(Scene* s, SceneObject* sender, int message, const void* param);
+// MessageSystem.UnlinkAll (ParisObject.Uninit), and the object's AddMessageLinks again (its Init: at the lists' ends)
+void sceneUnlinkAll(Scene* s, SceneObject* o);
+void sceneRelink(Scene* s, SceneObject* o);
+// MessageSystem.UnlinkAll for many objects in a row (survival's arena cleanup), each list cut once for all of them:
+// every one is out of every list, as sceneUnlinkAll leaves it, before the lists are next used (a broadcast, a link,
+// an unlink) or at sceneUnlinkFlush
+void sceneUnlinkLater(Scene* s, SceneObject* o);
+void sceneUnlinkFlush(Scene* s);
+
+// CollisionManager.InvalidateGameObject: the object's attack/defense eligibility is rechecked before the
+// next attack collisions.
+void sceneInvalidate(Scene* s, SceneObject* o);
+
+// The static bodies (bumpers and breakables) as the collision pass has them: what a body's collision with them reads,
+// kept up to date through the pass (each one's after its own collision), in the pass's list order. A body's
+// collisions read these, not the objects themselves: a few cache lines, not one or more an object, on an Old 3DS
+// (StillCollision also compares them, to know what still bodies found is stale).
+typedef struct {
+	const SceneObject* o;
+	int                kind;
+	Vec3               pos;
+	BodyBox            box;
+	uint16_t           type;
+	bool               active, enabled, repulseX, repulseY;
+} StaticBodyState;
+// NULL outside the collision pass, or when there are more than are kept
+const StaticBodyState* sceneStaticBodyStates(const Scene* s, int* count);
+
+// Whether a comes before b in the scene's list (GameObject2d.IsTickedBefore).
+static inline bool sceneTickedBefore(const SceneObject* a, const SceneObject* b) { return a->index < b->index; }
+
+// AudioManager.PlaySound: sound groups draw from the game's random generator.
+void scenePlaySound(Scene* s, const char* sound);
+// Scene2d.PlayMusic: the stage's music, unless it's already on.
+void scenePlayMusic(Scene* s);
+// GameObject2d.UpdateScreenVisibility for an object drawn by one animator (an effect, a decoration): its current
+// frame's rectangle at the object's position against the camera (what its animation's sounds need).
+struct Animator;
+void sceneUpdateAnimVisibility(Scene* s, SceneObject* o, const struct Animator* a);
+// The characters an attacker's homing considers: enemies for players, players for enemies.
+int sceneHomingCandidates(Scene* s, const struct Character* attacker, struct Character** out, int max);
+
+// The game's Bumper: an invisible wall body (of the PLAYFIELD collision type) that stops characters.
+typedef struct {
+	SceneObject obj;
+	BodyBox     box;
+	bool        bodyEnabled;
+	bool        permitAirEnemies, disableRepulseOnX, disableRepulseOnY, permitProjectiles;
+} Bumper;
+
+void bumperInit(Bumper* b, Scene* s, const char* name, Vec3 pos, bool startActive, BodyBox box, int flags);
+
+// CollisionManager.IsRectCollidingWithPlayfield (the collision tiles of the mask's kinds; the scene's playfield
+// bodies aren't ported).
+bool sceneRectCollidesWithPlayfield(const Scene* s, Rect r, uint16_t mask);
+// CollisionManager.IsRectCollidingWithPlayfield with ignoreFallThru (fall-through tiles ignored)
+bool sceneRectCollidesWithPlayfieldEx(const Scene* s, Rect r, uint16_t mask, bool ignoreFallThru);
+// The same with testWithObjects off: the tiles only
+bool sceneRectCollidesWithTiles(const Scene* s, Rect r, uint16_t mask, bool ignoreFallThru);
+
+// Scene2d.LoseFocus / RegainFocus (then PostRegainFocus): its objects', last first (another room's turn, and back)
+void sceneLoseFocus(Scene* s);
+void sceneRegainFocus(Scene* s);
+// Scene2d.RemovePlayer: a player out of this scene's list
+void sceneRemovePlayer(Scene* s, struct Player* p);
+// Scene2d.SpawnPlayers (at their spawn point, or where the camera is)
+void sceneSpawnPlayers(Scene* s, bool atSpawnPoint);
+
+// The camera's screen zone (GameCamera2d.GetScreenZone).
+Rect sceneScreenZone(const Scene* s);
+// Scene2d.ApplyGeneralCameraShake (GameCamera2d.ApplyCameraShake): only moves the picture.
+void sceneCameraShake(Scene* s, float x, float y, float duration);
+// GameObjectPoolManager.SpawnObject(SpeechBubbleFX, pos).Start(message, shake): the pool's first one not in use (none:
+// nothing)
+void sceneSpawnSpeechBubble(Scene* s, float x, float y, const char* locId, bool shake);
+// GameCamera2d.UpdateCameraShake, from the camera's PostTick (after the scene's frame): a new random offset
+// within the shrinking shake.
+void sceneUpdateCameraShake(Scene* s, float dt);
+// FadeState
+enum { FADER_FADED_IN, FADER_FADING_OUT, FADER_FADED_OUT, FADER_FADING_IN };
+// FadeFX.StartFade / StopFade (fade to the color / back from it), Tick (the camera's PostTick) and
+// CurrentFadeIntensity.
+void sceneFaderStart(Scene* s, float duration, const uint8_t color[4]);
+void sceneFaderStop(Scene* s, float duration, const uint8_t color[4]);
+void sceneFaderTick(Scene* s, float dt);
+float sceneFaderIntensity(const Scene* s);
+// ContextManager's fade (_fadeFX): the whole screen's, the game's rather than a room's, ticked at the start of the
+// game's frame (before the stage's); while it's faded out, nothing of the game is drawn (ChromeDome's first-person
+// attack fades through it)
+typedef struct ContextFade {
+	uint8_t state;
+	float   timer, duration;
+	uint8_t color[4];
+	bool    changed;       // FadeFX.FadeStateChanged: its state set since the last tick began
+	bool    requestFadeOut; // ContextManager._requestFadeOut: faded out on request (not for a context switch)
+} ContextFade;
+extern ContextFade gContextFade;
+void  contextFadeReset(void);                                 // (FadeFX.Reset)
+void  contextFadeOut(float duration, const uint8_t color[4]); // RequestFadeOut (StartFade)
+void  contextFadeIn(float duration);                          // RequestFadeIn (StopFade)
+void  contextFadeTick(float dt);
+float contextFadeIntensity(void);
+// ColorOverlayGameObject.StartFlash
+void colorOverlayStartFlash(ColorOverlay* o, const uint8_t blendStart[4], const uint8_t blendEnd[4], float blendDuration,
+                            float opacity, float totalDuration);
+// The two overlays' Tick (and TickFreezeFrame: every frame): their colors to draw
+void sceneTickColorOverlays(Scene* s, float dt);
+// Scene2d.RequestSpawnerDisabled / StopRequestSpawnerDisabled
+void sceneRequestSpawnerDisabled(Scene* s, struct SceneObject* o);
+void sceneStopRequestSpawnerDisabled(Scene* s, struct SceneObject* o);
+// The end of Scene2d.Tick (not on freeze frames): SpawnPlayers (the player in once the spawner's on), then
+// CleanUpCutsceneLockRequests
+void sceneTickSpawner(Scene* s, float dt);
+// A player spawn point (from the level's objects)
+void sceneAddSpawnPoint(Scene* s, int playerIndex, Vec3 pos);
+struct Player* scenePlayerById(const Scene* s, int playerId);
+bool scenePartySpawnPosition(const Scene* s, int playerId, bool authored, Vec3* out);
+
+
+===== SOURCE egr-stage/source/stage.c BYTE 0 =====
+#include "stage.h"
+
+#include <dirent.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "data.h"
+
+/* Default stock screen geometry is unchanged. The separately qualified
+ * original source camera wrapper below owns the source render viewport
+ * only during its synchronous native draw. */
+static int screenW=400,screenH=240;
+static bool sourceViewport;
+#define SCREEN_W screenW
+#define SCREEN_H screenH
+// Decorative anims don't know their size until their set is loaded; treat anything this close to the
+// view as possibly visible (and worth loading).
+#define ANIM_MARGIN 320
+
+#define MAX_STAGES 64
+
+static char* stagePaths[MAX_STAGES];
+static int stageCount;
+static bool stagesScanned;
+
+static int comparePaths(const void* a, const void* b)
+{
+	return strcmp(*(char* const*)a, *(char* const*)b);
+}
+
+// Collects .stg files under TMN_DATA_ROOT/stage (paths relative to the data root).
+static void findStages(const char* rel)
+{
+	char path[256];
+	snprintf(path, sizeof(path), TMN_DATA_ROOT "%s", rel);
+	DIR* dir = opendir(path);
+	if (!dir)
+		return;
+	struct dirent* e;
+	while ((e = readdir(dir)) && stageCount < MAX_STAGES) {
+		if (e->d_name[0] == '.')
+			continue;
+		char child[256];
+		int n = snprintf(child, sizeof(child), "%s/%s", rel, e->d_name);
+		if (n < 0 || n >= (int)sizeof(child))
+			continue;
+		size_t len = strlen(e->d_name);
+		if (e->d_type == DT_DIR)
+			findStages(child);
+		else if (len > 4 && !strcmp(e->d_name + len - 4, ".stg"))
+			stagePaths[stageCount++] = strdup(child);
+	}
+	closedir(dir);
+}
+
+int stageFindAll(char* const** paths)
+{
+	if (!stagesScanned) {
+		stagesScanned = true;
+		findStages("stage");
+		qsort(stagePaths, stageCount, sizeof(char*), comparePaths);
+	}
+	*paths = stagePaths;
+	return stageCount;
+}
+
+const char* stageString(const Stage* st, uint32_t offset)
+{
+	return st->strings + offset;
+}
+
+static int findPriority(const Stage* st, const char* name);
+
+static bool stageLoadDataAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
+                                      void* ctx, size_t* decodedSize)
+{
+	memset(st, 0, sizeof(*st));
+	size_t size;
+	uint8_t* p = dataReadFile(path, &size);
+	if (!p)
+		return false;
+	if (admit && !admit(ctx, path, p, size)) {
+		// No Stage alias was installed, and parsing never began.
+		free(p);
+		return false;
+	}
+	st->blob = p;
+	const TstgHeader* h = st->hdr = (const TstgHeader*)p;
+	if (size < sizeof(*h) || h->magic != TSTG_MAGIC || h->version != TSTG_VERSION)
+		goto fail;
+
+	p += sizeof(*h);
+	st->sheetNames = (const uint32_t*)p;
+	if (h->paletteGroups) {
+		st->palettes = p + h->sheetCount * 4;
+		st->sheetGroups = st->palettes + h->paletteGroups * 1024;
+	}
+	p += tstgSheetTables(h);
+	st->priorities = (const TstgPriority*)p;   p += h->priorityCount * sizeof(TstgPriority);
+	st->animSetNames = (const uint32_t*)p;     p += h->animSetCount * sizeof(uint32_t);
+	st->images = (const TstgImage*)p;          p += h->imageCount * sizeof(TstgImage);
+	st->pieces = (const TanmPiece*)p;          p += h->pieceCount * sizeof(TanmPiece);
+	st->sprites = (const TstgSprite*)p;        p += h->spriteCount * sizeof(TstgSprite);
+	st->anims = (const TstgAnim*)p;            p += h->animCount * sizeof(TstgAnim);
+	st->objects = (const TstgObject*)p;        p += h->objectCount * sizeof(TstgObject);
+	p = (uint8_t*)physicsReadMap(&st->map, h->hmWidth, h->hmHeight, h->hmTileSize, p);
+	st->path = (const float*)p;                p += h->pathCount * 2 * sizeof(float);
+	st->strings = (const char*)p;              p += h->stringBytes;
+	if ((size_t)(p - (uint8_t*)st->blob) != size)
+		goto fail;
+
+	st->sheets = calloc(h->sheetCount, sizeof(C3D_Tex));
+	st->animSets = calloc(h->animSetCount, sizeof(AnimSet));
+	st->animSetTried = calloc(h->animSetCount, sizeof(bool));
+	st->animLive = calloc(h->animCount ? h->animCount : 1, sizeof(bool));
+	st->animators = calloc(h->animCount, sizeof(Animator));
+	st->spriteOff = calloc(h->spriteCount ? h->spriteCount : 1, sizeof(bool));
+	st->spriteAlpha = calloc(h->spriteCount ? h->spriteCount : 1, sizeof(*st->spriteAlpha));
+	st->animAlpha = calloc(h->animCount ? h->animCount : 1, sizeof(*st->animAlpha));
+	if (!st->sheets || !st->animSets || !st->animSetTried || !st->animators || !st->spriteOff || !st->spriteAlpha ||
+	    !st->animAlpha)
+		goto fail;
+	st->dimLayer = findPriority(st, "BackgroundFlash");
+	st->foregroundLayer = findPriority(st, "AboveForegroundVFX");
+	st->actorLayer = findPriority(st, "Default");
+	st->shadowLayer = findPriority(st, "BG/Overlay02");
+	st->pitLayer = findPriority(st, "PitObjects");
+	if (decodedSize)
+		*decodedSize = size;
+	return true;
+
+fail:
+	stageFree(st);
+	return false;
+}
+
+bool stageLoadDataAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
+{
+	return stageLoadDataAdmittedImpl(st, path, admit, ctx, NULL);
+}
+
+bool stageLoadDataAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
+                                    void* ctx, size_t* decodedSize)
+{
+	return admit && decodedSize && stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize);
+}
+
+bool stageLoadData(Stage* st, const char* path)
+{
+	return stageLoadDataAdmitted(st, path, NULL, NULL);
+}
+
+bool stageLoadGraphics(Stage* st)
+{
+	for (int i = 0; i < st->hdr->sheetCount; i++)
+		if (!st->sheets[i].data && !dataLoadTexture(stageString(st, st->sheetNames[i]), &st->sheets[i])) {
+			stageFreeGraphics(st);
+			return false;
+		}
+	return true;
+}
+
+static bool stageLoadAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
+                                  void* ctx, size_t* decodedSize)
+{
+	size_t size;
+	if (!stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize ? &size : NULL))
+		return false;
+	if (!stageLoadGraphics(st)) {
+		stageFree(st);
+		return false;
+	}
+	if (decodedSize)
+		*decodedSize = size;
+	return true;
+}
+
+bool stageLoadAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
+{
+	return stageLoadAdmittedImpl(st, path, admit, ctx, NULL);
+}
+
+bool stageLoadAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
+                                void* ctx, size_t* decodedSize)
+{
+	return admit && decodedSize && stageLoadAdmittedImpl(st, path, admit, ctx, decodedSize);
+}
+
+bool stageLoad(Stage* st, const char* path)
+{
+	return stageLoadAdmitted(st, path, NULL, NULL);
+}
+
+void stageFreeGraphics(Stage* st)
+{
+	if (!st->hdr)
+		return;
+	if (st->sheets)
+		for (int i = 0; i < st->hdr->sheetCount; i++)
+			if (st->sheets[i].data) {
+				C3D_TexDelete(&st->sheets[i]);
+				memset(&st->sheets[i], 0, sizeof(st->sheets[i]));
+			}
+	if (st->animSets)
+		for (int i = 0; i < st->hdr->animSetCount; i++)
+			if (st->animSets[i].blob && !st->animSets[i].sharesSheets) // (a borrowed set is its owner's to free)
+				animFree(&st->animSets[i]);
+	// (its animated pieces start over when it's drawn again)
+	if (st->animSets)
+		memset(st->animSets, 0, st->hdr->animSetCount * sizeof(AnimSet));
+	if (st->animSetTried)
+		memset(st->animSetTried, 0, st->hdr->animSetCount * sizeof(bool));
+	if (st->animators)
+		memset(st->animators, 0, st->hdr->animCount * sizeof(Animator));
+}
+
+void stageFree(Stage* st)
+{
+	stageFreeGraphics(st);
+	free(st->sheets);
+	free(st->animSets);
+	free(st->animSetTried);
+	free(st->animLive);
+	free(st->animators);
+	free(st->spriteOff);
+	free(st->spriteAlpha);
+	free(st->animAlpha);
+	free(st->blob);
+	memset(st, 0, sizeof(*st));
+}
+
+int stageLoadedAnimSets(const Stage* st)
+{
+	int n = 0;
+	for (int i = 0; i < st->hdr->animSetCount; i++)
+		n += st->animSets[i].blob != NULL;
+	return n;
+}
+
+static bool (*gBorrow)(const char* path, int palette, AnimSet* out);
+
+void stageSetAnimSetLender(bool (*borrow)(const char* path, int palette, AnimSet* out)) { gBorrow = borrow; }
+
+// A set's loading: borrowed if the lender has it (then the sheets of every animation the stage's pieces play from it
+// load now, as the stage's own copy loads whole), else the stage's own copy
+static void loadAnimSet(Stage* st, int i, int palette)
+{
+	AnimSet* set = &st->animSets[i];
+	if (gBorrow && gBorrow(stageString(st, st->animSetNames[i]), palette, set)) {
+		set->sharesSheets = true;
+		for (uint32_t k = 0; k < st->hdr->animCount; k++)
+			if (st->anims[k].set == i) {
+				const char* name = stageString(st, st->anims[k].anim);
+				int a = *name ? animFind(set, name) : -1;
+				animLoadAnimSheets(set, a >= 0 ? a : 0);
+			}
+		return;
+	}
+	animLoad(set, stageString(st, st->animSetNames[i]), palette);
+}
+
+/* Establish the exact required Stage-owned draw view without starting the
+ * Stage's animator early. The original writer/loader owner must hold the
+ * genuine retained Stage and backing, and authenticate the set/clip mapping
+ * through the same-room emitted pair. Existing first-use loading remains
+ * responsible for starting the actual animator. This is an opt-in load
+ * boundary, not an alternate Stage draw path. */
+AnimSet* stageLoadRequiredDecorView(Stage* st, uint32_t animIndex,
+                                    const char* expectedSetPath,
+                                    unsigned expectedClip, int expectedRow,
+                                    unsigned expectedVariant)
+{
+	if (!st || !st->blob || !st->hdr || !expectedSetPath || !*expectedSetPath ||
+	    !st->anims || !st->animLive || !st->animSets || !st->animSetNames ||
+	    !st->animSetTried || !st->strings || animIndex >= st->hdr->animCount ||
+	    st->animLive[animIndex] || expectedRow < -1 || expectedRow > UINT8_MAX ||
+	    expectedVariant > UINT8_MAX)
+		return NULL;
+
+	const TstgAnim* a = &st->anims[animIndex];
+	if (a->set >= st->hdr->animSetCount || a->variant != expectedVariant ||
+	    (expectedRow >= 0 && a->palette != expectedRow))
+		return NULL;
+	const uint32_t setOffset = st->animSetNames[a->set];
+	if (setOffset >= st->hdr->stringBytes || a->anim >= st->hdr->stringBytes)
+		return NULL;
+	const char* path = stageString(st, setOffset);
+	const char* clipName = stageString(st, a->anim);
+	if (!memchr(path, 0, st->hdr->stringBytes - setOffset) ||
+	    !memchr(clipName, 0, st->hdr->stringBytes - a->anim) ||
+	    strcmp(path, expectedSetPath))
+		return NULL;
+
+	/* Use the native set owner for this exact Stage row, including when
+	 * START_OFF is authored. That flag is not proof that a row is unused
+	 * during the first cinematic. No retry after a failed native load. */
+	AnimSet* set = &st->animSets[a->set];
+	if (!set->blob && !st->animSetTried[a->set]) {
+		st->animSetTried[a->set] = true;
+		loadAnimSet(st, a->set, a->palette);
+	}
+	if (!set->blob || !set->hdr || !set->anims || !set->strings ||
+	    expectedClip >= set->hdr->animCount ||
+	    expectedVariant >= set->hdr->variantCount)
+		return NULL;
+	if (expectedRow == -1 ? set->hdr->paletteRows != 0 :
+	    (expectedRow >= set->hdr->paletteRows || set->paletteRow != expectedRow))
+		return NULL;
+	/* Reproduce the actual ordinary first-use name selection only on a
+	 * successful match. Empty authored name leaves native initial clip 0;
+	 * a nonempty unresolved name must never silently select another clip. */
+	const int resolved = *clipName ? animFind(set, clipName) : 0;
+	return resolved >= 0 && (unsigned)resolved == expectedClip ? set : NULL;
+}
+
+// Returns the anim's set, loading it on first use, and starts its animator once loaded.
+static AnimSet* animSetFor(Stage* st, int animIndex)
+{
+	const TstgAnim* a = &st->anims[animIndex];
+	AnimSet* set = &st->animSets[a->set];
+	if (!set->blob && !st->animSetTried[a->set]) {
+		st->animSetTried[a->set] = true;
+		loadAnimSet(st, a->set, a->palette);
+	}
+	if (!set->blob)
+		return NULL;
+	Animator* an = &st->animators[animIndex];
+	if (an->set != set) {
+		// As BasicAnimatedGameObject.Reset: set the animation (an unknown name falls back to the first one,
+		// like the game's animator), then the starting frame, keeping the first frame's delay.
+		animatorInit(an, set);
+		const char* name = stageString(st, a->anim);
+		if (*name)
+			animatorSetAnim(an, animFind(set, name));
+		animatorSetFrame(an, a->initialFrame);
+		if (a->flags & TSTG_RANDOM_FRAME)
+			animatorSetFrame(an, rand() % set->anims[an->anim].frameCount);
+	}
+	return set;
+}
+
+// Loads every drawn animated piece's set up front (otherwise each loads when it first comes into view).
+void stageLoadAnimSets(Stage* st)
+{
+	for (int i = 0; i < st->hdr->animSetCount; i++) {
+		if (st->animSets[i].blob || st->animSetTried[i])
+			continue;
+		// (with the palette of the first piece using it; pieces that start off, the cutscenes' cast, aren't drawn)
+		for (uint32_t k = 0; k < st->hdr->animCount; k++)
+			if (st->anims[k].set == i && !(st->anims[k].flags & TSTG_START_OFF) && !st->animLive[k]) {
+				st->animSetTried[i] = true;
+				loadAnimSet(st, i, st->anims[k].palette);
+				break;
+			}
+	}
+}
+
+void stageUpdate(Stage* st, float dt)
+{
+	for (uint32_t i = 0; i < st->hdr->animCount; i++)
+		if (st->animators[i].set)
+			animatorTick(&st->animators[i], dt);
+}
+
+typedef struct {
+	double   key; // (sortKey's)
+	uint16_t kind; // 0 sprite, 1 anim, 2 actor, 3 its shadow, 4 color overlay, 5 its board, 6 overlay, 8 original flat
+	uint16_t priority; // (its layer: its depth in 3D)
+	uint32_t index;
+	uint64_t marvelTie; // actual source RenderItem.Index order on equal source priority
+} DrawItem;
+
+// The items by key, ties in the order they were added (the stage's own order): a stable merge sort, `scratch` as big
+// as the items
+static void sortDrawItems(DrawItem* items, DrawItem* scratch, uint32_t n)
+{
+	DrawItem *from = items, *to = scratch;
+	for (uint32_t width = 1; width < n; width *= 2) {
+		for (uint32_t lo = 0; lo < n; lo += 2 * width) {
+			uint32_t mid = lo + width < n ? lo + width : n, hi = lo + 2 * width < n ? lo + 2 * width : n;
+			uint32_t a = lo, b = mid, o = lo;
+			while (a < mid && b < hi)
+				to[o++] = (from[b].key < from[a].key || (from[b].key == from[a].key &&
+					from[b].marvelTie < from[a].marvelTie)) ? from[b++] : from[a++];
+			while (a < mid)
+				to[o++] = from[a++];
+			while (b < hi)
+				to[o++] = from[b++];
+		}
+		DrawItem* t = from;
+		from = to;
+		to = t;
+	}
+	if (from != items)
+		memcpy(items, from, n * sizeof(DrawItem));
+}
+
+// Back-to-front order: by priority layer, then (outside background layers) by Y like the game.
+static double sortKey(const Stage* st, int priority, float y)
+{
+	return priority * 100000.0 + (st->priorities[priority].background ? 0.0 : (double)y);
+}
+
+// A game object's place (GameObject2d.GetRenderPriority) as the game's depth buffer has it: its layer's value
+// (RenderPriorityManager: 1 - index / count) + (0.5 - GetRenderPositionRatio3D(Y) / 2) * PriorityStep (1 / count), the
+// ratio Y over the playfield's height clamped to [0, 1], in floats as the game computes it, then on the 24-bit depth
+// buffer (LessEqual: on a tie the one drawn later, the list's later object, shows). Given back as the layer's place
+// times 100000 plus a Y on that grid (about 0.002 px a step), so objects closer than a step tie, as in the game, and
+// farther ones keep their order (a float priority * 100000 + Y lost up to a quarter pixel on the higher layers). A
+// negative Y (a shadow's place before the layer's objects) as sortKey has it.
+static double objectSortKey(const Stage* st, int priority, float y)
+{
+	if (st->priorities[priority].background || y < 0)
+		return sortKey(st, priority, y);
+	int count = st->hdr->priorityCount;
+	float step = 1.0f / (float)count;
+	float value = 1.0f - (float)priority * step;
+	value = value < 0 ? 0 : value > 1 ? 1 : value;
+	float h = (float)st->hdr->playfieldH;
+	float ratio = y / h;
+	ratio = ratio > 1 ? 1 : ratio;
+	float pr = value + (0.5f - ratio / 2.0f) * step, p0 = value + 0.5f * step;
+	double d = floor((double)pr * 16777215.0 + 0.5), d0 = floor((double)p0 * 16777215.0 + 0.5);
+	return priority * 100000.0 + (d0 - d) * (2.0 * (double)h * (double)count / 16777215.0);
+}
+
+// Original RenderList: descending float priority, then original sublayer insertion index.
+// Source background priorities have equal depth in both flat and ordinary passes. Preserve authored order
+// rather than

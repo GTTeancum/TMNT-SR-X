@@ -1,0 +1,4565 @@
+
+
+===== SOURCE egr-stage/source/hud.c BYTE 3767 =====
+rOffsetX; // RenderOffset (MenuObjectShake)
+	char           text[128];     // what a text control shows ("" for none; a challenge's is up to 82 characters)
+	u32            color, outline;
+	u32            shadow;        // DropShadowColor
+	float          scale;
+	const AnimSet* set;           // an animated control's (data)
+	Animator       anim;
+	int            palette;
+	u32            animColor;     // Animator.AnimColor
+	bool           flipped;
+	float          repeatX;       // a tiled control's
+	int            gauge;         // its gauge (-1: none)
+} HudCtl;
+
+// AnimatedGaugeBar
+typedef struct {
+	int            ctl;
+	const AnimSet* set;
+	Animator       part[7];
+	bool           hasAnim[7];     // its animation is named (and found)
+	bool           partVisible[7]; // Animator.Visible (UpdateBar hides the bar's unnamed ends)
+	int            width;
+	bool           bgVisible, barVisible;
+	int            overrideLeft, overrideRight; // OverrideBarLeftEnabled / Right (-1: none)
+	float          current, previous, target, timer, duration;
+	bool           cubic;
+	u32            tint;           // ForcedTintColor (white: none)
+	int            barPalette;     // AnimatorBar.CurrentAnimationTextureID (the bar's parts' palette row)
+} Gauge;
+
+typedef struct {
+	Menu    menu;
+	HudCtl* c;
+	int     count;
+} CtlSet;
+
+// MenuTextSpecialEffect
+typedef struct {
+	float timer, duration;
+	u32   startColor, startOutline, endColor, endOutline;
+	float startScale, endScale;
+	int   ctl[2], ctlCount;
+} TextEffect;
+
+// ShakableMenuObject / MenuObjectShake
+typedef struct {
+	float timer, amplitude, halfCycle, halfCycleTimer, dir;
+	float ownerX, ownerY; // OwnerInitialPosition2D
+} Shake;
+
+struct Hud {
+	HudEnv env;
+	unsigned localPlayerNumber; // 0: original HUD; 1–4: authored player marker and Xbox revive prompt
+	CtlSet hud, reminder, grab;
+	HudCtl ctls[MAX_CTL + 16];
+	Gauge  gauges[MAX_GAUGE];
+	int    gaugeCount;
+	const GameFont* fonts[3]; // NutshellNewsOutline (popups), AverageJoe (buttons), BigAppleOutline
+	// A, A pressed, X, X pressed, START; (the How To Play's co-op overlays) L, the reviver's gauge's background and bar;
+	// (the radical mode popup's taunt) L, L pressed
+	struct { C3D_Tex tex; int w, h; bool ok; } glyphs[10];
+	float  flashA, flashX, flashL;
+	// (the How To Play's) a downed player's revive bubble (HUD/Revive's Revivebubble), from its start each time it shows
+	const AnimSet* reviveSet;
+	Animator       revive;
+	bool           reviveShown;
+	// The panel's controls
+	int panel, group, characterPanel, score, lives, livesIcon, livesLost, characterName, hp, hpLow, mutationHP,
+	    mutationHPLow, special[3], specialCount, specialInfinite, comboPoints, comboValue, comboText, radicalPrompt,
+	    gameOver, pressToJoin, continuePanel, livesInfinite, livesInfiniteOutline, arrowLeft, arrowsPalette,
+	    paletteSquare;
+	int   panelState; // 0 waiting for the player, 4 ready, 5 game over
+	bool  skipStatAnimations; // (RequestSkipStatUpdateAnimations: done at the panel's next tick)
+	// CharacterLifeBar (the player's; the mutation's isn't shown)
+	bool  lifeBarVisible, lifeBarWasVisible, lifeBarWasPrimary, transitionActive, transitionOpening;
+	float transitionTimer, lowHPPulseTimer, currentMaxHP, trueMaxHP;
+	// The panel's animations and shakes
+	TextEffect comboGain, comboLoss, ninjaPowerGain;
+	int   comboLastCount, ninjaPowerLastCount;
+	float blinkAccumulatedTime;
+	Shake panelShake, comboLossShake, ninjaPowerWarningShake;
+	int   lastNotEnoughNinjaPower;
+	// Lives lost
+	bool  livesLostActive;
+	float livesLostOldValueTimer, livesLostNewValueTimer, livesLostSpeed, livesLostColorChangeDuration;
+	u32   livesLostInitialText, livesLostInitialOutline, livesLostTargetText, livesLostTargetOutline;
+	int   lastLives;
+	// The boss bars
+	struct {
+		int          name, background, tip, back, gauge;
+		bool         hasText;
+		char         text[32];
+		float        shakeTimer, flashTimer;
+		bool         shakeDirection;
+		const Enemy* boss;
+		float        sentRatio;
+		int          rank2, rank3, rank, rankWidth; // (survival's: the rank stars, Enemy.Rank, their width)
+	} boss[2];
+	// The balloon minigame's title and count down (BalloonMiniGameTitle: only loaded on a stage with the minigame)
+	int   balloonTitle, balloonCountDown;
+	bool  balloonLevel;
+	// Story mode's popups: a challenge's update (ChallengeUpdateGroup) and a power level up (PowerLevelUpStripe),
+	// each with its queue
+	int   chGroup, chTitle, chBadge, chText;
+	float chTimer, chAnimTimer;
+	bool  inPausedState; // (MainHUD's Paused state entered: hudPausedTick's, cleared as the game goes on)
+	bool  reminderShown; // (_challengeLevelStartReminderShown)
+	struct { bool completed; char text[96]; } chQueue[6];
+	int   chQueued;
+	int   plStripe, plTitle, plDetails, plDesc, plPlayer;
+	float plTimer, plAnimTimer;
+	struct { char character[24]; int palette; char desc[64], details[96]; } plQueue[12];
+	int   plQueued;
+	// Over the player
+	const AnimSet* spawnIDSet;
+	const AnimSet* oneUpSet;
+	Animator       oneUp;
+	const AnimSet* buttonMashSet; // (Player._buttonMashAnim: HUD\ButtonMash, replayed on each of its Plays)
+	Animator       buttonMash;
+	uint8_t        buttonMashSerial;
+	// Survival (HudEnv.survival: MainHUD's survival part); its groups (left out of the HUD elsewhere)
+	int   svGroup, svPerkStripe, svCollapse;
+	int   svShards, svShardsLeft, svShardsIcon, svShardsGauge, svShardsCount, svPerkGroup, svPerkGauge, svPerkIcon;
+	int   svGo, svAwesome, svDimension, svCrystal, svLevel, svVoteTimer;
+	int   svModGroup, svModName, svModBG, svModBGLeft, svModBGRight, svModWarnLeft, svModWarnRight;
+	int   svReturnHome, svReturnHomeText, svTravelDeeper, svTravelDeeperText;
+	int   svPerkTitle, svPerkDesc, svPerkDetails, svCollapseHole, svCollapseOverlay;
+	float svShardsLeftX0;          // (SurvivalShardsLeftSide's InitialPosition.X)
+	struct { float timer, duration; int dir; bool fadeWas, shownWas; } svTitle[3]; // the dimension's, crystal's, level's
+	float svDimensionTimer, svDimensionY0, svPerkTitleY0, svPerkDescY0, svPerkDetailsY0, svPerkStripeY0;
+	int   svModShown, svPerkIconPerk;
+	bool  svPerkWasVisible, svCrystalWasAcquired, svCollapseWas, svPerkPopupWas;
+	float svPerkRatio;
+	char  svPerkDetailsText[192];
+	const AnimSet* svCrystalSet;    // the reward shards' (HUD/SurvivalRewards/Crystal)
+	Animator       svShard[SURVIVAL_REWARD_SHARDS];
+	struct { C3D_Tex tex; int w, h; bool ok; } svWindow; // Menu/Window/WindowNinePatch (the portals' labels)
+	char* svStrings;               // menu/SurvivalStrings.txt (id, text lines)
+	bool           ok;
+};
+
+// Keep native-size panels in four fixed slots in the shared 400x240 viewport,
+// inset by five percent on each side/top for a TV. Sparse seats leave gaps.
+typedef struct { float left, right, top; } HudLocalSlot;
+
+static HudLocalSlot hudLocalSlot(unsigned playerNumber)
+{
+	const int inset = SCREEN_W / 20;
+	const int width = SCREEN_W - 2 * inset;
+	const int seat = (int)playerNumber - 1;
+	return (HudLocalSlot){ inset + width * seat / TMNX_LOCAL_SEATS,
+	                       inset + width * (seat + 1) / TMNX_LOCAL_SEATS, SCREEN_H / 20 };
+}
+
+static int gSvStrCount; // (survival's strings: hudSurvivalStart's)
+
+static int find(const Hud* h, const char* name, int parent)
+{
+	int i = menuFind(&h->hud.menu, name, parent);
+	return i;
+}
+
+static const MenuControlData* data(const CtlSet* s, int i) { return &s->menu.controls[i]; }
+static const MenuControlExt* ext(const CtlSet* s, int i) { return s->menu.ext ? &s->menu.ext[i] : NULL; }
+
+static const GameFont* fontOf(const Hud* h, const CtlSet* s, int i) { return h->env.font(data(s, i)->font); }
+
+static void setAnim(HudCtl* c, const char* name)
+{
+	if (!c->set)
+		return;
+	int a = animFind(c->set, name);
+	if (a >= 0)
+		animatorSetAnim(&c->anim, a);
+}
+
+// The control's animation set, as its path names it.
+static void loadAnim(Hud* h, HudCtl* c, const char* path, const char* startAnim, int palette)
+{
+	c->set = path[0] ? h->env.dataSet(path) : NULL;
+	c->palette = palette;
+	if (c->set) {
+		animatorInit(&c->anim, c->set);
+		if (startAnim && startAnim[0])
+			setAnim(c, startAnim);
+		h->env.preload(c->set, palette); // (preloaded with the level)
+	}
+}
+
+static void gaugeUpdateBar(Gauge* g);
+
+static void gaugeInit(Hud* h, CtlSet* s, int i)
+{
+	if (h->gaugeCount >= MAX_GAUGE)
+		return;
+	const MenuControlExt* e = ext(s, i);
+	Gauge* g = &h->gauges[h->gaugeCount];
+	memset(g, 0, sizeof(*g));
+	g->ctl = i;
+	g->set = e && e->animPath[0] ? h->env.dataSet(e->animPath) : NULL;
+	g->width = e ? e->width : 100;
+	g->overrideLeft = g->overrideRight = -1;
+	g->current = g->previous = g->target = 1;
+	g->cubic = true;
+	g->tint = kWhite;
+	if (g->set) {
+		h->env.preload(g->set, e->palette);
+		for (int k = 0; k < 7; k++) {
+			animatorInit(&g->part[k], g->set);
+			int a = e->gaugeAnims[k][0] ? animFind(g->set, e->gaugeAnims[k]) : -1;
+			g->hasAnim[k] = a >= 0;
+			if (a >= 0)
+				animatorSetAnim(&g->part[k], a);
+			g->partVisible[k] = true;
+		}
+	}
+	s->c[i].gauge = h->gaugeCount++;
+}
+
+static void initControls(Hud* h, CtlSet* s, HudCtl* c)
+{
+	s->c = c;
+	s->count = s->menu.count;
+	for (int i = 0; i < s->count; i++) {
+		const MenuControlData* d = data(s, i);
+		const MenuControlExt* e = ext(s, i);
+		HudCtl* t = &c[i];
+		memset(t, 0, sizeof(*t));
+		t->gauge = -1;
+		t->scale = d->scale > 0 ? d->scale : 1;
+		if (s == &h->hud && !h->balloonLevel && h->balloonTitle >= 0 &&
+		    (i == h->balloonTitle || menuIsInside(&s->menu, i, h->balloonTitle)))
+			continue; // (no minigame: its sheets not loaded)
+		if (s == &h->hud && !h->env.survival) { // (not survival: its HUD's sheets not loaded)
+			const int groups[3] = { h->svGroup, h->svPerkStripe, h->svCollapse };
+			bool in = false;
+			for (int k = 0; k < 3 && !in; k++)
+				in = groups[k] >= 0 && (i == groups[k] || menuIsInside(&s->menu, i, groups[k]));
+			if (in)
+				continue;
+		}
+		if (!strcmp(d->type, "AnimatedGaugeBar"))
+			gaugeInit(h, s, i);
+		else if (e && e->animPath[0])
+			loadAnim(h, t, e->animPath, e->startAnim, e->palette);
+	}
+}
+
+// GameMenu.Reset: every control where and as the menu has it.
+static void resetControls(Hud* h, CtlSet* s)
+{
+	for (int i = 0; i < s->count; i++) {
+		const MenuControlData* d = data(s, i);
+		const MenuControlExt* e = ext(s, i);
+		HudCtl* t = &s->c[i];
+		t->visible = d->visible != 0;
+		t->x = d->x;
+		t->y = d->y;
+		t->renderOffsetX = 0;
+		t->scale = d->scale > 0 ? d->scale : 1;
+		t->color = menuColor(d->textColor);
+		t->outline = menuColor(d->outlineColor);
+		t->shadow = menuColor(d->dropShadowColor);
+		snprintf(t->text, sizeof(t->text), "%s", d->overrideString[0] ? d->overrideString : d->text);
+		t->animColor = e ? menuColor(e->startAnimColor) : kWhite;
+		t->flipped = e && (e->flags & MENU_FLIPPED);
+		t->repeatX = e ? e->repeat[0] : 1;
+		if (t->set && e) {
+			animatorReset(&t->anim);
+			if (e->startAnim[0])
+				setAnim(t, e->startAnim);
+		}
+		if (t->gauge >= 0 && e) {
+			// AnimatedGaugeBar.Reset
+			Gauge* g = &h->gauges[t->gauge];
+			for (int k = 0; k < 7; k++)
+				animatorReset(&g->part[k]);
+			g->bgVisible = (e->flags & MENU_BG_START_VISIBLE) != 0;
+			g->barVisible = (e->flags & MENU_BAR_START_VISIBLE) != 0;
+			g->overrideLeft = g->overrideRight = -1;
+			g->timer = g->duration = 0;
+			gaugeUpdateBar(g);
+		}
+	}
+}
+
+// MenuObject.Position's setter: the control and everything in it move.
+static void moveControl(CtlSet* s, int i, float dx, float dy)
+{
+	if (i < 0)
+		return;
+	s->c[i].x += dx;
+	s->c[i].y += dy;
+	for (int k = i + 1; k < s->count; k++)
+		if (menuIsInside(&s->menu, k, i)) {
+			s->c[k].x += dx;
+			s->c[k].y += dy;
+		}
+}
+
+static void placeControl(CtlSet* s, int i, float x, float y)
+{
+	if (i >= 0)
+		moveControl(s, i, x - s->c[i].x, y - s->c[i].y);
+}
+
+static void setVisible(Hud* h, int i, bool v)
+{
+	if (i >= 0)
+		h->hud.c[i].visible = v;
+}
+
+// ---- Gauges (AnimatedGaugeBar) ----
+
+static void gaugeUpdateBar(Gauge* g)
+{
+	g->partVisible[GAUGE_BAR_LEFT] = g->hasAnim[GAUGE_BAR_LEFT];
+	g->partVisible[GAUGE_BAR] = g->hasAnim[GAUGE_BAR];
+	g->partVisible[GAUGE_BAR_RIGHT] = g->hasAnim[GAUGE_BAR_RIGHT];
+	g->partVisible[GAUGE_BAR_TIP] = g->hasAnim[GAUGE_BAR_TIP];
+	if (!g->hasAnim[GAUGE_BAR])
+		g->partVisible[GAUGE_BAR_LEFT] = g->partVisible[GAUGE_BAR_RIGHT] = false;
+}
+
+static void gaugeSetRatio(Gauge* g, float ratio, float animate)
+{
+	if (animate == 0) {
+		g->target = g->current = g->previous = ratio;
+	} else if (g->target != ratio) {
+		g->cubic = true;
+		g->timer = 0;
+		g->duration = animate;
+		g->previous = g->current;
+		g->target = ratio;
+	}
+}
+
+static void gaugeTick(Gauge* g, float dt)
+{
+	static const int ticked[] = { GAUGE_BG_LEFT, GAUGE_BG_MIDDLE, GAUGE_BG_RIGHT, GAUGE_BAR, GAUGE_BAR_TIP };
+	for (unsigned k = 0; k < sizeof(ticked) / sizeof(ticked[0]); k++)
+		if (g->set)
+			animatorTick(&g->part[ticked[k]], dt);
+	if (!(g->duration > 0))
+		return;
+	g->timer += dt;
+	float p = g->timer / g->duration;
+	p = p < 0 ? 0 : p > 1 ? 1 : p;
+	if (p >= 1) {
+		g->previous = g->current = g->target;
+		return;
+	}
+	if (g->cubic)
+		p = p * p * p;
+	g->current = (g->target - g->previous) * p + g->previous;
+}
+
+static int frameW(const Gauge* g, int k) { return g->set->frames[animatorFrame(&g->part[k])].rectW; }
+
+static void gaugeDrawPart(const Hud* h, const Gauge* g, int k, float x, float y, float clip)
+{
+	const AnimSet* sheet = h->env.sheetSet(g->set, k >= GAUGE_BAR_LEFT ? g->barPalette : 0);
+	if (sheet)
+		animDrawFrameColored(sheet, 0, animatorFrame(&g->part[k]), floorf(x), floorf(y), DEPTH, false, clip, g->tint);
+}
+
+// A part's unclipped copies along a row, drawn together (animDrawFrameRow: the draws gaugeDrawPart makes for each)
+// when it's full or done
+typedef struct {
+	float xs[32];
+	int   n;
+} GaugeRow;
+
+static void gaugeRowFlush(const Hud* h, const Gauge* g, int k, GaugeRow* r, float y)
+{
+	if (!r->n)
+		return;
+	const AnimSet* sheet = h->env.sheetSet(g->set, k >= GAUGE_BAR_LEFT ? g->barPalette : 0);
+	if (sheet)
+		animDrawFrameRow(sheet, 0, animatorFrame(&g->part[k]), r->xs, r->n, floorf(y), DEPTH, g->tint);
+	r->n = 0;
+}
+
+static void gaugeRowAdd(const Hud* h, const Gauge* g, int k, GaugeRow* r, float x, float y)
+{
+	r->xs[r->n++] = floorf(x);
+	if (r->n == 32)
+		gaugeRowFlush(h, g, k, r, y);
+}
+
+// AnimatedGaugeBar.RenderInner at (x, y): its background (the middle repeated over the width), then the bar up to
+// its ratio (its middle repeated, the last one cut), then its tip.
+static void gaugeDraw(const Hud* h, const Gauge* g, const CtlSet* s, float x, float y)
+{
+	const MenuControlExt* e = ext(s, g->ctl);
+	if (!g->set || !e)
+		return;
+	bool bgLeft = (e->flags & MENU_BG_LEFT) != 0, bgRight = (e->flags & MENU_BG_RIGHT) != 0;
+	bool barLeft = g->overrideLeft >= 0 ? g->overrideLeft != 0 : (e->flags & MENU_BAR_LEFT) != 0;
+	bool barRight = g->overrideRight >= 0 ? g->overrideRight != 0 : (e->flags & MENU_BAR_RIGHT) != 0;
+	// UpdatePositions
+	int num = bgLeft ? frameW(g, GAUGE_BG_LEFT) : 0, num2 = bgRight ? frameW(g, GAUGE_BG_RIGHT) : 0;
+	int widthBgMiddle = (g->width <= 0 ? frameW(g, GAUGE_BG_MIDDLE) : g->width) - (num + num2);
+	int num4 = barLeft ? frameW(g, GAUGE_BAR_LEFT) : 0, num5w = barRight ? frameW(g, GAUGE_BAR_RIGHT) : 0;
+	int widthBarMiddle = (g->width <= 0 ? frameW(g, GAUGE_BAR) : g->width) - (num4 + num5w);
+	int barMaxWidth = (g->width <= 0 ? frameW(g, GAUGE_BAR) : g->width) - e->barOffsetWidth * 2;
+	float bgMiddleX = x + (float)num, bgRightX = x + (float)(num + widthBgMiddle);
+	float barX = x + (float)num4, barRightX = x + (float)(num4 + widthBarMiddle);
+	if (g->bgVisible) {
+		if (bgLeft && g->hasAnim[GAUGE_BG_LEFT])
+			gaugeDrawPart(h, g, GAUGE_BG_LEFT, x, y, -1);
+		if (g->hasAnim[GAUGE_BG_MIDDLE]) {
+			if (g->width > 0) {
+				int w = frameW(g, GAUGE_BG_MIDDLE);
+				if (w > 0) {
+					int n = widthBgMiddle;
+					GaugeRow row = { .n = 0 };
+					for (; n > w; n -= w)
+						gaugeRowAdd(h, g, GAUGE_BG_MIDDLE, &row, bgMiddleX + (float)(widthBgMiddle - n), y);
+					gaugeRowFlush(h, g, GAUGE_BG_MIDDLE, &row, y);
+					gaugeDrawPart(h, g, GAUGE_BG_MIDDLE, bgMiddleX + (float)(widthBgMiddle - n), y, (float)n);
+				}
+			} else {
+				gaugeDrawPart(h, g, GAUGE_BG_MIDDLE, bgMiddleX, y, -1);
+			}
+		}
+		if (bgRight && g->hasAnim[GAUGE_BG_RIGHT])
+			gaugeDrawPart(h, g, GAUGE_BG_RIGHT, bgRightX, y, -1);
+	}
+	if (!g->barVisible)
+		return;
+	float full = (float)barMaxWidth * g->current, drawn = 0;
+	bool hasLeft = barLeft && g->hasAnim[GAUGE_BAR_LEFT], hasRight = barRight && g->hasAnim[GAUGE_BAR_RIGHT];
+	float startX = hasLeft ? x : barX;
+	float rightW = hasRight ? (float)frameW(g, GAUGE_BAR_RIGHT) : 0;
+	if (hasLeft) {
+		gaugeDrawPart(h, g, GAUGE_BAR_LEFT, x, y, -1);
+		drawn += (float)frameW(g, GAUGE_BAR_LEFT);
+	}
+	if (drawn > full)
+		return;
+	if (g->partVisible[GAUGE_BAR]) {
+		int w = frameW(g, GAUGE_BAR);
+		if (w > 0) {
+			GaugeRow row = { .n = 0 };
+			while (drawn + (float)w < full) {
+				gaugeRowAdd(h, g, GAUGE_BAR, &row, startX + drawn, y);
+				drawn += (float)w;
+				if (drawn >= (float)barMaxWidth - rightW)
+					break;
+			}
+			gaugeRowFlush(h, g, GAUGE_BAR, &row, y);
+			if (drawn < (float)barMaxWidth - rightW) {
+				gaugeDrawPart(h, g, GAUGE_BAR, startX + drawn, y, (float)(int)(full - drawn));
+				return;
+			}
+			if (g->current > 0 && g->hasAnim[GAUGE_BAR_TIP])
+				gaugeDrawPart(h, g, GAUGE_BAR_TIP, barX + (float)(widthBarMiddle - 1), y, -1);
+		}
+	}
+	if (hasRight) {
+		float rest = full - drawn;
+		if (rest > 0)
+			gaugeDrawPart(h, g, GAUGE_BAR_RIGHT, barRightX, y, (float)(int)rest);
+	}
+}
+
+// ---- Text effects and shakes ----
+
+static void effectApply(Hud* h, TextEffect* fx)
+{
+	float progress = fx->duration > 0 ? fx->timer / fx->duration : 1;
+	progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
+	u32 color = colorLerp(fx->startColor, fx->endColor, progress);
+	u32 outline = colorLerp(fx->startOutline, fx->endOutline, progress);
+	float sp = progress / 0.8f; // (ScaleProgress: its bias)
+	sp = sp < 0 ? 0 : sp > 1 ? 1 : sp;
+	float scale = fx->startScale + (fx->endScale - fx->startScale) * (sinf(sp * 1.5707964f - 1.5707964f) + 1); // (Sine.EaseIn)
+	for (int k = 0; k < fx->ctlCount; k++) {
+		if (fx->ctl[k] < 0)
+			continue;
+		HudCtl* c = &h->hud.c[fx->ctl[k]];
+		c->color = color;
+		c->outline = outline;
+		c->scale = scale;
+	}
+}
+
+static void effectStart(Hud* h, TextEffect* fx, float duration, u32 startColor, u32 startOutline, float startScale,
+                        u32 endColor, u32 endOutline, float endScale)
+{
+	(void)h;
+	fx->timer = 0;
+	fx->duration = duration;
+	fx->startColor = startColor;
+	fx->startOutline = startOutline;
+	fx->endColor = endColor;
+	fx->endOutline = endOutline;
+	fx->startScale = startScale;
+	fx->endScale = endScale;
+}
+
+static bool effectFinished(const TextEffect* fx) { return fx->timer >= fx->duration; }
+
+static void effectStop(Hud* h, TextEffect* fx)
+{
+	fx->timer = fx->duration = 0;
+	effectApply(h, fx);
+}
+
+static void effectTick(Hud* h, TextEffect* fx, float dt)
+{
+	if (!effectFinished(fx)) {
+		fx->timer += dt;
+		effectApply(h, fx);
+	}
+}
+
+static void shakeStart(Shake* k, float duration, float frequency, float amplitude)
+{
+	k->timer = duration;
+	k->amplitude = amplitude;
+	k->halfCycle = frequency > 0 ? 1.0f / frequency * 0.5f : 0;
+	k->halfCycleTimer = 0;
+	k->dir = 1;
+}
+
+// ShakableMenuObject.Offset
+static float shakeOffsetX(const Shake* k) { return rintf(k->ownerX + k->amplitude * k->dir); }
+static float shakeOffsetY(const Shake* k) { return rintf(k->ownerY); }
+
+// ShakableMenuObject.Tick: the control at its offset while shaking, back home when done.
+static void shakeTickMove(Shake* k, CtlSet* s, int ctl, float dt)
+{
+	if (!(k->timer > 0))
+		return;
+	k->timer -= dt;
+	if (k->timer > 0) {
+		placeControl(s, ctl, shakeOffsetX(k), shakeOffsetY(k));
+		k->halfCycleTimer += dt;
+		if (k->halfCycleTimer >= k->halfCycle) {
+			k->dir = -k->dir;
+			k->halfCycleTimer -= k->halfCycle;
+		}
+	} else {
+		k->timer = 0;
+		placeControl(s, ctl, k->ownerX, k->ownerY);
+	}
+}
+
+// MenuObjectShake.Tick: the control's render offset.
+static void shakeTickOffset(Shake* k, HudCtl* c, float dt)
+{
+	if (!(k->timer > 0))
+		return;
+	k->timer -= dt;
+	if (k->timer > 0) {
+		c->renderOffsetX = k->amplitude * k->dir;
+		k->halfCycleTimer += dt;
+		if (k->halfCycleTimer >= k->halfCycle) {
+			k->dir = -k->dir;
+			k->halfCycleTimer -= k->halfCycle;
+		}
+	} else {
+		k->timer = 0;
+		c->renderOffsetX = 0;
+	}
+}
+
+// ---- Creating ----
+
+static void loadGlyph(Hud* h, int i, const char* name)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "menu/%s.btn", name);
+	size_t size;
+	uint16_t* wh = dataReadFile(path, &size);
+	snprintf(path, sizeof(path), "menu/%s.t3x", name);
+	if (wh && size >= 4 && dataLoadTexture(path, &h->glyphs[i].tex)) {
+		h->glyphs[i].w = wh[0];
+		h->glyphs[i].h = wh[1];
+		h->glyphs[i].ok = true;
+	}
+	free(wh);
+}
+
+Hud* hudCreate(const HudEnv* env)
+{
+	Hud* h = calloc(1, sizeof(Hud));
+	if (!h)
+		return NULL;
+	h->env = *env;
+	if (!menuLoad(&h->hud.menu, "HUD") || h->hud.menu.count > MAX_CTL || !h->hud.menu.ext) {
+		hudDestroy(h);
+		return NULL;
+	}
+	menuLoad(&h->reminder.menu, "SpecialAttackReminder");
+	menuLoad(&h->grab.menu, "GrabReaction");
+	loadGlyph(h, 0, "ButtonA");
+	loadGlyph(h, 1, "ButtonA_Selected");
+	loadGlyph(h, 2, "ButtonX");
+	loadGlyph(h, 3, "ButtonX_Selected");
+	loadGlyph(h, 4, "ButtonStart3DS");
+	if (env->story) {
+		loadGlyph(h, 8, "ButtonLB");
+		loadGlyph(h, 9, "ButtonLB_Selected");
+	}
+	return h;
+}
+
+void hudDestroy(Hud* h)
+{
+	if (!h)
+		return;
+	menuFree(&h->hud.menu);
+	menuFree(&h->reminder.menu);
+	menuFree(&h->grab.menu);
+	for (int i = 0; i < (int)(sizeof(h->glyphs) / sizeof(h->glyphs[0])); i++)
+		if (h->glyphs[i].ok)
+			C3D_TexDelete(&h->glyphs[i].tex);
+	if (h->svWindow.ok)
+		C3D_TexDelete(&h->svWindow.tex);
+	if (h->svStrings) {
+		free(h->svStrings);
+		gSvStrCount = 0;
+	}
+	free(h);
+}
+
+static Gauge* gaugeOf(Hud* h, int ctl) { return ctl >= 0 && h->hud.c[ctl].gauge >= 0 ? &h->gauges[h->hud.c[ctl].gauge] : NULL; }
+
+// CharacterLifeBar.UpdateLifeBar (the player's bar)
+static void updateLifeBar(Hud* h, Player* pl, bool updateVisibility, bool updateSize)
+{
+	Gauge* bar = gaugeOf(h, h->hp);
+	Gauge* low = gaugeOf(h, h->hpLow);
+	if (!bar || !low)
+		return;
+	if (updateVisibility)
+		h->lifeBarVisible = true; // (the primary bar: no mutations)
+	if (!h->lifeBarVisible) {
+		setVisible(h, h->hp, false);
+		setVisible(h, h->hpLow, false);
+	} else {
+		int hp = pl->c.hp, maxHP = pl->c.maxHP;
+		if (updateSize || h->currentMaxHP != (float)maxHP) {
+			h->currentMaxHP = (float)maxHP;
+			bar->width = (int)(62.0f * (h->currentMaxHP / h->trueMaxHP));
+			bar->width -= (bar->width - 8) % 3;
+			low->width = bar->width;
+		}
+		float ratio = (float)hp / (float)(maxHP > 1 ? maxHP : 1);
+		if (ratio <= gSettings.playerHealthBlinkHPRatio) {
+			setVisible(h, h->hpLow, true);
+			low->overrideLeft = low->overrideRight = ratio == 0 ? 0 : -1;
+			setVisible(h, h->hp, false);
+		} else {
+			setVisible(h, h->hp, true);
+			setVisible(h, h->hpLow, false);
+		}
+		gaugeSetRatio(bar, ratio, 0);
+		gaugeSetRatio(low, ratio, 0);
+	}
+	bool primary = true;
+	if ((!h->lifeBarWasVisible && h->lifeBarVisible) || (h->lifeBarWasVisible && h->lifeBarWasPrimary != primary)) {
+		h->transitionActive = true;
+		h->transitionOpening = h->lifeBarVisible && primary;
+		h->transitionTimer = 0;
+	}
+	h->lifeBarWasVisible = h->lifeBarVisible;
+	h->lifeBarWasPrimary = primary;
+}
+
+// CharacterSelectionPanel.GetComboColor
+static u32 comboColor(int count)
+{
+	int hh, s, v;
+	toHSV(settingColor(gSettings.comboColorBase), &hh, &s, &v);
+	return fromHSV(hh + count * gSettings.comboColorHueStep, (int)((float)v * 0.8f), v, 255);
+}
+
+static u32 ninjaPowerCountColor(int value)
+{
+	switch (value) {
+	case 0: return settingColor(gSettings.ninjaPowerColorStack0);
+	case 1: return settingColor(gSettings.ninjaPowerColorStack1);
+	case 2: return settingColor(gSettings.ninjaPowerColorStack2);
+	case 3: return settingColor(gSettings.ninjaPowerColorStack3);
+	default: return kWhite;
+	}
+}
+
+static void lowerCopy(char* out, size_t size, const char* s)
+{
+	size_t i = 0;
+	for (; s[i] && i + 1 < size; i++)
+		out[i] = (char)(s[i] >= 'A' && s[i] <= 'Z' ? s[i] - 'A' + 'a' : s[i]);
+	out[i] = 0;
+}
+
+// The boss bars hidden and freed (MainHUD.Init/Reset)
+static void hideBossBars(Hud* h)
+{
+	for (int b = 0; b < 2; b++) {
+		h->boss[b].hasText = false;
+		h->boss[b].text[0] = 0;
+		setVisible(h, h->boss[b].name, false);
+		h->boss[b].shakeTimer = h->boss[b].flashTimer = 0;
+		h->boss[b].shakeDirection = false;
+		h->boss[b].boss = NULL;
+	}
+}
+
+void hudStart(Hud* h, Scene* s, Player* pl)
+{
+	if (!h)
+		return;
+	// (the sets were freed with the last level's: loaded again)
+	memset(h->ctls, 0, sizeof(h->ctls));
+	h->gaugeCount = 0;
+	h->balloonTitle = menuFind(&h->hud.menu, "BalloonMiniGameTitle", -1);
+	h->balloonCountDown = menuFind(&h->hud.menu, "BalloonMiniGameCountdown", h->balloonTitle);
+	h->balloonLevel = false;
+	h->chGroup = menuFind(&h->hud.menu, "ChallengeUpdateGroup", -1);
+	h->chTitle = menuFind(&h->hud.menu, "ChallengeUpdateTitle", h->chGroup);
+	h->chBadge = menuFind(&h->hud.menu, "ChallengeUpdateBadge", h->chGroup);
+	h->chText = menuFind(&h->hud.menu, "ChallengeUpdateText", h->chGroup);
+		h->chTimer = h->chAnimTimer = 0;
+	h->chQueued = 0;
+	h->reminderShown = false;
+	h->plStripe = menuFind(&h->hud.menu, "PowerLevelUpStripe", -1);
+	h->plTitle = menuFind(&h->hud.menu, "PowerLevelUpTitle", h->plStripe);
+	h->plDetails = menuFind(&h->hud.menu, "PowerLevelUpDetails", h->plStripe);
+	h->plDesc = menuFind(&h->hud.menu, "PowerLevelUpDesc", h->plStripe);
+	h->plPlayer = menuFind(&h->hud.menu, "PowerLevelPlayer", h->plStripe);
+	h->plTimer = h->plAnimTimer = 0;
+	h->plQueued = 0;
+	for (int i = 0; s && i < s->objectCount; i++)
+		h->balloonLevel |= balloonCoordinatorIs(s->objects[i]);
+	h->svGroup = menuFind(&h->hud.menu, "SurvivalGroup", -1);
+	h->svPerkStripe = menuFind(&h->hud.menu, "SurvivalPerkStripe", -1);
+	h->svCollapse = menuFind(&h->hud.menu, "SurvivalPortalCollapseGroup", -1);
+	initControls(h, &h->hud, h->ctls);
+	initControls(h, &h->reminder, h->ctls + MAX_CTL);
+	initControls(h, &h->grab, h->ctls + MAX_CTL + 8);
+	resetControls(h, &h->hud);
+	resetControls(h, &h->reminder);
+	resetControls(h, &h->grab);
+	h->fonts[0] = h->env.font("NutshellNewsOutline");
+	h->fonts[1] = h->env.font("AverageJoe");
+	h->fonts[2] = h->env.font("BigAppleOutline");
+	h->spawnIDSet = h->env.dataSet("anim/HUD/PlayerSpawnID/PlayerSpawnID.anm");
+	h->oneUpSet = h->env.dataSet("anim/HUD/OneUp/OneUp.anm");
+	if (h->spawnIDSet)
+		h->env.preload(h->spawnIDSet, 0);
+	if (h->oneUpSet) {
+		h->env.preload(h->oneUpSet, 0);
+		animatorInit(&h->oneUp, h->oneUpSet);
+	}
+	h->buttonMashSet = h->env.dataSet("anim/HUD/ButtonMash/ButtonMash.anm");
+	if (h->buttonMashSet) {
+		h->env.preload(h->buttonMashSet, 0);
+		animatorInit(&h->buttonMash, h->buttonMashSet);
+	}
+	// The panel's controls
+	h->panel = find(h, "Panel0", -1);
+	h->group = find(h, "CharacterSelectGroup", h->panel);
+	h->pressToJoin = find(h, "PressToJoin", h->panel);
+	h->gameOver = find(h, "GameOver", h->panel);
+	h->continuePanel = find(h, "Continue", h->panel);
+	h->characterPanel = find(h, "CharacterPanel", h->panel);
+	h->score = find(h, "Score", h->panel);
+	h->lives = find(h, "Lives", h->panel);
+	h->livesIcon = find(h, "LivesIcon", h->panel);
+	h->livesLost = find(h, "LivesLost", h->panel);
+	h->livesInfinite = find(h, "LivesInfinite", h->panel);
+	h->livesInfiniteOutline = find(h, "LivesInfiniteOutline", h->panel);
+	h->characterName = find(h, "CharacterName", h->panel);
+	h->arrowLeft = find(h, "ArrowLeft", h->panel);
+	h->arrowsPalette = find(h, "ArrowsPalette", h->panel);
+	h->paletteSquare = find(h, "PaletteSquare", h->panel);
+	h->hp = find(h, "HP", h->panel);
+	h->hpLow = find(h, "HPLow", h->panel);
+	h->mutationHP = find(h, "MutationHP", h->panel);
+	h->mutationHPLow = find(h, "MutationHPLow", h->panel);
+	h->special[0] = find(h, "SpecialBar1", h->panel);
+	h->special[1] = find(h, "SpecialBar2", h->panel);
+	h->special[2] = find(h, "SpecialBar3", h->panel);
+	h->specialCount = find(h, "SpecialBarCount", h->panel);
+	h->specialInfinite = find(h, "SpecialInfinite", h->panel);
+	h->comboPoints = find(h, "ComboPoints", h->panel);
+	h->comboValue = find(h, "ComboPointsValue", h->panel);
+	h->comboText = find(h, "ComboPointsText", h->panel);
+	h->radicalPrompt = find(h, "RadicalPrompt", h->panel);
+	// CharacterSelectionPanel's constructor and Reset (the game's mode)
+	setVisible(h, h->group, false);
+	if (h->specialCount >= 0)
+		h->hud.c[h->specialCount].color = ninjaPowerCountColor(0);
+	setVisible(h, h->livesInfiniteOutline, false); // (no free play)
+	setVisible(h, h->livesInfinite, false);
+	setVisible(h, h->panel, false);
+	setVisible(h, h->gameOver, false);
+	setVisible(h, h->continuePanel, false);
+	for (int k = 0; k < 3; k++)
+		setVisible(h, h->special[k], false);
+	setVisible(h, h->specialCount, false);
+	setVisible(h, h->specialInfinite, false);
+	setVisible(h, h->hp, false);
+	setVisible(h, h->hpLow, false);
+	setVisible(h, h->mutationHP, false);
+	setVisible(h, h->mutationHPLow, false);
+	setVisible(h, h->score, false);
+	setVisible(h, h->comboPoints, false);
+	setVisible(h, h->radicalPrompt, false);
+	h->lifeBarVisible = h->lifeBarWasVisible = h->lifeBarWasPrimary = false;
+	h->transitionActive = h->transitionOpening = false;
+	h->transitionTimer = h->lowHPPulseTimer = 0;
+	h->trueMaxHP = (float)(gSettings.lifeBarTrueMaxHP > 0 ? gSettings.lifeBarTrueMaxHP : 16);
+	h->currentMaxHP = 16;
+	memset(&h->panelShake, 0, sizeof(h->panelShake));
+	memset(&h->comboLossShake, 0, sizeof(h->comboLossShake));
+	memset(&h->ninjaPowerWarningShake, 0, sizeof(h->ninjaPowerWarningShake));
+	memset(&h->comboGain, 0, sizeof(h->comboGain));
+	memset(&h->comboLoss, 0, sizeof(h->comboLoss));
+	memset(&h->ninjaPowerGain, 0, sizeof(h->ninjaPowerGain));
+	h->comboGain.ctl[0] = h->comboLoss.ctl[0] = h->comboValue;
+	h->comboGain.ctl[1] = h->comboLoss.ctl[1] = h->comboText;
+	h->comboGain.ctlCount = h->comboLoss.ctlCount = 2;
+	h->ninjaPowerGain.ctl[0] = h->specialCount;
+	h->ninjaPowerGain.ctlCount = 1;
+	if (h->panel >= 0) {
+		h->panelShake.ownerX = rintf(h->hud.c[h->panel].x);
+		h->panelShake.ownerY = rintf(h->hud.c[h->panel].y);
+	}
+	if (h->comboPoints >= 0) {
+		h->comboLossShake.ownerX = rintf(h->hud.c[h->comboPoints].x);
+		h->comboLossShake.ownerY = rintf(h->hud.c[h->comboPoints].y);
+	}
+	h->comboLastCount = h->ninjaPowerLastCount = 0;
+	h->blinkAccumulatedTime = 0;
+	h->livesLostActive = false;
+	h->lastNotEnoughNinjaPower = pl ? pl->notEnoughNinjaPowerCount : 0;
+	h->panelState = 0;
+	h->skipStatAnimations = false;
+	// The boss bars (MainHUD.Init/Reset: hidden)
+	// (MainHUD.CurrentBossGauges: survival's own, with their rank stars)
+	const char* pre = h->env.survival ? "Survival" : "";
+	for (int b = 0; b < 2; b++) {
+		char name[48];
+		snprintf(name, sizeof(name), "%sBossName%d", pre, b + 1);
+		h->boss[b].name = find(h, name, -1);
+		snprintf(name, sizeof(name), "%sBossNameBackground", pre);
+		h->boss[b].background = find(h, name, h->boss[b].name);
+		snprintf(name, sizeof(name), "%sBossNameBackgroundTip", pre);
+		h->boss[b].tip = find(h, name, h->boss[b].name);
+		snprintf(name, sizeof(name), "%sBossBackGaugeBar", pre);
+		h->boss[b].back = find(h, name, h->boss[b].name);
+		snprintf(name, sizeof(name), "%sBossGaugeBar", pre);
+		h->boss[b].gauge = find(h, name, h->boss[b].name);
+		h->boss[b].rank2 = h->env.survival ? find(h, "SurvivalBossNameRank2Star", h->boss[b].name) : -1;
+		h->boss[b].rank3 = h->env.survival ? find(h, "SurvivalBossNameRank3Star", h->boss[b].name) : -1;
+		h->boss[b].rank = h->boss[b].rankWidth = 0;
+	}
+	hideBossBars(h);
+	setVisible(h, h->balloonTitle, false); // (MainHUD.Init/Reset)
+	setVisible(h, h->chGroup, false);
+	setVisible(h, h->plStripe, false);
+	// (the character's panel, set up once the player is in: preloaded now)
+	if (pl && pl->pf) {
+		char path[96];
+		snprintf(path, sizeof(path), "anim/HUD/PlayerHUD/%s/%s.anm", pl->pf->internalName, pl->pf->internalName);
+		const AnimSet* panelSet = h->env.dataSet(path);
+		if (panelSet)
+			h->env.preload(panelSet, PLAYER_PALETTE);
+	}
+	(void)s;
+	h->ok = true;
+}
+
+// CharacterSelectionPanel.ApplyNinjaPowerHUDVisibility: with Infinite Ninja Power, its sign instead of the bars and
+// the count (no old school supers: no custom games)
+static void applyNinjaPowerHUDVisibility(Hud* h, const Player* pl)
+{
+	bool infinite = playerHasStatusEffect(pl, PLAYER_STATUS_INFINITE_NINJA_POWER);
+	setVisible(h, h->specialInfinite, infinite);
+	for (int k = 0; k < 3; k++)
+		setVisible(h, h->special[k], !infinite);
+	setVisible(h, h->specialCount, !infinite);
+}
+
+// CharacterSelectionPanel.UpdateCharacterSelection and StateReady's constructor: the panel for the character.
+static void panelReady(Hud* h, Player* pl)
+{
+	char lower[32];
+	lowerCopy(lower, sizeof(lower), pl->pf->internalName);
+	if (h->characterPanel >= 0) {
+		char path[96], anim[48];
+		snprintf(path, sizeof(path), "anim/HUD/PlayerHUD/%s/%s.anm", pl->pf->internalName, pl->pf->internalName);
+		snprintf(anim, sizeof(anim), "Panel%s", lower);
+		loadAnim(h, &h->hud.c[h->characterPanel], path, anim, PLAYER_PALETTE);
+	}
+	if (h->characterName >= 0) {
+		snprintf(h->hud.c[h->characterName].text, sizeof(h->hud.c[0].text), "%s", pl->pf->infoShortName);
+	}
+	if (h->livesIcon >= 0) {
+		char anim[48];
+		snprintf(anim, sizeof(anim), "IconLife%s", lower);
+		setAnim(&h->hud.c[h->livesIcon], anim);
+	}
+	u32 starA = settingColor(pl->pf->infoMenuStarAColor);
+	if (h->lives >= 0)
+		h->hud.c[h->lives].color = starA;
+	if (h->livesLost >= 0)
+		h->hud.c[h->livesLost].color = starA;
+	// StateReady
+	setVisible(h, h->pressToJoin, false);
+	setVisible(h, h->group, true);
+	setVisible(h, h->arrowLeft, false);
+	setVisible(h, h->arrowsPalette, false);
+	setVisible(h, h->paletteSquare, false);
+	// SetupLifeBarSize
+	h->currentMaxHP = 16;
+	Gauge* bar = gaugeOf(h, h->hp);
+	Gauge* low = gaugeOf(h, h->hpLow);
+	if (bar && low) {
+		bar->width = (int)(62.0f * (h->currentMaxHP / h->trueMaxHP));
+		bar->width -= (bar->width - 8) % 3;
+		low->width = bar->width;
+	}
+	applyNinjaPowerHUDVisibility(h, pl);
+	setVisible(h, h->score, true);
+	setVisible(h, h->lives, true);
+	setVisible(h, h->livesLost, false);
+	h->livesLostActive = false;
+	setVisible(h, h->livesIcon, true);
+	updateLifeBar(h, pl, true, true);
+	if (h->comboPoints >= 0 && h->panel >= 0) {
+		const MenuControlData* cd = data(&h->hud, h->comboPoints);
+		const MenuControlData* pd = data(&h->hud, h->panel);
+		placeControl(&h->hud, h->comboPoints, h->hud.c[h->panel].x + (cd->x - pd->x), h->hud.c[h->panel].y + (cd->y - pd->y));
+		h->comboLossShake.ownerX = rintf(h->hud.c[h->comboPoints].x);
+		h->comboLossShake.ownerY = rintf(h->hud.c[h->comboPoints].y);
+	}
+	h->lastLives = pl->lifeCount;
+	h->panelState = 4;
+}
+
+// ---- Ticking ----
+
+// CharacterSelectionPanel.StateReady's tick (the game's mode)
+static void panelTickReady(Hud* h, Player* pl, float dt)
+{
+	CtlSet* s = &h->hud;
+	effectTick(h, &h->comboGain, dt);
+	effectTick(h, &h->comboLoss, dt);
+	if (h->comboPoints >= 0 && h->panel >= 0) {
+		const MenuControlData* cd = data(s, h->comboPoints);
+		const MenuControlData* pd = data(s, h->panel);
+		h->comboLossShake.ownerX = s->c[h->panel].x + (cd->x - pd->x);
+		h->comboLossShake.ownerY = s->c[h->panel].y + (cd->y - pd->y);
+	}
+	shakeTickMove(&h->comboLossShake, s, h->comboPoints, dt);
+	effectTick(h, &h->ninjaPowerGain, dt);
+	applyNinjaPowerHUDVisibility(h, pl);
+	// The ninja power bars: a stack's worth each
+	int stacks = pl->ninjaPowerStacks;
+	float npRatio = gSettings.maxNP > 0 ? (float)pl->np / (float)gSettings.maxNP : 0;
+	Gauge* bars[3] = { gaugeOf(h, h->special[0]), gaugeOf(h, h->special[1]), gaugeOf(h, h->special[2]) };
+	// In radical mode (or its cut-in: MainHUD's RadicalModeHUD.Instigator, not How To Play's HUD), the time left
+	// instead, in the second or third bar by turns (every 0.075 s), and no count
+	if (pl->radicalModeTimer > 0 || (!pl->htp.active && pl->radicalHud.state != 0)) {
+		for (int k = 0; k < 3; k++)
+			if (bars[k])
+				gaugeSetRatio(bars[k], 0, 0);
+		const float num = 0.15f;
+		Gauge* g = !(fmodf(pl->radicalModeTimer, num) < num / 2.0f) ? bars[2] : bars[1];
+		if (g) {
+			float r = pl->radicalModeTimer / gSettings.radicalModeTime;
+			gaugeSetRatio(g, r < 0 ? 0 : r > 1 ? 1 : r, 0);
+		}
+		setVisible(h, h->specialCount, false);
+	} else {
+		if (bars[0])
+			gaugeSetRatio(bars[0], stacks == 0 ? npRatio : 1, 0);
+		if (bars[1])
+			gaugeSetRatio(bars[1], stacks < 1 ? 0 : stacks > 1 ? 1 : npRatio, 0);
+		if (bars[2])
+			gaugeSetRatio(bars[2], stacks < 2 ? 0 : stacks > 2 ? 1 : npRatio, 0);
+	}
+	if (h->specialCount >= 0)
+		snprintf(s->c[h->specialCount].text, sizeof(s->c[0].text), "%d", stacks);
+	if (stacks != h->ninjaPowerLastCount) {
+		u32 c = ninjaPowerCountColor(stacks);
+		effectStart(h, &h->ninjaPowerGain, 0.24f, addRGB(c, rgba(32, 32, 32, 0)), kBlack, 2, c, kBlack, 1);
+	}
+	h->ninjaPowerLastCount = stacks;
+	updateLifeBar(h, pl, false, false);
+	// The lives (and out of them: game over, one player in arcade)
+	if (h->lives >= 0)
+		snprintf(s->c[h->lives].text, sizeof(s->c[0].text), "%d", pl->lifeCount);
+	if (pl->lifeCount <= 0 && pl->c.hp == 0) {
+		// StateGameOver
+		h->panelState = 5;
+		setVisible(h, h->pressToJoin, false);
+		setVisible(h, h->characterPanel, false);
+		setVisible(h, h->gameOver, true);
+		return;
+	}
+	if (h->score >= 0)
+		snprintf(s->c[h->score].text, sizeof(s->c[0].text), "%d", pl->score);
+	// The hits
+	int combo = pl->comboPoints;
+	if (combo > 0) {
+		if (h->comboText >= 0) {
+			s->c[h->comboText].color = comboColor(combo);
+			s->c[h->comboText].outline = kBlack;
+		}
+		if (combo != h->comboLastCount) {
+			effectStop(h, &h->comboLoss);
+			effectStart(h, &h->comboGain, 0.24f, addRGB(comboColor(combo - 1), rgba(32, 32, 32, 0)), kBlack, 2,
+			            comboColor(combo), kBlack, 1);
+			const MenuControlData* cd = data(s, h->comboPoints);
+			const MenuControlData* pd = data(s, h->panel);
+			h->comboLossShake.ownerX = s->c[h->panel].x + (cd->x - pd->x);
+			h->comboLossShake.ownerY = s->c[h->panel].y + (cd->y - pd->y);
+			h->comboLossShake.timer = 0; // StopShake
+			placeControl(s, h->comboPoints, h->comboLossShake.ownerX, h->comboLossShake.ownerY);
+			h->comboLastCount = combo;
+		}
+		if (gSettings.comboExpirationTime - pl->comboPointsExpirationTimer > gSettings.comboExpirationWarningTime) {
+			h->blinkAccumulatedTime += dt;
+			if (h->blinkAccumulatedTime > gSettings.comboExpirationWarningBlinkFrequency) {
+				h->blinkAccumulatedTime -= gSettings.comboExpirationWarningBlinkFrequency;
+				setVisible(h, h->comboPoints, !s->c[h->comboPoints].visible);
+			}
+		} else {
+			setVisible(h, h->comboPoints, true);
+		}
+		if (h->comboValue >= 0)
+			snprintf(s->c[h->comboValue].text, sizeof(s->c[0].text), "%d", combo);
+		if (h->comboText >= 0)
+			snprintf(s->c[h->comboText].text, sizeof(s->c[0].text), "%s",
+			         combo > 1 ? gSettings.hudHitsText : gSettings.hudHitText);
+	} else if (h->comboLastCount > 0) {
+		setVisible(h, h->comboPoints, true);
+		int hh, ss, vv;
+		toHSV(comboColor(combo), &hh, &ss, &vv);
+		effectStop(h, &h->comboGain);
+		effectStart(h, &h->comboLoss, 1.5f,
+		            fromHSV(hh, (int)((float)ss * gSettings.comboLossSaturationScaleStart),
+		                    (int)((float)vv * gSettings.comboLossSaturationScaleStart), 255),
+		            kBlack, 1.2f,
+		            fromHSV(hh, (int)((float)ss * gSettings.comboLossSaturationScaleEnd),
+		                    (int)((float)vv * gSettings.comboLossSaturationScaleEnd), 0),
+		            kTransparent, 1);
+		shakeStart(&h->comboLossShake, gSettings.comboLossShakeDuration, gSettings.comboLossShakeFrequency,
+		           gSettings.comboLossShakeAmplitude);
+		h->comboLastCount = combo;
+	} else if (effectFinished(&h->comboLoss)) {
+		setVisible(h, h->comboPoints, false);
+	}
+	// The radical mode prompt: in radical mode, its text's hue swinging (WithHue), shown steadily, then for its last 5 s
+	// blinking (faster for its last 0.35 s)
+	if (h->radicalPrompt >= 0 && pl->radicalModeTimer > 0) {
+		float t = pl->radicalModeTimer;
+		u32 orig = menuColor(data(s, h->radicalPrompt)->textColor);
+		int hh, ss, vv;
+		toHSV(orig, &hh, &ss, &vv);
+		s->c[h->radicalPrompt].color = fromHSV((int)((sin((double)(t * 10.0f)) * 0.3 + 0.699999988079071) * (double)hh), ss, vv,
+		                                       ca(orig));
+		setVisible(h, h->radicalPrompt,
+		           t >= 5.0f || (t >= 0.35f && fmodf(t, 0.6f) < 0.3f) || (t < 0.35f && fmodf(t, 0.048f) < 0.024f));
+	} else {
+		setVisible(h, h->radicalPrompt, false);
+	}
+	if (h->special[0] >= 0)
+		shakeTickOffset(&h->ninjaPowerWarningShake, &s->c[h->special[0]], dt);
+}
+
+// CharacterLifeBar.Tick: the panel pulses red at low health; the bar comes in from grey.
+static void lifeBarTick(Hud* h, float dt)
+{
+	CtlSet* s = &h->hud;
+	float num = 1;
+	if (h->transitionActive) {
+		h->transitionTimer += dt;
+		float t = h->transitionTimer / 0.3f;
+		t = t < 0 ? 0 : t > 1 ? 1 : t;
+		if (h->transitionOpening && h->transitionTimer < 0.3f)
+			num = t;
+		else if (!h->transitionOpening && h->transitionTimer < 0.3f)
+			num = 1 - t;
+		else
+			h->transitionActive = false;
+	}
+	u32 start = settingColor(gSettings.playerHUDLowHPPulseFrameColorStart);
+	u32 end = settingColor(gSettings.playerHUDLowHPPulseFrameColorEnd);
+	if (h->lifeBarVisible && h->hpLow >= 0 && s->c[h->hpLow].visible) {
+		h->lowHPPulseTimer += dt;
+		int steps = gSettings.playerHUDLowHPPulseOpacityStepCount;
+		float v = (float)round(sin((double)(h->lowHPPulseTimer * (float)gSettings.playerHUDLowHPPulseSpeed)) *
+		                       (double)steps / 2.0) /
+		              (float)(steps / 2 > 0 ? steps / 2 : 1) * gSettings.playerHUDLowHPPulseFrameAlphaIntensity +
+		          gSettings.playerHUDLowHPPulseFrameBaseAlpha;
+		v = v < 0 ? 0 : v > 1 ? 1 : v;
+		u32 c = alphaBlendPreserve(end, start, (int)roundf(v * 255.0f));
+		if (h->characterPanel >= 0)
+			s->c[h->characterPanel].animColor = c;
+		if (h->characterName >= 0)
+			s->c[h->characterName].color = c;
+	} else {
+		h->lowHPPulseTimer = 0;
+		if (h->characterPanel >= 0)
+			s->c[h->characterPanel].animColor = kWhite;
+		if (h->characterName >= 0)
+			s->c[h->characterName].color = kWhite;
+	}
+	Gauge* bar = gaugeOf(h, h->hp);
+	Gauge* low = gaugeOf(h, h->hpLow);
+	if (bar && low) {
+		u32 tint = kWhite;
+		if (h->lifeBarVisible)
+			tint = colorLerp(rgba(112, 112, 112, 255), kWhite, num < 1 ? num : 1);
+		bar->tint = low->tint = tint;
+	}
+}
+
+// The lives lost: the old count falls away while the new one comes in, and the panel shakes.
+static void livesLostTick(Hud* h, float dt)
+{
+	CtlSet* s = &h->hud;
+	if (h->lives < 0 || h->livesLost < 0)
+		return;
+	HudCtl* lives = &s->c[h->lives];
+	HudCtl* lost = &s->c[h->livesLost];
+	if (!h->livesLostActive) {
+		lives->color = withAlpha(lives->color, 1);
+		lives->outline = withAlpha(lives->outline, 1);
+		return;
+	}
+	shakeTickMove(&h->panelShake, s, h->panel, dt);
+	if (h->livesLostOldValueTimer > 0) {
+		h->livesLostOldValueTimer -= dt;
+		float t = h->livesLostOldValueTimer > 0 ? h->livesLostOldValueTimer : 0;
+		float v = (1 - t / gSettings.playerLifeLostFadeInTime) * 255.0f;
+		lives->color = withAlpha(lives->color, v);
+		lives->outline = withAlpha(lives->outline, v);
+		if (h->livesLostOldValueTimer <= 0) {
+			h->livesLostOldValueTimer = gSettings.playerLifeLostFadeInTime;
+			lives->color = withAlpha(lives->color, 1);
+			lives->outline = withAlpha(lives->outline, 1);
+		}
+	}
+	h->livesLostSpeed += gSettings.playerLifeLostGravity * dt;
+	lost->y += h->livesLostSpeed * dt;
+	h->livesLostNewValueTimer -= dt;
+	float t = h->livesLostNewValueTimer > 0 ? h->livesLostNewValueTimer : 0;
+	float amount = 1 - t / h->livesLostColorChangeDuration;
+	lost->color = colorLerp(h->livesLostInitialText, h->livesLostTargetText, amount);
+	lost->outline = colorLerp(h->livesLostInitialOutline, h->livesLostTargetOutline, amount);
+	if (h->livesLostNewValueTimer <= 0) {
+		if (ca(h->livesLostTargetText) == 0) {
+			h->livesLostActive = false;
+		} else {
+			h->livesLostInitialText = h->livesLostTargetText;
+			h->livesLostInitialOutline = h->livesLostTargetOutline;
+			h->livesLostTargetText = withAlpha(h->livesLostInitialText, 0);
+			h->livesLostTargetOutline = withAlpha(h->livesLostInitialOutline, 0);
+			h->livesLostNewValueTimer = gSettings.playerLifeLostFadeOutTime;
+			h->livesLostColorChangeDuration = gSettings.playerLifeLostFadeOutTime;
+		}
+	}
+}
+
+// Message 106 (the player's lives went down): the old count falls from where the count is.
+static void livesLost(Hud* h, int oldLives)
+{
+	CtlSet* s = &h->hud;
+	if (h->lives < 0 || h->livesLost < 0)
+		return;
+	HudCtl* lives = &s->c[h->lives];
+	HudCtl* lost = &s->c[h->livesLost];
+	lost->x = lives->x;
+	lost->y = lives->y;
+	lives->color = withAlpha(lives->color, 0);
+	lives->outline = withAlpha(lives->outline, 0);
+	h->livesLostOldValueTimer = gSettings.playerLifeLostFadeInDelay;
+	snprintf(lost->text, sizeof(lost->text), "%d", oldLives);
+	lost->visible = true;
+	h->livesLostSpeed = gSettings.playerLifeLostInitialSpeed;
+	h->livesLostNewValueTimer = gSettings.playerLifeLostFlashTime;
+	h->livesLostInitialText = lost->color;
+	h->livesLostInitialOutline = lost->outline;
+	h->livesLostTargetText = h->livesLostTargetOutline = settingColor(gSettings.playerLifeLostFlashColor);
+	h->livesLostColorChangeDuration = gSettings.playerLifeLostFlashTime;
+	h->livesLostActive = true;
+	shakeStart(&h->panelShake, gSettings.playerLifeLostShakeDuration, gSettings.playerLifeLostShakeFrequency,
+	           gSettings.playerLifeLostShakeAmplitude);
+}
+
+// BossGauge.ShakeOffset
+static float bossShakeOffset(const Hud* h, int b)
+{
+	float t = h->boss[b].shakeTimer;
+	if (!(t > 0))
+		return 0;
+	float k = t / 0.35f;
+	k = k < 0 ? 0 : k > 1 ? 1 : k;
+	return sinf((0.35f - t) * 30.0f * (h->boss[b].shakeDirection ? 1.0f : -1.0f)) * k;
+}
+
+static int tipWidth(const Hud* h, int ctl)
+{
+	const HudCtl* c = &h->hud.c[ctl];
+	return c->set ? c->set->frames[animatorFrame(&c->anim)].rectW : 0;
+}
+
+// MainHUD.UpdateBossBarPosition: a lone boss's bar centered on the screen; the name's background as wide as the name.
+static void updateBossBarPosition(Hud* h)
+{
+	CtlSet* s = &h->hud;
+	for (int i = 0; i < 2; i++) {
+		int name = h->boss[i].name;
+		if (name < 0 || !s->c[name].visible)
+			continue;
+		const GameFont* f = fontOf(h, s, name);
+		char upper[32];
+		snprintf(upper, sizeof(upper), "%s", h->boss[i].text);
+		for (char* p = upper; *p; p++)
+			*p = (char)(*p >= 'a' && *p <= 'z' ? *p - 'a' + 'A' : *p);
+		int num = f ? (int)fontMeasureWidth(f, upper) : 0;
+		int width = h->boss[i].tip >= 0 ? tipWidth(h, h->boss[i].tip) : 0;
+		bool flash = h->boss[i].flashTimer > 0;
+		Gauge* gauge = gaugeOf(h, h->boss[i].gauge);
+		Gauge* back = gaugeOf(h, h->boss[i].back);
+		if (gauge) {
+			gauge->barVisible = !flash;
+			gauge->bgVisible = flash;
+		}
+		HudCtl* bg = h->boss[i].background >= 0 ? &s->c[h->boss[i].background] : NULL;
+		float repeat = bg ? bg->repeatX : 0;
+		int gaugeW = gauge ? gauge->width : 0;
+		float shake = bossShakeOffset(h, i);
+		const MenuControlData* nd = data(s, name);
+		bool otherShown = h->boss[1].name >= 0 && s->c[h->boss[1].name].visible;
+		// (survival: the rank's stars before the name, the name's text that much left of its place)
+		int rankWidth = 0;
+		if (h->env.survival) {
+			setVisible(h, h->boss[i].rank2, h->boss[i].rank >= 2);
+			if (h->boss[i].rank >= 2 && h->boss[i].rank2 >= 0)
+				rankWidth += tipWidth(h, h->boss[i].rank2) + 1;
+			setVisible(h, h->boss[i].rank3, h->boss[i].rank >= 3);
+			if (h->boss[i].rank >= 3 && h->boss[i].rank3 >= 0)
+				rankWidth += tipWidth(h, h->boss[i].rank3) + 1;
+		}
+		h->boss[i].rankWidth = rankWidth;
+		if (!otherShown) {
+			int total = width + (int)repeat + gaugeW;
+			float x = (float)width + repeat + (float)(int)((float)(HUD_W - total) / 2.0f) - 2;
+			placeControl(s, name, x + shake, nd->y);
+		} else {
+			placeControl(s, name, nd->x + shake, nd->y);
+		}
+		s->c[name].renderOffsetX = -(float)rankWidth; // (NonRecursivePosition)
+		if (bg)
+			bg->repeatX = (float)(num + rankWidth + 6);
+		float nx = s->c[name].x;
+		if (i % 2 == 0 || h->env.survival) {
+			if (gauge)
+				placeControl(s, h->boss[i].gauge, nx - 4, s->c[h->boss[i].gauge].y);
+			if (back)
+				placeControl(s, h->boss[i].back, nx - 4, s->c[h->boss[i].gauge].y);
+			if (bg) {
+				placeControl(s, h->boss[i].background, nx - (float)(num + rankWidth) - 1, bg->y);
+				if (h->boss[i].tip >= 0)
+					placeControl(s, h->boss[i].tip, bg->x - (float)width, bg->y);
+			}
+			if (h->env.survival && h->boss[i].rank2 >= 0) { // (their InitialPosition's height, the name's shake)
+				float dy = s->c[name].y - nd->y;
+				placeControl(s, h->boss[i].rank2, nx - ((float)tipWidth(h, h->boss[i].rank2) * 0.5f + 1),
+				             data(s, h->boss[i].rank2)->y + dy);
+				if (h->boss[i].rank3 >= 0)
+					placeControl(s, h->boss[i].rank3, s->c[h->boss[i].rank2].x - (float)(tipWidth(h, h->boss[i].rank3) + 1),
+					             data(s, h->boss[i].rank3)->y + dy);
+			}
+		} else {
+			if (gauge)
+				placeControl(s, h->boss[i].gauge, nx - (float)gaugeW - 6, s->c[h->boss[i].gauge].y);
+			if (back)
+				placeControl(s, h->boss[i].back, nx - (float)gaugeW - 6, s->c[h->boss[i].gauge].y);
+			if (bg) {
+				placeControl(s, h->boss[i].background, nx - 4, bg->y);
+				if (h->boss[i].tip >= 0)
+					placeControl(s, h->boss[i].tip, bg->x + (bg->repeatX - 2), bg->y);
+			}
+		}
+	}
+}
+
+// Message 80 (the bosses' HUD messages), from what the bosses are doing: Started once a boss's intro is over,
+// Update whenever its health changed.
+static void bossMessages(Hud* h, Scene* s)
+{
+	if (!gSettings.bossHUDEnabled)
+		return;
+	for (int i = 0; i < s->objectCount; i++) {
+		if (sceneKindAt(s, i) != OBJ_ENEMY)
+			continue;
+		SceneObject* o = s->objects[i];
+		if (!enemyIsBoss((Enemy*)o))
+			continue;
+		const Enemy* e = (const Enemy*)o;
+		float ratio = e->c.maxHP > 0 ? (float)e->c.hp / (float)e->c.maxHP : 0;
+		int b = h->boss[0].boss == e ? 0 : h->boss[1].boss == e ? 1 : -1;
+		const char* name = enemyBossHUDName(e);
+		if (enemyBossHUDGaugeHidden(e)) { // GaugeHide: its bar freed and hidden
+			if (b >= 0) {
+				setVisible(h, h->boss[b].name, false);
+				h->boss[b].hasText = false;
+				h->boss[b].text[0] = 0;
+				h->boss[b].boss = NULL;
+			}
+			continue;
+		}
+		if (b < 0) {
+			if (!enemyBossHUDStarted(e))
+				continue;
+			// Started: bars of bosses gone are freed, and a free one shows this boss
+			for (int k = 0; k < 2; k++) {
+				Gauge* g = gaugeOf(h, h->boss[k].gauge);
+				if (h->boss[k].hasText && g && g->current <= 0) {
+					h->boss[k].hasText = false;
+					setVisible(h, h->boss[k].name, false);
+					h->boss[k].boss = NULL;
+				}
+			}
+			bool shown = false;
+			for (int k = 0; k < 2; k++)
+				if (h->boss[k].hasText && !strcmp(h->boss[k].text, name))
+					shown = true;
+			if (shown)
+				continue;
+			int k = !h->boss[0].hasText ? 0 : !h->boss[1].hasText ? 1 : -1;
+			if (k < 0 || h->boss[k].name < 0)
+				continue;
+			h->boss[k].hasText = true;
+			snprintf(h->boss[k].text, sizeof(h->boss[k].text), "%s", name);
+			snprintf(h->hud.c[h->boss[k].name].text, sizeof(h->hud.c[0].text), "%s", name);
+			h->boss[k].boss = e;
+			h->boss[k].rank = h->env.survival ? e->rank : 0; // (BossHUDMessageExtraInfo.Rank)
+			setVisible(h, h->boss[k].name, true);
+			updateBossBarPosition(h);
+			Gauge* back = gaugeOf(h, h->boss[k].back);
+			Gauge* gauge = gaugeOf(h, h->boss[k].gauge);
+			if (back)
+				gaugeSetRatio(back, ratio, 0);
+			if (gauge)
+				gaugeSetRatio(gauge, ratio, 0);
+			h->boss[k].sentRatio = ratio;
+		} else if (ratio != h->boss[b].sentRatio) {
+			// Update
+			h->boss[b].sentRatio = ratio;
+			Gauge* back = gaugeOf(h, h->boss[b].back);
+			Gauge* gauge = gaugeOf(h, h->boss[b].gauge);
+			if (!gauge || !back)
+				continue;
+			float before = gauge->target;
+			setVisible(h, h->boss[b].name, true);
+			gaugeSetRatio(back, ratio, 0.5f);
+			gaugeSetRatio(gauge, ratio, 0.1f);
+			if (before > ratio) {
+				h->boss[b].shakeTimer = 0.35f;
+				h->boss[b].shakeDirection = !h->boss[b].shakeDirection;
+				h->boss[b].flashTimer = 0.04f;
+			}
+		}
+	}
+}
+
+static void tickChallengeUpdate(Hud* h, float dt);
+static void tickPowerLevelUp(Hud* h, float dt);
+static void showChallengeUpdate(Hud* h, int kind, const char* text);
+// MainHUD.ShowChallengeUpdate's: the level's start reminder (no info), a challenge completed or failed
+enum { CHALLENGE_REMINDER, CHALLENGE_COMPLETED, CHALLENGE_FAILED };
+
+// Gauge.StopAnimation: at its target now
+static void gaugeStop(Gauge* g)
+{
+	if (!g)
+		return;
+	g->current = g->previous = g->target;
+	g->timer = g->duration = 0;
+}
+
+// The player's panel (CharacterSelectionPanel.Tick, and the container's placing of it at (x, y) plus its shake), then
+// the menu's controls (GameMenu.Tick)
+static void panelTick(Hud* h, Player* pl, float x, float y, float dt)
+{
+	if (h->localPlayerNumber) {
+		const HudLocalSlot slot = hudLocalSlot(h->localPlayerNumber);
+		x += slot.left;
+		y += slot.top;
+	}
+	if (h->panelState == 0 && pl->c.obj.active)
+		panelReady(h, pl);
+	if (h->panelState == 4) {
+		// (message 26: not enough ninja power)
+		if (pl->notEnoughNinjaPowerCount != h->lastNotEnoughNinjaPower)
+			shakeStart(&h->ninjaPowerWarningShake, 0.25f, 12, 2);
+		h->lastNotEnoughNinjaPower = pl->notEnoughNinjaPowerCount;
+		// (message 106: lives lost)
+		if (pl->lifeCount < h->lastLives)
+			livesLost(h, h->lastLives);
+		h->lastLives = pl->lifeCount;
+		panelTickReady(h, pl, dt);
+	}
+	if (h->panelState != 0) {
+		lifeBarTick(h, dt);
+		livesLostTick(h, dt);
+		// CharacterSelectionContainer: the panel in its place (plus its shake)
+		setVisible(h, h->panel, true);
+		if (h->panel >= 0)
+			placeControl(&h->hud, h->panel, x + shakeOffsetX(&h->panelShake), y + shakeOffsetY(&h->panelShake));
+	}
+	// (RequestSkipStatUpdateAnimations: the counts as they are, the bars at their values)
+	if (h->skipStatAnimations && h->panelState == 4) {
+		h->ninjaPowerLastCount = pl->ninjaPowerStacks;
+		effectStop(h, &h->ninjaPowerGain);
+		h->comboLastCount = pl->comboPoints;
+		effectStop(h, &h->comboLoss);
+		effectStop(h, &h->comboGain);
+		h->transitionActive = false;
+		gaugeStop(gaugeOf(h, h->hp));
+		gaugeStop(gaugeOf(h, h->hpLow));
+		for (int k = 0; k < 3; k++)
+			gaugeStop(gaugeOf(h, h->special[k]));
+		h->skipStatAnimations = false;
+	}
+	// The menu's controls (GameMenu.Tick): the shown ones' animations and gauges (shown: it and its parents up the
+	// chain, 16 of them at most, visible). A parent before its child in the list has its own answer already (nothing
+	// here changes what's visible: the HUD's animators have no event hooks), unless its chain is that long.
+	bool shownAt[MAX_CTL];
+	uint8_t chainAt[MAX_CTL]; // (the controls its answer covers)
+	for (int i = 0; i < h->hud.count; i++) {
+		HudCtl* c = &h->hud.c[i];
+		int parent = h->hud.menu.controls[i].parent;
+		bool shown;
+		if (parent < 0) {
+			shown = c->visible;
+			chainAt[i] = 1;
+		} else if (parent < i && chainAt[parent] < 16) {
+			shown = c->visible && shownAt[parent];
+			chainAt[i] = (uint8_t)(chainAt[parent] + 1);
+		} else {
+			shown = true;
+			for (int k = i, guard = 0; k >= 0 && guard < 16; k = h->hud.menu.controls[k].parent, guard++)
+				if (!h->hud.c[k].visible)
+					shown = false;
+			chainAt[i] = 16;
+		}
+		shownAt[i] = shown;
+		if (!shown)
+			continue;
+		if (c->set)
+			animatorTick(&c->anim, dt);
+		if (c->gauge >= 0)
+			gaugeTick(&h->gauges[c->gauge], dt);
+	}
+}
+
+void hudTick(Hud* h, Scene* s, Player* pl, const StageCamera* cam, bool busy, float dt)
+{
+	(void)cam;
+	(void)busy;
+	if (!h || !h->ok || !pl)
+		return;
+	h->inPausedState = false;
+	if (s->timeInStage >= 0.5f && !s->hudCutsceneActive && !h->reminderShown) { // (ShowChallengeUpdate(null))
+		if (h->env.story)
+			showChallengeUpdate(h, CHALLENGE_REMINDER, "");
+		h->reminderShown = true;
+	}
+	tickChallengeUpdate(h, dt); // (MainHUD.TickChallengeUpdate / TickPowerLevelUp: story mode's popups)
+	tickPowerLevelUp(h, dt);
+	panelTick(h, pl, 0, 0, dt);
+	// The balloon minigame (MainHUD on UpdateBalloonMiniGame)
+	for (int i = 0; h->balloonTitle >= 0 && i < s->objectCount; i++) {
+		if (!balloonCoordinatorIs(s->objects[i]))
+			continue;
+		bool countDownShown;
+		int count;
+		setVisible(h, h->balloonTitle, balloonCoordinatorHUD(s->objects[i], &countDownShown, &count));
+		setVisible(h, h->balloonCountDown, countDownShown);
+		if (h->balloonCountDown >= 0) { // (TitleOverride: the number, or none for its title, Start!)
+			HudCtl* c = &h->hud.c[h->balloonCountDown];
+			if (count > 0)
+				snprintf(c->text, sizeof(c->text), "%d", count);
+			else
+				snprintf(c->text, sizeof(c->text), "%s", data(&h->hud, h->balloonCountDown)->text);
+		}
+	}
+	// The boss bars
+	bossMessages(h, s);
+	for (int b = 0; b < 2; b++) {
+		if (h->boss[b].shakeTimer > 0)
+			h->boss[b].shakeTimer -= dt;
+		if (h->boss[b].flashTimer > 0)
+			h->boss[b].flashTimer -= dt;
+		updateBossBarPosition(h);
+	}
+	// ButtonRender.Tick: the flashes fade
+	if (h->flashA > 0)
+		h->flashA -= dt;
+	if (h->flashX > 0)
+		h->flashX -= dt;
+	if (h->flashL > 0)
+		h->flashL -= dt;
+	// Over the player: the 1-UP animates while it shows
+	if (h->oneUpSet && pl->hudOneUpTimer > 0)
+		animatorTick(&h->oneUp, dt);
+	// ...the button mash prompt, from its start at each Play, while it shows
+	if (h->buttonMashSet) {
+		if (pl->buttonMashSerial != h->buttonMashSerial) {
+			h->buttonMashSerial = pl->buttonMashSerial;
+			int a = animFind(h->buttonMashSet, pl->buttonMashHold ? "Buttonhold" : "Buttonmash");
+			if (a >= 0) {
+				animatorSetAnim(&h->buttonMash, a);
+				animatorReplay(&h->buttonMash);
+			}
+		}
+		if (pl->buttonMashVisible)
+			animatorTick(&h->buttonMash, dt);
+	}
+}
+
+void hudButtonsPressed(Hud* h, bool a, bool x, bool l)
+{
+	if (!h)
+		return;
+	if (a)
+		h->flashA = 0.08f;
+	if (x)
+		h->flashX = 0.08f;
+	if (l)
+		h->flashL = 0.08f;
+}
+
+// ---- Drawing ----
+
+static void drawAnimated(const Hud* h, const HudCtl* c, float x, float y)
+{
+	if (!c->set)
+		return;
+	const AnimSet* sheet = h->env.sheetSet(c->set, c->palette);
+	if (sheet)
+		animDrawFrameColored(sheet, 0, animatorFrame(&c->anim), floorf(x), floorf(y), DEPTH, c->flipped, -1, c->animColor);
+}
+
+// A text's "[action=...]": its button's glyph (the menus' pause: START; the super attack: X; the taunt: L; else A, each
+// flashing as pressed). Any case (a DialogControl's upper case text's).
+static int buttonGlyph(const Hud* h, const char* text)
+{
+	const char* end = strchr(text, ']');
+	int n = end ? (int)(end - text) : (int)strlen(text);
+	char code[48];
+	snprintf(code, sizeof(code), "%.*s", n, text);
+	for (char* p = code; *p; p++)
+		*p = (char)tolower((unsigned char)*p);
+	if (strstr(code, "menupause"))
+		return 4;
+	int g = strstr(code, "specialattack") ? (h->flashX > 0 ? 3 : 2)
+	      : strstr(code, "playertaunt")   ? (h->flashL > 0 ? 9 : 8)
+	                                      : (h->flashA > 0 ? 1 : 0);
+	return h->glyphs[g].ok ? g : g & ~1;
+}
+
+// GameFont.FindActionCode: an "[action=...]" code at text[i] ("action=" in any case, its ']' anywhere after it in the
+// whole text): its length up to the ']' (else -1)
+static int actionCodeAt(const char* text, int i)
+{
+	if (text[i] != '[' || strlen(text + i) <= 8 || strncasecmp(text + i + 1, "action=", 7))
+		return -1;
+	const char* end = strchr(text + i + 8, ']');
+	return end ? (int)(end - (text + i)) : -1;
+}
+
+// The letters text[from, to) as wide as GameFont.MeasureString counts them within the whole text: each one's spacing
+// after it but the text's last letter's
+static float runWidth(const GameFont* f, const char* text, int from, int to)
+{
+	if (to <= from)
+		return 0;
+	char buf[192];
+	bool more = text[to] != 0;
+	snprintf(buf, sizeof(buf), "%.*s%s", to - from, text + from, more ? "X" : "");
+	return fontMeasureWidth(f, buf) - (more ? fontMeasureWidth(f, "X") : 0);
+}
+
+// GameFont.MeasureString(text, start, end) with its codes: an [action=...] code's button as wide as its glyph (found in
+// the whole text, so counted whole once its '[' is in)
+static float richWidth(const Hud* h, const GameFont* f, const char* text, int start, int end)
+{
+	float w = 0;
+	int run = start;
+	for (int i = start; i < end; i++) {
+		int n = actionCodeAt(text, i);
+		if (n < 0)
+			continue;
+		w += runWidth(f, text, run, i);
+		int g = buttonGlyph(h, text + i);
+		w += h->glyphs[g].ok ? (float)h->glyphs[g].w : 0;
+		i += n;
+		run = i + 1;
+	}
+	return w + runWidth(f, text, run, end < run ? run : end);
+}
+
+// A button prompt ("[action=...]" alone in a text, or before it): the button's glyph, centered on the text's place
+// (GameFont.Render and ButtonRender.Render: its top 'A'-height-centered against the text, then up by its height;
+// Color.White with the text's alpha).
+static void drawButtonText(const Hud* h, const GameFont* f, int g, float x, float y, int alignment, u32 color)
+{
+	if (!h->glyphs[g].ok)
+		return;
+	int w = h->glyphs[g].w, hh = h->glyphs[g].h;
+	if (alignment == 1)
+		x -= ceilf((float)w * 0.5f);
+	else if (alignment == 2)
+		x -= (float)w;
+	int aHeight = f ? fontGlyphHeight(f, 'A') : 0;
+	float top = floorf(roundf(y) - (float)((aHeight - hh) / 2 - 1)) - (float)hh - 1;
+	Tex3DS_SubTexture sub = {
+		.width = (u16)w, .height = (u16)hh,
+		.left = 0, .right = (float)w / h->glyphs[g].tex.width,
+		.top = 1.0f, .bottom = 1.0f - (float)hh / h->glyphs[g].tex.height,
+	};
+	C2D_Image img = { (C3D_Tex*)&h->glyphs[g].tex, &sub };
+	C2D_ImageTint tint;
+	C2D_AlphaImageTint(&tint, (float)(color >> 24) / 255.0f);
+	C2D_DrawImageAt(img, floorf(roundf(x)), top, DEPTH, color >> 24 == 0xFF ? NULL : &tint, 1.0f, 1.0f);
+}
+
+// A glyph's first w columns at (x, y) (DrawTexture with a source rectangle)
+static void drawGlyphPart(const Hud* h, int g, int w, float x, float y)
+{
+	if (!h->glyphs[g].ok || w <= 0)
+		return;
+	int hh = h->glyphs[g].h;
+	Tex3DS_SubTexture sub = {
+		.width = (u16)w, .height = (u16)hh,
+		.left = 0, .right = (float)w / h->glyphs[g].tex.width,
+		.top = 1.0f, .bottom = 1.0f - (float)hh / h->glyphs[g].tex.height,
+	};
+	C2D_Image img = { (C3D_Tex*)&h->glyphs[g].tex, &sub };
+	C2D_DrawImageAt(img, floorf(x), floorf(y), DEPTH, NULL, 1.0f, 1.0f);
+}
+
+// Let labels (including animated stat text) grow only into their own seat.
+// Preserve their authored anchors and fixed-size button glyph when possible.
+// A pixel of padding on either side covers the actual text origin rounding.
+static float fitLocalText(HudLocalSlot slot, float ox, float* x, float scale, float advance,
+                          int alignment, float glyphWidth, bool glyphOnly, float shadowX)
+{
+	const float lo = ox + slot.left + 1 - fminf(shadowX, 0);
+	const float hi = ox + slot.right - 1 - fmaxf(shadowX, 0);
+	const float left = alignment == 1 ? ceilf(advance * 0.5f) : alignment == 2 ? advance : 0;
+	const float right = fmaxf(0, advance - left);
+	if (glyphOnly) {
+		*x = fminf(fmaxf(*x, lo + left), hi - right);
+		return scale;
+	}
+	if (glyphWidth > 0) {
+		// Treat a button and its label as one left-aligned run: slide them
+		// together before letting a long label collapse next to the glyph.
+		if (right > 0) scale = fminf(scale, (hi - lo - glyphWidth) / right);
+		*x = fminf(fmaxf(*x, lo), hi - glyphWidth - right * scale);
+		return scale;
+	}
+	*x = fminf(fmaxf(*x, lo + (left > 0 ? 1.0f : 0)), hi - (right > 0 ? 1.0f : 0));
+	if (left > 0) scale = fminf(scale, (*x - lo) / left);
+	if (right > 0) scale = fminf(scale, (hi - *x) / right);
+	return fmaxf(0, scale);
+}
+
+static void drawTextControl(const Hud* h, const CtlSet* s, int i, float ox, float oy)
+{
+	const HudCtl* c = &s->c[i];
+	const MenuControlData* d = data(s, i);
+	const MenuControlExt* e = ext(s, i);
+	const GameFont* f = fontOf(h, s, i);
+	if (!c->text[0] || !f)
+		return;
+	float x = ox + c->x + c->renderOffsetX + (e ? e->textOffset[0] : 0);
+	float y = oy + c->y + (e ? e->textOffset[1] : 0);
+	const bool localPanel = h->localPlayerNumber && s == &h->hud &&
+	                        h->panel >= 0 && menuIsInside(&s->menu, i, h->panel);
+	const char* rest = c->text;
+	int g = -1;
+	if (!strncmp(c->text, "[action=", 8)) {
+		g = buttonGlyph(h, c->text);
+		const char* end = strchr(c->text, ']');
+		rest = end ? end + 1 : "";
+		if (!rest[0]) {
+			if (localPanel && h->glyphs[g].ok)
+				fitLocalText(hudLocalSlot(h->localPlayerNumber), ox, &x, 1,
+				             (float)h->glyphs[g].w, d->alignment, 0, true, 0);
+			drawButtonText(h, f, g, x, y, d->alignment, 0xFFFFFFFF);
+			return;
+		}
+	}
+	char text[sizeof(c->text)];
+	snprintf(text, sizeof(text), "%s", rest);
+	if (e && e->textCase == 2)
+		for (char* p = text; *p; p++)
+			*p = (char)(*p >= 'a' && *p <= 'z' ? *p - 'a' + 'A' : *p);
+	// (a button then text: left aligned, the text after the button's width; Renderer.DrawTextAlignedDropShadow: the
+	// shadow first, the button in it too, its outline the shadow's color when the text's is shown)
+	const float gw = g >= 0 && h->glyphs[g].ok ? (float)h->glyphs[g].w : 0;
+	float scale = c->scale;
+	if (localPanel)
+		scale = fitLocalText(hudLocalSlot(h->localPlayerNumber), ox, &x, scale,
+		                     fontMeasureWidth(f, text), g >= 0 ? 0 : d->alignment, gw, false,
+		                     d->dropShadowOffset[0]);
+	if (d->dropShadowOffset[0] != 0 || d->dropShadowOffset[1] != 0) {
+		float sx = x + d->dropShadowOffset[0], sy = y + d->dropShadowOffset[1];
+		if (g >= 0)
+			drawButtonText(h, f, g, sx, sy, 0, c->shadow);
+		menuDrawTextAligned(f, text, sx + gw, sy, g >= 0 ? 0 : d->alignment, scale, c->shadow,
+		                    c->outline >> 24 ? c->shadow : kTransparent);
+	}
+	if (g >= 0)
+		drawButtonText(h, f, g, x, y, 0, c->color);
+	menuDrawTextAligned(f, text, x + gw, y, g >= 0 ? 0 : d->alignment, scale, c->color, c->outline);
+}
+
+static void drawControl(const Hud* h, const CtlSet* s, int i, float ox, float oy);
+static void drawDetailsDialog(const Hud* h, const CtlSet* s, int det, const char* text, float cx, float cy);
+
+static void drawChildren(const Hud* h, const CtlSet* s, int i, float ox, float oy)
+{
+	for (int k = i + 1; k < s->count; k++)
+		if (s->menu.controls[k].parent == i)
+			drawControl(h, s, k, ox, oy);
+}
+
+// MenuObject.Render by type: text controls draw what's in them first, the rest themselves first.
+static void drawControl(const Hud* h, const CtlSet* s, int i, float ox, float oy)
+{
+	const HudCtl* c = &s->c[i];
+	if (!c->visible)
+		return;
+	const char* type = s->menu.controls[i].type;
+	bool text = !strcmp(type, "MenuTextControl") || !strcmp(type, "FloatTextControl") || !strcmp(type, "DialogControl");
+	if (text) {
+		drawChildren(h, s, i, ox, oy);
+		drawTextControl(h, s, i, ox, oy);
+		return;
+	}
+	if (!strcmp(type, "MenuTitleHeader")) { // (DisplayedTitle: upper case)
+		const MenuControlData* d = data(s, i);
+		const GameFont* f = fontOf(h, s, i);
+		if (f && c->text[0]) {
+			char title[sizeof(c->text)];
+			snprintf(title, sizeof(title), "%s", c->text);
+			for (char* p = title; *p; p++)
+				*p = (char)(*p >= 'a' && *p <= 'z' ? *p - 'a' + 'A' : *p);
+			menuDrawTitle(f, title, ox + c->x + c->renderOffsetX, oy + c->y, d->alignment, c->scale, menuColor(d->textColor),
+			              menuColor(d->textColor2), menuColor(d->innerOutlineColor), menuColor(d->outerOutlineColor));
+		}
+		drawChildren(h, s, i, ox, oy);
+		return;
+	}
+	if (c->gauge >= 0) {
+		gaugeDraw(h, &h->gauges[c->gauge], s, ox + c->x + c->renderOffsetX, oy + c->y);
+	} else if (!strcmp(type, "TiledAnimatedObject")) {
+		const MenuControlExt* e = ext(s, i);
+		const AnimSet* sheet = c->set && e && e->tileOffset[0] == 1 && !c->flipped ? h->env.sheetSet(c->set, c->palette) : NULL;
+		// (copies a pixel apart, the boss name's and the survival banners' strips: drawn together, where each copy's
+		// place is the first's and t pixels)
+		int n = 0;
+		float first = floorf(ox + c->x);
+		for (; sheet && (float)n < c->repeatX; n++)
+			if (floorf(ox + c->x + (float)n) != first + (float)n)
+				sheet = NULL;
+		if (sheet) {
+			animDrawFrameStrip(sheet, 0, animatorFrame(&c->anim), first, floorf(oy + c->y), DEPTH, n, c->animColor);
+		} else {
+			for (int t = 0; (float)t < c->repeatX; t++)
+				drawAnimated(h, c, ox + c->x + (float)t * (e ? e->tileOffset[0] : 0), oy + c->y);
+		}
+	} else if (c->set) {
+		drawAnimated(h, c, ox + c->x + c->renderOffsetX, oy + c->y);
+	}
+	drawChildren(h, s, i, ox, oy);
+}
+
+// ---- Story mode's popups ----
+
+static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+// Easing.Sine.EaseInOut
+static float sineEaseInOut(float p) { return (float)(-0.5 * (cos(3.14159265358979323846 * (double)p) - 1.0)); }
+
+// MainHUD.ShowChallengeUpdate: the title (its prompt), the challenge's text after it, the badge (Completed or Failed)
+// under the text's start, 5 s; the level's start reminder: the title alone in the update colors, 8 s. Sliding up 8 px
+// over 0.3 s, fading in over 0.24 s and out over the last 0.16 s.
+static void showChallengeUpdate(Hud* h, int kind, const char* text)
+{
+	if (h->chGroup < 0)
+		return;
+	bool reminder = kind == CHALLENGE_REMINDER, completed = kind == CHALLENGE_COMPLETED;
+	setVisible(h, h->chGroup, true);
+	if (h->chTitle >= 0) {
+		const uint8_t* c = reminder ? gSettings.challengeTitleColorUpdate
+		                 : completed ? gSettings.challengeTitleColorCompleted : gSettings.challengeTitleColorFailed;
+		const uint8_t* o = reminder ? gSettings.challengeTitleOutlineColorUpdate
+		                 : completed ? gSettings.challengeTitleOutlineColorCompleted
+		                             : gSettings.challengeTitleOutlineColorFailed;
+		h->hud.c[h->chTitle].color = settingColor(c);
+		h->hud.c[h->chTitle].outline = settingColor(o);
+	}
+	setVisible(h, h->chText, false);
+	setVisible(h, h->chBadge, false);
+	if (h->chText >= 0 && !reminder && text[0]) {
+		const uint8_t* c = completed ? gSettings.challengeDescriptionColorCompleted : gSettings.challengeDescriptionColorFailed;
+		const uint8_t* o = completed ? gSettings.challengeDescriptionOutlineColorCompleted
+		                             : gSettings.challengeDescriptionOutlineColorFailed;
+		h->hud.c[h->chText].color = settingColor(c);
+		h->hud.c[h->chText].outline = settingColor(o);
+		snprintf(h->hud.c[h->chText].text, sizeof(h->hud.c[0].text), "%s", text);
+		setVisible(h, h->chText, true);
+	}
+	if (h->chBadge >= 0 && !reminder) {
+		setAnim(&h->hud.c[h->chBadge], completed ? "Completed" : "Failed");
+		setVisible(h, h->chBadge, true);
+	}
+	h->chTimer = reminder ? 8.0f : 5.0f;
+	h->chAnimTimer = 0;
+}
+
+void hudChallengeUpdate(Hud* h, bool completed, const char* text)
+{
+	if (!h || !h->ok)
+		return;
+	if (h->chTimer > 0) { // (_challengeUpdateQueue)
+		if (h->chQueued < (int)(sizeof(h->chQueue) / sizeof(h->chQueue[0]))) {
+			h->chQueue[h->chQueued].completed = completed;
+			snprintf(h->chQueue[h->chQueued].text, sizeof(h->chQueue[0].text), "%s", text);
+			h->chQueued++;
+		}
+		return;
+	}
+	showChallengeUpdate(h, completed ? CHALLENGE_COMPLETED : CHALLENGE_FAILED, text);
+}
+
+static void tickChallengeUpdate(Hud* h, float dt)
+{
+	if (!(h->chTimer > 0) || h->chGroup < 0)
+		return;
+	h->chTimer -= dt;
+	h->chAnimTimer += dt;
+	float dy = sineEaseInOut(1.0f - clamp01(h->chAnimTimer / 0.3f)) * 8.0f;
+	float a = clamp01(h->chAnimTimer / 0.24f) * clamp01(h->chTimer / 0.16f);
+	const Menu* m = &h->hud.menu;
+	if (h->chTitle >= 0) {
+		h->hud.c[h->chTitle].y = m->controls[h->chTitle].y + dy;
+		h->hud.c[h->chTitle].color = withAlpha(h->hud.c[h->chTitle].color | 0xFF000000, a);
+		h->hud.c[h->chTitle].outline = withAlpha(h->hud.c[h->chTitle].outline | 0xFF000000, a);
+		h->hud.c[h->chTitle].shadow = withAlpha(h->hud.c[h->chTitle].shadow | 0xFF000000, a);
+	}
+	if (h->chText >= 0 && h->hud.c[h->chText].visible) { // (the title's width to its "]" (its button) on, 20 px
+		                                                     // more; the badge 8 px right of the text's start less 20,
+		                                                     // 4 px up)
+		float tw = 0;
+		if (h->chTitle >= 0 && !strncmp(h->hud.c[h->chTitle].text, "[action=", 8)) {
+			int g = buttonGlyph(h, h->hud.c[h->chTitle].text);
+			tw = h->glyphs[g].ok ? (float)h->glyphs[g].w : 0;
+		}
+		h->hud.c[h->chText].x = (h->chTitle >= 0 ? h->hud.c[h->chTitle].x : 0) + tw + 20.0f;
+		h->hud.c[h->chText].y = m->controls[h->chText].y + dy;
+		h->hud.c[h->chText].color = withAlpha(h->hud.c[h->chText].color | 0xFF000000, a);
+		h->hud.c[h->chText].outline = withAlpha(h->hud.c[h->chText].outline | 0xFF000000, a);
+		h->hud.c[h->chText].shadow = withAlpha(h->hud.c[h->chText].shadow | 0xFF000000, a);
+	}
+	if (h->chBadge >= 0 && h->hud.c[h->chBadge].visible) {
+		if (h->chText >= 0) {
+			h->hud.c[h->chBadge].x = h->hud.c[h->chText].x + 8.0f - 20.0f;
+			h->hud.c[h->chBadge].y = h->hud.c[h->chText].y - 4.0f;
+		}
+		h->hud.c[h->chBadge].animColor = withAlpha(0xFFFFFFFF, a);
+	}
+	if (h->hud.c[h->chBadge >= 0 ? h->chBadge : 0].set && h->chBadge >= 0)
+		animatorTick(&h->hud.c[h->chBadge].anim, dt);
+	if (h->chTimer <= 0) {
+		setVisible(h, h->chGroup, false);
+		if (h->chQueued > 0) {
+			bool completed = h->chQueue[0].completed;
+			char text[96];
+			snprintf(text, sizeof(text), "%s", h->chQueue[0].text);
+			memmove(&h->chQueue[0], &h->chQueue[1], (size_t)(--h->chQueued) * sizeof(h->chQueue[0]));
+			showChallengeUpdate(h, completed, text);
+		}
+	}
+}
+
+// MainHUD.GetCurrentPowerLevelUpShownTime: shorter with more queued
+static float powerLevelUpShownTime(const Hud* h) { return h->plQueued > 3 ? 1.0f : h->plQueued > 1 ? 2.5f : 5.0f; }
+
+// The power level up's portrait of the character
+static void portraitPath(const char* character, char* path, size_t size)
+{
+	snprintf(path, size, "anim/Menu/LevelComplete/%s/%s.anm", character, character);
+}
+
+// MainHUD.ShowPowerLevelUp: the stripe, its title, the reward's description and details, the character's portrait
+static void showPowerLevelUp(Hud* h, const char* character, int palette, const char* desc, const char* details)
+{
+	if (h->plStripe < 0)
+		return;
+	setVisible(h, h->plStripe, true);
+	if (h->plPlayer >= 0) {
+		HudCtl* c = &h->hud.c[h->plPlayer];
+		char path[96], anim[40];
+		portraitPath(character, path, sizeof(path));
+		snprintf(anim, sizeof(anim), "%sportrait", character);
+		c->set = character[0] ? h->env.dataSet(path) : NULL;
+		c->palette = gForceClassicPalette ? 1 : palette; // (StaticForceClassicPalette: the classic row)
+		if (c->set) {
+			animatorInit(&c->anim, c->set);
+			setAnim(c, anim);
+		}
+		setVisible(h, h->plPlayer, c->set != NULL);
+	}
+	if (h->plDesc >= 0)
+		snprintf(h->hud.c[h->plDesc].text, sizeof(h->hud.c[0].text), "%s", desc);
+	if (h->plDetails >= 0) {
+		snprintf(h->hud.c[h->plDetails].text, sizeof(h->hud.c[0].text), "%s", details);
+		setVisible(h, h->plDetails, details[0] != 0);
+	}
+	setVisible(h, h->plDesc, true);
+	h->plTimer = powerLevelUpShownTime(h);
+	h->plAnimTimer = 0;
+	if (gPlaySoundHook) // (PowerLevelUpSound: each popup as it shows, a queued one too)
+		gPlaySoundHook(gSettings.powerLevelUpSound);
+}
+
+bool gForceClassicPalette; // (SettingsSaveGame.StaticForceClassicPalette: the options')
+
+void hudPowerLevelUp(Hud* h, const char* character, int palette, const char* description, const char* details)
+{
+	if (!h || !h->ok)
+		return;
+	if (h->plStripe >= 0 && h->hud.c[h->plStripe].visible) { // (_powerLevelUpQueue)
+		if (h->plQueued < (int)(sizeof(h->plQueue) / sizeof(h->plQueue[0]))) {
+			snprintf(h->plQueue[h->plQueued].character, sizeof(h->plQueue[0].character), "%s", character);
+			h->plQueue[h->plQueued].palette = palette;
+			snprintf(h->plQueue[h->plQueued].desc, sizeof(h->plQueue[0].desc), "%s", description);
+			snprintf(h->plQueue[h->plQueued].details, sizeof(h->plQueue[0].details), "%s", details);
+			h->plQueued++;
+		}
+		return;
+	}
+	showPowerLevelUp(h, character, palette, description, details);
+}
+
+void hudPreloadPowerLevelUp(Hud* h, const char* character, int palette)
+{
+	if (!h || !h->ok || !h->env.story || !character[0] || h->plPlayer < 0)
+		return;
+	char path[96];
+	portraitPath(character, path, sizeof(path));
+	const AnimSet* set = h->env.dataSet(path);
+	if (set)
+		h->env.preload(set, gForceClassicPalette ? 1 : palette);
+}
+
+bool hudPowerLevelUpShownAfter(const Hud* h, float dt)
+{
+	if (!h || !h->ok || h->plStripe < 0 || !h->hud.c[h->plStripe].visible)
+		return false;
+	if (!(h->plTimer > 0)) // (tickPowerLevelUp leaves it as it is)
+		return true;
+	float t = h->plTimer - dt;
+	return t > 0 || h->plQueued > 0;
+}
+
+static void tickPowerLevelUp(Hud* h, float dt)
+{
+	if (!(h->plTimer > 0) || h->plStripe < 0)
+		return;
+	h->plTimer -= dt;
+	h->plAnimTimer += dt;
+	float dy = sineEaseInOut(1.0f - clamp01(h->plAnimTimer / 0.3f)) * 8.0f;
+	float a = clamp01(h->plAnimTimer / 0.24f) * clamp01(h->plTimer / 0.16f);
+	const Menu* m = &h->hud.menu;
+	int parts[5] = { h->plStripe, h->plTitle, h->plDesc, h->plDetails, h->plPlayer };
+	for (int k = 0; k < 5; k++) {
+		int i = parts[k];
+		if (i < 0)
+			continue;
+		HudCtl* c = &h->hud.c[i];
+		c->y = m->controls[i].y + dy;
+		c->color = withAlpha(menuColor(m->controls[i].textColor), a);
+		c->outline = withAlpha(menuColor(m->controls[i].outlineColor), a);
+		c->animColor = withAlpha(0xFFFFFFFF, a);
+	}
+	if (h->plTimer <= 0) {
+		setVisible(h, h->plStripe, false);
+		if (h->plQueued > 0) {
+			typeof(h->plQueue[0]) q = h->plQueue[0];
+			memmove(&h->plQueue[0], &h->plQueue[1], (size_t)(--h->plQueued) * sizeof(h->plQueue[0]));
+			showPowerLevelUp(h, q.character, q.palette, q.desc, q.details);
+		}
+	}
+}
+
+void hudRoomChanged(Hud* h)
+{
+	if (!h || !h->ok)
+		return;
+	h->chTimer = h->chAnimTimer = 0;
+	h->chQueued = 0;
+	setVisible(h, h->chGroup, false);
+	h->plTimer = h->plAnimTimer = 0;
+	h->plQueued = 0;
+	setVisible(h, h->plStripe, false);
+	h->reminderShown = false;
+	// (the room's own MainHUD got no boss messages before its focus: no boss bars, as the stage's Reset left them)
+	hideBossBars(h);
+}
+
+void hudPausedTick(Hud* h, bool pausedState, float dt)
+{
+	if (!h || !h->ok)
+		return;
+	if (pausedState && !h->inPausedState && h->chTimer > 0.5f) { // (StatePaused's constructor)
+		h->chAnimTimer += h->chTimer - 0.5f;
+		h->chTimer = 0.5f;
+	}
+	h->inPausedState = pausedState;
+	tickChallengeUpdate(h, dt);
+	tickPowerLevelUp(h, dt);
+}
+
+void hudDraw(Hud* h, Scene* s, Player* pl)
+{
+	(void)s;
+	(void)pl;
+	if (!h || !h->ok)
+		return;
+	const CtlSet* hs = &h->hud;
+	// Story mode's popups: the power level up's on the game screen, centered (its details a dialog's lines, drawn
+	// after it); the challenge's at the 3DS screen's bottom left (the game's is at its own)
+	if (h->plStripe >= 0) {
+		const float px = (float)(SCREEN_W - HUD_W) / 2, py = (float)(SCREEN_H - HUD_H) / 2;
+		HudCtl* det = h->plDetails >= 0 ? (HudCtl*)&hs->c[h->plDetails] : NULL;
+		bool detShown = det && det->visible;
+		if (det)
+			det->visible = false;
+		drawControl(h, hs, h->plStripe, px, py);
+		if (det)
+			det->visible = detShown;
+		if (detShown && hs->c[h->plStripe].visible)
+			drawDetailsDialog(h, hs, h->plDetails, det->text, px, py);
+	}
+	if (h->chGroup >= 0)
+		drawControl(h, hs, h->chGroup, 0, (float)(SCREEN_H - HUD_H));
+	// The panel: the screen's top left (the game's is there too)
+	if (h->panel >= 0)
+		drawControl(h, hs, h->panel, 0, 0);
+	// The boss bars: the game screen's bottom, centered (its middle on the 3DS screen's)
+	for (int b = 0; b < 2; b++)
+		if (h->boss[b].name >= 0)
+			drawControl(h, hs, h->boss[b].name, (float)(SCREEN_W - HUD_W) / 2, (float)(SCREEN_H - HUD_H));
+}
+
+void hudDrawTop(Hud* h)
+{
+	if (!h || !h->ok)
+		return;
+	// The balloon minigame's title and count down: the game screen's, centered
+	if (h->balloonTitle >= 0)
+		drawControl(h, &h->hud, h->balloonTitle, (float)(SCREEN_W - HUD_W) / 2, (float)(SCREEN_H - HUD_H) / 2);
+}
+
+static void hudPrepareCoopOverlay(Hud* h)
+{
+	if (!h || !h->ok)
+		return;
+	// (the co-op overlays over the player: its revive bubble, the reviver's button and gauge)
+	static const char* const kCoop[3] = { "ButtonLB", "FillGaugeEmpty", "FillGaugeFull" };
+	for (int k = 0; k < 3; k++)
+		if (!h->glyphs[5 + k].ok)
+			loadGlyph(h, 5 + k, kCoop[k]);
+	h->reviveSet = h->env.dataSet("anim/HUD/Revive/Revive.anm");
+	if (h->reviveSet) {
+		h->env.preload(h->reviveSet, 0);
+		animatorInit(&h->revive, h->reviveSet);
+		int a = animFind(h->reviveSet, "Revivebubble");
+		if (a >= 0)
+			animatorSetAnim(&h->revive, a);
+	}
+	h->reviveShown = false;
+}
+
+void hudPanelStart(Hud* h, Player* pl)
+{
+	hudStart(h, NULL, pl);
+	hudPrepareCoopOverlay(h);
+}
+
+void hudSetLocalPlayer(Hud* h, unsigned playerNumber)
+{
+	if (!h || !h->ok || playerNumber < 1 || playerNumber > TMNX_LOCAL_SEATS) return;
+	h->localPlayerNumber = playerNumber;
+	hudPrepareCoopOverlay(h);
+}
+
+void hudDrawLocalReconnect(const Hud* h)
+{
+	if (!h || !h->ok || !h->localPlayerNumber || !h->fonts[1]) return;
+	const HudLocalSlot slot = hudLocalSlot(h->localPlayerNumber);
+	char label[] = "P1 RECONNECT";
+	label[1] = (char)('0' + h->localPlayerNumber);
+	float x = (slot.left + slot.right) * 0.5f;
+	const GameFont* const f = h->fonts[1];
+	const float scale = fitLocalText(slot, 0, &x, 0.8f, fontMeasureWidth(f, label), 1, 0, false, 0);
+	// Below the panel's lowest authored line (the Radical prompt at y=63).
+	menuDrawTextAligned(f, label, x, slot.top + 76, 1, scale, rgba(255, 224, 96, 255), kBlack);
+}
+
+void hudPanelSkipStatAnimations(Hud* h)
+{
+	if (h)
+		h->skipStatAnimations = true;
+}
+
+void hudPanelTick(Hud* h, Player* pl, float x, float y, float dt)
+{
+	if (!h || !h->ok || !pl)
+		return;
+	panelTick(h, pl, x, y, dt);
+	hudPartyOverlayTick(h, pl, dt);
+}
+
+void hudPartyOverlayTick(Hud* h, Player* pl, float dt)
+{
+	if (!h || !h->ok || !pl) return;
+	// (Player.Tick's: its revive bubble, reset as it shows, held while it's being revived; the 1-UP)
+	if (h->reviveSet && pl->reviveAnimVisible) {
+		if (!h->reviveShown)
+			animatorReset(&h->revive);
+		h->revive.paused = pl->reviveAnimPaused;
+		animatorTick(&h->revive, dt);
+	}
+	h->reviveShown = pl->reviveAnimVisible;
+	if (h->oneUpSet && pl->hudOneUpTimer > 0)
+		animatorTick(&h->oneUp, dt);
+}
+
+void hudPanelDraw(Hud* h, float ox, float oy)
+{
+	if (!h || !h->ok || h->panel < 0 || h->panelState == 0)
+		return;
+	drawControl(h, &h->hud, h->panel, ox, oy);
+}
+
+bool hudPanelZone(const Hud* h, float* x, float* y, float* w, float* hh)
+{
+	if (!h || !h->ok || h->characterPanel < 0)
+		return false;
+	const HudCtl* c = &h->hud.c[h->characterPanel];
+	if (!c->set)
+		return false;
+	// (AnimatedObjectControl.GetSelectionZone: its frame's rectangle where it is; 10 x 10 for a narrower one)
+	const TanmFrame* f = &c->set->frames[animatorFrame(&c->anim)];
+	*x = c->x + (float)f->rectX;
+	*y = c->y + (float)f->rectY;
+	*w = f->rectW <= 2 ? 10 : (float)f->rectW;
+	*hh = f->rectW <= 2 ? 10 : (float)f->rectH;
+	return true;
+}
+
+// The score popups' colors (Player.SCORE_POPUP_COLORS)
+static const u32 kScorePopupColors[4] = { 0xFF3FFBFF, 0xFFFE9E27, 0xFFFFFFFF, 0xFFAF0808 };
+// The infinite ninja power popup's colors, its countdown's the first (Player.INFINITE_NINJA_POPUP_COLORS)
+static const u32 kInfiniteNinjaPopupColors[3] = { 0xFF51FFFC, 0xFF51CFFF, 0xFF091CFF };
+
+// Renderer.WrapString: lines broken at the last space before the text gets wider than `width`.
+#define WRAP_LINE_SIZE 96 // (a survival perk's description has lines of up to about 75 characters)
+static int wrapText(const GameFont* f, const char* text, int width, char lines[][WRAP_LINE_SIZE], int maxLines)
+{
+	int n = 0, start = 0, lastSpace = 0, len = (int)strlen(text);
+	char buf[WRAP_LINE_SIZE];
+	for (int i = 0; i < len && n < maxLines - 1; i++) {
+		char c = text[i];
+		if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+			lastSpace = i;
+			continue;
+		}
+		snprintf(buf, sizeof(buf), "%.*s", i + 1 - start, text + start);
+		if (fontMeasureWidth(f, buf) > (float)width && lastSpace - start > 0) {
+			snprintf(lines[n++], WRAP_LINE_SIZE, "%.*s", lastSpace - start, text + start);
+			start = lastSpace + 1;
+		}
+	}
+	snprintf(lines[n++], WRAP_LINE_SIZE, "%s", text + (start < len ? start : len));
+	return n;
+}
+
+// The same with GameFont's [action=...] codes: the line so far as wide as MeasureString counts it within the whole text
+// (a code's button its glyph's width)
+static int wrapRichText(const Hud* h, const GameFont* f, const char* text, int width, char lines[][WRAP_LINE_SIZE],
+                        int maxLines)
+{
+	int n = 0, start = 0, lastSpace = 0, len = (int)strlen(text);
+	for (int i = 0; i < len && n < maxLines - 1; i++) {
+		char c = text[i];
+		if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+			lastSpace = i;
+			continue;
+		}
+		if (richWidth(h, f, text, start, i + 1) > (float)width && lastSpace - start > 0) {
+			snprintf(lines[n++], WRAP_LINE_SIZE, "%.*s", lastSpace - start, text + start);
+			start = lastSpace + 1;
+		}
+	}
+	snprintf(lines[n++], WRAP_LINE_SIZE, "%s", text + (start < len ? start : len));
+	return n;
+}
+
+// GameFont.Render of a line with its codes, centered on x (its MeasureString width): the letters in the text's color
+// and outline, an [action=...] code's button in its place (drawButtonText: as the HUD's prompts draw it)
+static void drawRichLine(const Hud* h, const GameFont* f, const char* line, float x, float y, u32 color, u32 outline)
+{
+	int len = (int)strlen(line);
+	float left = x - ceilf(richWidth(h, f, line, 0, len) * 0.5f);
+	int run = 0;
+	for (int i = 0; i <= len; i++) {
+		int n = i < len ? actionCodeAt(line, i) : -1;
+		if (i < len && n < 0)
+			continue;
+		if (i > run) { // (the letters before it)
+			char buf[WRAP_LINE_SIZE];
+			snprintf(buf, sizeof(buf), "%.*s", i - run, line + run);
+			menuDrawTextAligned(f, buf, left, y, 0, 1, color, outline);
+			left += runWidth(f, line, run, i);
+		}
+		if (i == len)
+			break;
+		int g = buttonGlyph(h, line + i);
+		drawButtonText(h, f, g, left, y, 0, color);
+		left += h->glyphs[g].ok ? (float)h->glyphs[g].w : 0;
+		i += n;
+		run = i + 1;
+	}
+}
+
+// A popup's details (the power level up's, the survival perk's: a DialogControl, its text all shown, ResetText's
+// GoToEndOfBlock): its box 460 px of the original's 480 and so 380 of the 3DS's 400, its lines no wider, each centered
+// in it (CenterText), 16 px apart (LineOffset), upper case, an [action=...] code the port's button; on the game screen
+// at (cx, cy)
+static void drawDetailsDialog(const Hud* h, const CtlSet* s, int det, const char* text, float cx, float cy)
+{
+	const HudCtl* c = &s->c[det];
+	const GameFont* f = fontOf(h, s, det);
+	if (!f || !text[0])
+		return;
+	char upper[192];
+	snprintf(upper, sizeof(upper), "%s", text);
+	for (char* p = upper; *p; p++)
+		*p = (char)toupper((unsigned char)*p);
+	char lines[6][WRAP_LINE_SIZE];
+	int n = 0;
+	for (char* part = upper; part && n < 6;) {
+		char* nl = strchr(part, '\n');
+		if (nl)
+			*nl = 0;
+		n += wrapRichText(h, f, part, 380, lines + n, 6 - n);
+		part = nl ? nl + 1 : NULL;
+	}
+	for (int k = 0; k < n; k++)
+		drawRichLine(h, f, lines[k], cx + c->x + 230, cy + c->y + 16.0f * (float)k, c->color, c->outline);
+}
+
+void hudDrawOverlay(Hud* h, Scene* s, Player* pl, float drawX, float drawY)
+{
+	(void)s;
+	if (!h || !h->ok || !pl || !pl->c.obj.active)
+		return;
+	float px = pl->c.obj.pos.x - drawX, py = pl->c.obj.pos.y - pl->c.obj.pos.z - drawY; // (Position.To2D)
+	const float spawnIDOffset[2] = { 0, -62 };
+	if (playerHasControl(pl)) {
+		// The spawn ID bubble, its first 3 seconds in control (not the How To Play's players'): the underlay and the
+		// "P1" flashing
+		if (pl->hudSpawnIDShowTimer > 0 && pl->hudSpawnIDShowTimer <= 3 && !pl->htp.active && h->spawnIDSet) {
+			const AnimSet* sheet = h->env.sheetSet(h->spawnIDSet, 0);
+			bool flash = fmodf(pl->hudSpawnIDShowTimer, 0.4f) < 0.2f;
+			u32 base = settingColor(pl->pf->infoSpawnIDBaseColor), fl = settingColor(pl->pf->infoSpawnIDFlashColor);
+			u32 c1 = flash ? base : kBlack, c2 = flash ? fl : base;
+			static const char* const marker[4] = { "Bubbleoverlayp1", "Bubbleoverlayp2", "Bubbleoverlayp3", "Bubbleoverlayp4" };
+			const unsigned id = h->localPlayerNumber ? h->localPlayerNumber - 1 : 0;
+			const char* anims[3] = { "Bubbleunderlay", "Bubbleframe", marker[id] };
+			u32 colors[3] = { c1, kWhite, c2 };
+			float x = px + (pl->c.obj.flipped ? -spawnIDOffset[0] : spawnIDOffset[0]), y = py + spawnIDOffset[1];
+			for (int k = 0; k < 3 && sheet; k++) {
+				int a = animFind(h->spawnIDSet, anims[k]);
+				if (a >= 0)
+					animDrawFrameColored(sheet, 0, h->spawnIDSet->anims[a].firstFrame, floorf(x), floorf(y), DEPTH, false,
+					                     -1, colors[k]);
+			}
+		}
+	}
+	// A downed player's revive bubble (co-op: not in a cutscene nor waiting for the game's load; nor, survival's,
+	// sucked into its portal)
+	if (pl->reviveAnimVisible && h->reviveSet && pl->c.state != PLAYER_STATE_WAIT_FOR_GAME_LOAD &&
+	    pl->c.state != PLAYER_STATE_CUTSCENE) {
+		const AnimSet* sheet = h->env.sheetSet(h->reviveSet, 0);
+		if (sheet)
+			animDrawFrame(sheet, 0, animatorFrame(&h->revive), floorf(px + pl->pf->reviveAnimOffset[0]),
+			              floorf(py + pl->pf->reviveAnimOffset[1]), DEPTH, false);
+	}
+	// The score popups: rising and cycling colors (infinite ninja power's its own, blinking in its first color once
+	// it's risen)
+	const GameFont* nutshell = h->fonts[0];
+	for (int i = 0; i < pl->scorePopupCount && nutshell; i++) {
+		float t = 0.8f - pl->scorePopups[i].timer;
+		float k = t / 0.5f;
+		k = k < 0 ? 0 : k > 1 ? 1 : k;
+		bool infinite = pl->scorePopups[i].type == 1;
+		int step = (int)(t / 0.05f);
+		u32 color = infinite ? kInfiniteNinjaPopupColors[step % 3] : kScorePopupColors[step % 4];
+		if (infinite && t >= 0.6f) {
+			if (!(fmodf(t - 0.5f - 0.1f, 0.1f) < 0.05f))
+				continue;
+			color = kInfiniteNinjaPopupColors[0];
+		}
+		char lines[4][WRAP_LINE_SIZE];
+		int lineCount = wrapText(nutshell, pl->scorePopups[i].text, 65, lines, 4);
+		float x = px + spawnIDOffset[0];
+		float y = py + spawnIDOffset[1] - k * 12 - (12 * (float)lineCount - 1);
+		for (int l = 0; l < lineCount; l++, y += 12)
+			menuDrawTextAligned(nutshell, lines[l], x, y, 1, 1, color, kBlack);
+	}
+	// Infinite ninja power's seconds left, once its popup's gone: blinking under 2 seconds, faster under 1
+	bool infinitePopup = false;
+	for (int i = 0; i < pl->scorePopupCount; i++)
+		infinitePopup |= pl->scorePopups[i].type == 1;
+	for (int i = 0; i < pl->statusEffectCount && nutshell && !infinitePopup; i++) {
+		if (pl->statusEffects[i].type != PLAYER_STATUS_INFINITE_NINJA_POWER || !pl->statusEffects[i].timed)
+			continue;
+		float left = pl->statusEffects[i].timeRemaining;
+		int seconds = (int)ceilf(left);
+		bool on = left < 1 ? fmodf(left, 0.1f) < 0.05f : left < 2 ? fmodf(left, 0.48f) < 0.24f : true;
+		if (on && seconds > 0) {
+			char text[12];
+			snprintf(text, sizeof(text), "%d", seconds);
+			menuDrawTextAligned(nutshell, text, px + spawnIDOffset[0], py + spawnIDOffset[1] - 12, 1, 1,
+			                    kInfiniteNinjaPopupColors[0], kBlack);
+		}
+	}
+	// The 1-UP: rising, blinking out
+	if (pl->hudOneUpTimer > 0 && h->oneUpSet) {
+		bool on = pl->hudOneUpTimer < 0.3f ? fmodf(pl->hudOneUpTimer, 0.1f) < 0.05f : true;
+		if (on) {
+			float k = (0.8f - pl->hudOneUpTimer) / 0.3f;
+			k = k < 0 ? 0 : k > 1 ? 1 : k;
+			const AnimSet* sheet = h->env.sheetSet(h->oneUpSet, 0);
+			if (sheet)
+				animDrawFrame(sheet, 0, animatorFrame(&h->oneUp), floorf(px + spawnIDOffset[0]),
+				              floorf(py + spawnIDOffset[1] - k * 16), DEPTH, false);
+		}
+	}
+	// A reviver's ReviveInstigator (co-op): its button (CheerUpRevive's, L) and under it, while it holds it, its gauge
+	// (GaugeBar: the background, then the bar's region as full as the hold)
+	if (pl->showReviveInstigatorHUD) {
+		float gx = px + pl->pf->reviveInstigatorHUDOffset[0], gy = py + pl->pf->reviveInstigatorHUDOffset[1];
+		if (pl->reviveInstigatorTimer > 0 && h->glyphs[6].ok && h->glyphs[7].ok) {
+			float hold = gSettings.reviveInstigatorHoldDuration;
+			float ratio = hold > 0 ? fminf(pl->reviveInstigatorTimer / hold, 1) : 1;
+			drawGlyphPart(h, 6, h->glyphs[6].w, gx + 6, gy + 24);
+			drawGlyphPart(h, 7, (int)ceilf(18.0f * ratio), gx + 6 + 1, gy + 24 + 1);
+		}
+		if (h->localPlayerNumber && h->fonts[1])
+			menuDrawTextAligned(h->fonts[1], "WHITE", gx + 16, gy + 12, 1, 0.7f, kWhite, kBlack);
+		else
+			drawButtonText(h, h->fonts[1], 5, gx + 16, gy + 16, 1, kWhite);
+	}
+	// Player.RenderOverlay: the button mash prompt (ButtonMashHUDOffset)
+	if (pl->buttonMashVisible && h->buttonMashSet) {
+		const AnimSet* sheet = h->env.sheetSet(h->buttonMashSet, 0);
+		if (sheet)
+			animDrawFrame(sheet, 0, animatorFrame(&h->buttonMash), floorf(px - 1), floorf(py - 64), DEPTH, false);
+	}
+	// The grab reaction's prompt, and the special attack reminder
+	if (pl->showGrabReactionHUD && h->grab.count > 0) {
+		CtlSet* g = &h->grab;
+		placeControl(g, 0, px + (-16), py + (-82)); // (GrabReactionHUDOffset)
+		drawControl(h, g, 0, 0, 0);
+	}
+	if (pl->showSpecialAttackReminderHUD && h->reminder.count > 0) {
+		CtlSet* r = &h->reminder;
+		placeControl(r, 0, px + gSettings.specialAttackReminderHUDOffset[0], py + gSettings.specialAttackReminderHUDOffset[1]);
+		drawControl(h, r, 0, 0, 0);
+	}
+}
+
+// ---- Survival: MainHUD's survival part (HudEnv.survival), what survival.c's SurvivalHud has it show ----
+
+#define SV_MAX_STRINGS 96
+static struct { const char* id; const char* text; } gSvStr[SV_MAX_STRINGS];
+static int gSvStrCount;
+
+// menu/SurvivalStrings.txt (tools/pack_frontend.py: id, text; line breaks written "\n"), parsed in place
+static void svLoadStrings(Hud* h)
+{
+	size_t size;
+	char* raw = dataReadFile("menu/SurvivalStrings.txt", &size);
+	if (!raw)
+		return;
+	char* t = realloc(raw, size + 1);
+	if (!t) {
+		free(raw);
+		return;
+	}
+	t[size] = 0;
+	h->svStrings = t;
+	gSvStrCount = 0;
+	for (char* line = t; *line && gSvStrCount < SV_MAX_STRINGS;) {
+		char* end = strchr(line, '\n');
+		if (end)
+			*end = 0;
+		char* tab = strchr(line, '\t');
+		if (tab) {
+			*tab = 0;
+			char* w = tab + 1;
+			for (char* r = tab + 1; *r; r++) {
+				if (r[0] == '\\' && r[1] == 'n') {
+					*w++ = '\n';
+					r++;
+				} else if (*r != '\r') {
+					*w++ = *r;
+				}
+			}
+			*w = 0;
+			gSvStr[gSvStrCount].id = line;
+			gSvStr[gSvStrCount++].text = tab + 1;
+		}
+		if (!end)
+			break;
+		line = end + 1;
+	}
+}
+
+static const char* svStr(const char* id)
+{
+	for (int i = 0; i < gSvStrCount; i++)
+		if (!strcmp(gSvStr[i].id, id))
+			return gSvStr[i].text;
+	return "";
+}
+
+// The perks' status effects' names (Player.StatusEffectTypes from Vampire, 3)
+static const char* const kSvPerkNames[8] = { "Vampire", "Brute", "AllIn", "Trickster", "UltraRad", "Chef", "Rush", "Healthier" };
+// SurvivalInfo.ArenaModifier's names (from FasterEnemies, 1)
+static const char* const kSvModifierNames[6] = { "FasterEnemies", "ExplodingEnemies", "LowGravity", "BouncingEnemies",
+                                                 "MissileAttacks", "StrongWinds" };
+
+static void svTextSet(Hud* h, int ctl, const char* text)
+{
+	if (ctl >= 0)
+		snprintf(h->hud.c[ctl].text, sizeof(h->hud.c[0].text), "%s", text);
+}
+
+// A survival message's outline made ready for its fades (its text as svDrawTitle draws it: in capitals; text NULL: the
+// control's own), when it's drawn at scale 1 (the outline's quick way)
+static void svPrepareTitle(Hud* h, int i, const char* text)
+{
+	const CtlSet* s = &h->hud;
+	if (i < 0 || s->c[i].scale != 1)
+		return;
+	const GameFont* f = fontOf(h, s, i);
+	char title[sizeof(s->c[0].text)];
+	snprintf(title, sizeof(title), "%s", text ? text : s->c[i].text);
+	for (char* p = title; *p; p++)
+		*p = (char)toupper((unsigned char)*p);
+	if (f && title[0])
+		fontPrepareTitleOutline(f, title);
+}
+
+void hudSurvivalStart(Hud* h, Survival* sm)
+{
+	if (!h || !h->ok || !h->env.survival || h->svGroup < 0)
+		return;
+	if (!h->svStrings)
+		svLoadStrings(h);
+	if (!h->svWindow.ok) { // (Menu\Window\WindowNinePatch: tools/pack_buttons.py's)
+		size_t size;
+		uint16_t* wh = dataReadFile("menu/WindowNinePatch.btn", &size);
+		if (wh && size >= 4 && dataLoadTexture("menu/WindowNinePatch.t3x", &h->svWindow.tex)) {
+			h->svWindow.w = wh[0];
+			h->svWindow.h = wh[1];
+			h->svWindow.ok = true;
+		}
+		free(wh);
+	}
+	CtlSet* s = &h->hud;
+	int g = h->svGroup;
+	h->svShards = find(h, "SurvivalShardsGroup", g);
+	h->svShardsLeft = find(h, "SurvivalShardsLeftSide", h->svShards);
+	h->svShardsIcon = find(h, "SurvivalShardsIcon", h->svShards);
+	h->svShardsGauge = find(h, "SurvivalShardsGaugeBar", h->svShards);
+	h->svShardsCount = find(h, "SurvivalShardsCount", h->svShards);
+	h->svPerkGroup = find(h, "SurvivalPerkGroup", g);
+	h->svPerkGauge = find(h, "SurvivalPerkGaugeBar", h->svPerkGroup);
+	h->svPerkIcon = find(h, "SurvivalPerkIcon", h->svPerkGroup);
+	h->svGo = find(h, "GoMessage", g);
+	h->svAwesome = find(h, "AwesomeMessage", g);
+	h->svDimension = find(h, "DimensionsMessage", g);
+	h->svCrystal = find(h, "CrystalAcquiredMessage", g);
+	h->svLevel = find(h, "ChallengeLevelIncreasedMessage", g);
+	h->svVoteTimer = find(h, "VoteTimer", g);
+	h->svModGroup = find(h, "ArenaModifierGroup", g);
+	h->svModName = find(h, "ArenaModifierName", h->svModGroup);
+	h->svModBG = find(h, "ArenaModifierBG", h->svModGroup);
+	h->svModBGLeft = find(h, "ArenaModifierBGLeft", h->svModGroup);
+	h->svModBGRight = find(h, "ArenaModifierBGRight", h->svModGroup);
+	h->svModWarnLeft = find(h, "ArenaModifierWarningLeft", h->svModGroup);
+	h->svModWarnRight = find(h, "ArenaModifierWarningRight", h->svModGroup);
+	h->svReturnHome = find(h, "SurvivalReturnHome", g);
+	h->svReturnHomeText = find(h, "SurvivalReturnHomeText", g);
+	h->svTravelDeeper = find(h, "SurvivalTravelDeeper", g);
+	h->svTravelDeeperText = find(h, "SurvivalTravelDeeperText", g);
+	h->svPerkTitle = find(h, "SurvivalPerkTitle", h->svPerkStripe);
+	h->svPerkDesc = find(h, "SurvivalPerkDesc", h->svPerkStripe);
+	h->svPerkDetails = find(h, "SurvivalPerkDetails", h->svPerkStripe);
+	h->svCollapseHole = find(h, "SurvivalPortalCollapseHole", h->svCollapse);
+	h->svCollapseOverlay = find(h, "SurvivalPortalCollapseOverlay", h->svCollapse);
+	// MainHUD.Init / Reset: the survival parts hidden
+	const int hidden[] = { h->svGo, h->svAwesome, h->svDimension, h->svCrystal, h->svLevel, h->svVoteTimer, h->svShards,
+	                       h->svPerkGroup, h->svModGroup, h->svPerkStripe, h->svReturnHome, h->svReturnHomeText,
+	                       h->svTravelDeeper, h->svTravelDeeperText };
+	for (unsigned k = 0; k < sizeof(hidden) / sizeof(hidden[0]); k++)
+		setVisible(h, hidden[k], false);
+	h->svShardsLeftX0 = h->svShardsLeft >= 0 ? s->c[h->svShardsLeft].x : 0;
+	h->svDimensionY0 = h->svDimension >= 0 ? s->c[h->svDimension].y : 0;
+	h->svPerkTitleY0 = h->svPerkTitle >= 0 ? s->c[h->svPerkTitle].y : 0;
+	h->svPerkDescY0 = h->svPerkDesc >= 0 ? s->c[h->svPerkDesc].y : 0;
+	h->svPerkDetailsY0 = h->svPerkDetails >= 0 ? s->c[h->svPerkDetails].y : 0;
+	h->svPerkStripeY0 = h->svPerkStripe >= 0 ? s->c[h->svPerkStripe].y : 0;
+	memset(h->svTitle, 0, sizeof(h->svTitle));
+	h->svDimensionTimer = 0;
+	h->svModShown = MODIFIER_NONE;
+	h->svPerkIconPerk = -1;
+	h->svPerkWasVisible = h->svCrystalWasAcquired = h->svCollapseWas = h->svPerkPopupWas = false;
+	h->svPerkRatio = 0;
+	h->svPerkDetailsText[0] = 0;
+	svTextSet(h, h->svPerkTitle, svStr("mnuPerkReward"));
+	// The reward shards (their own controls: HUD/SurvivalRewards/Crystal's Crystalshard, every palette: the flash's and
+	// the dimensions')
+	h->svCrystalSet = h->env.dataSet("anim/HUD/SurvivalRewards/Crystal/Crystal.anm");
+	if (h->svCrystalSet) {
+		int rows = h->svCrystalSet->hdr->paletteRows > 0 ? h->svCrystalSet->hdr->paletteRows : 1;
+		for (int r = 0; r < rows; r++)
+			h->env.preload(h->svCrystalSet, r);
+		int a = animFind(h->svCrystalSet, "Crystalshard");
+		for (int i = 0; i < SURVIVAL_REWARD_SHARDS; i++) {
+			animatorInit(&h->svShard[i], h->svCrystalSet);
+			if (a >= 0)
+				animatorSetAnim(&h->svShard[i], a);
+		}
+	}
+	// (the counter's icon and the perk icon in every palette they're drawn in)
+	if (h->svShardsIcon >= 0 && s->c[h->svShardsIcon].set) {
+		const AnimSet* is = s->c[h->svShardsIcon].set;
+		for (int r = 0; r < (is->hdr->paletteRows > 0 ? is->hdr->paletteRows : 1); r++)
+			h->env.preload(is, r);
+	}
+	Gauge* sg = gaugeOf(h, h->svShardsGauge);
+	if (sg && sg->set)
+		for (int r = 0; r < (sg->set->hdr->paletteRows > 0 ? sg->set->hdr->paletteRows : 1); r++)
+			h->env.preload(sg->set, r);
+	// (the messages that fade, their outlines made now, behind the load: the dimension's name, crystal acquired,
+	// challenge level increased)
+	char id[48];
+	snprintf(id, sizeof(id), "mnuDimension%s",
+	         sm && sm->info && sm->info->currentDimension >= 0 ? sm->info->dims[sm->info->currentDimension].name : "");
+	svPrepareTitle(h, h->svDimension, svStr(id));
+	svPrepareTitle(h, h->svCrystal, NULL);
+	svPrepareTitle(h, h->svLevel, NULL);
+}
+
+// A palette row: AnimationTextureIDMax for -1
+static int svRow(const AnimSet* set, int row)
+{
+	if (row >= 0 || !set)
+		return row < 0 ? 0 : row;
+	return set->hdr->paletteRows > 0 ? set->hdr->paletteRows - 1 : 0;
+}
+
+// MenuTitleHeader.FadeIn / FadeOut (an alpha from its timer) and its Tick
+static void svTitleFade(Hud* h, int k, bool fadeIn)
+{
+	h->svTitle[k].duration = 0.5f;
+	h->svTitle[k].timer = 0.5f;
+	h->svTitle[k].dir = fadeIn ? 1 : -1;
+}
+
+static float svTitleAlpha(const Hud* h, int k)
+{
+	if (!h->svTitle[k].dir || !(h->svTitle[k].duration > 0))
+		return 1;
+	float v = h->svTitle[k].dir > 0 ? 1 - h->svTitle[k].timer / h->svTitle[k].duration
+	                                 : h->svTitle[k].timer / h->svTitle[k].duration;
+	return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+// A message shown or hidden, faded in or out as its flags change (Toggle...Message, Fade...Message)
+static void svMessage(Hud* h, int k, int ctl, bool shown, bool fadeIn, float dt)
+{
+	if (shown && !h->svTitle[k].shownWas) {
+		setVisible(h, ctl, true);
+		h->svTitle[k].dir = 0;
+		h->svTitle[k].timer = 0;
+		if (k == 0)
+			h->svDimensionTimer = 0;
+	} else if (!shown && h->svTitle[k].shownWas) {
+		setVisible(h, ctl, false);
+	}
+	if (fadeIn != h->svTitle[k].fadeWas && shown)
+		svTitleFade(h, k, fadeIn);
+	h->svTitle[k].shownWas = shown;
+	h->svTitle[k].fadeWas = fadeIn;
+	if (h->svTitle[k].timer > 0) {
+		h->svTitle[k].timer -= dt;
+		if (h->svTitle[k].timer <= 0) {
+			if (h->svTitle[k].dir < 0)
+				setVisible(h, ctl, false);
+			h->svTitle[k].dir = 0;
+		}
+	}
+}
+
+void hudSurvivalTick(Hud* h, Survival* sm, float dt)
+{
+	if (!h || !h->ok || !h->env.survival || h->svGroup < 0)
+		return;
+	CtlSet* s = &h->hud;
+	SurvivalHud* sh = &sm->hud;
+	// ToggleSurvivalInfo: the counter (its icon and gauge in the dimension's crystal palette), the perk's
+	setVisible(h, h->svShards, sh->showShards && !sh->hidden);
+	int crystal = survivalCrystalPalette(sm->info);
+	Gauge* sg = gaugeOf(h, h->svShardsGauge);
+	if (sg) {
+		sg->barPalette = crystal;
+		float ratio = sh->countMax > 0 ? (float)sh->countShown / (float)sh->countMax : 0;
+		if (ratio != sg->target)
+			gaugeSetRatio(sg, ratio, 0);
+		sg->bgVisible = sg->barVisible = true;
+	}
+	if (h->svShardsCount >= 0)
+		snprintf(s->c[h->svShardsCount].text, sizeof(s->c[0].text), "%d/%d", sh->countShown, sh->countMax);
+	if (h->svShardsLeft >= 0) // (SetCrystalShardsCount: the counter's left side's group where survival.c put it)
+		moveControl(s, h->svShardsLeft, sh->leftSideX - s->c[h->svShardsLeft].x, 0);
+	if (h->svShardsIcon >= 0) {
+		HudCtl* ic = &s->c[h->svShardsIcon];
+		ic->visible = sh->shardsIconVisible;
+		ic->x = sh->shardsIcon.x;
+		ic->y = sh->shardsIcon.y;
+		ic->palette = svRow(ic->set, sh->shardsIconPalette);
+		if (sh->crystalAcquired != h->svCrystalWasAcquired) { // (SetCrystalAcquired)
+			const char* n = sm->info->currentDimension >= 0 ? sm->info->dims[sm->info->currentDimension].name : "";
+			const char* a = !sh->crystalAcquired ? "Crystalshard" : !strcmp(n, "Future") ? "Crystalfuture"
+			              : !strcmp(n, "Usagi") ? "Crystaledo" : !strcmp(n, "Gaming") ? "Crystalgaming"
+			              : !strcmp(n, "Comics") ? "Crystalcomic" : !strcmp(n, "Aftermath") ? "Crystalaftermath"
+			              : "Crystalprehistoric";
+			setAnim(ic, a);
+			h->svCrystalWasAcquired = sh->crystalAcquired;
+		}
+	}
+	// The perk's gauge and icon (SetPerk, HidePerk, UnsetPerk)
+	setVisible(h, h->svPerkGroup, sh->showPerk && sh->perkVisible && !sh->hidden);
+	Gauge* pg = gaugeOf(h, h->svPerkGauge);
+	if (sh->perkVisible && (!h->svPerkWasVisible || sh->perkRatio != h->svPerkRatio || sh->perk != h->svPerkIconPerk)) {
+		if (h->svPerkIcon >= 0 && sh->perk >= 3 && sh->perk < 11) {
+			char a[24];
+			snprintf(a, sizeof(a), "Perk%s", kSvPerkNames[sh->perk - 3]);
+			for (char* q = a + 4; *q; q++)
+				*q = (char)tolower((unsigned char)*q);
+			setAnim(&s->c[h->svPerkIcon], a);
+		}
+		if (pg) {
+			gaugeSetRatio(pg, sh->perkRatioFrom, 0);
+			gaugeSetRatio(pg, sh->perkRatio, 0.25f);
+		}
+		h->svPerkIconPerk = sh->perk;
+		h->svPerkRatio = sh->perkRatio;
+	} else if (!sh->perkVisible && h->svPerkWasVisible && pg && sh->perkRatio == 0) {
+		gaugeSetRatio(pg, 0, 0);
+	}
+	h->svPerkWasVisible = sh->perkVisible;
+	// The messages
+	setVisible(h, h->svGo, sh->goMessage);
+	setVisible(h, h->svAwesome, sh->awesomeMessage);
+	if (sh->dimensionMessage && !h->svTitle[0].shownWas && h->svDimension >= 0 && sm->info->currentDimension >= 0) {
+		char id[48];
+		snprintf(id, sizeof(id), "mnuDimension%s", sm->info->dims[sm->info->currentDimension].name);
+		svTextSet(h, h->svDimension, svStr(id));
+	}
+	svMessage(h, 0, h->svDimension, sh->dimensionMessage, sh->dimensionNameFadeIn, dt);
+	svMessage(h, 1, h->svCrystal, sh->crystalAcquiredMessage, sh->crystalAcquiredFadeIn, dt);
+	svMessage(h, 2, h->svLevel, sh->levelIncreasedMessage, sh->levelIncreasedFadeIn, dt);
+	if (h->svDimension >= 0 && s->c[h->svDimension].visible) { // (TickDimensionName: it settles 8 px up)
+		h->svDimensionTimer += dt;
+		float t = h->svDimensionTimer / 0.3f;
+		t = t < 0 ? 0 : t > 1 ? 1 : t;
+		s->c[h->svDimension].y = h->svDimensionY0 + sineEaseInOut(1 - t) * 8.0f;
+	}
+	// The arena's modifier (ShowSurvivalArenaModifier: its name's background as wide as the name, centered)
+	if (sh->modifierShown != h->svModShown) {
+		h->svModShown = sh->modifierShown;
+		bool shown = sh->modifierShown > MODIFIER_NONE && sh->modifierShown < MODIFIER_COUNT;
+		setVisible(h, h->svModGroup, shown);
+		if (shown && h->svModName >= 0) {
+			char id[48];
+			snprintf(id, sizeof(id), "mnu%s", kSvModifierNames[sh->modifierShown - 1]);
+			svTextSet(h, h->svModName, svStr(id));
+			const GameFont* f = fontOf(h, s, h->svModName);
+			char upper[sizeof(s->c[0].text)];
+			snprintf(upper, sizeof(upper), "%s", s->c[h->svModName].text);
+			for (char* q = upper; *q; q++)
+				*q = (char)toupper((unsigned char)*q);
+			float w = f ? fontMeasureWidth(f, upper) : 0;
+			if (h->svModBG >= 0) {
+				HudCtl* bg = &s->c[h->svModBG];
+				bg->repeatX = w + 2;
+				placeControl(s, h->svModBG, (float)(int)(((float)HUD_W - bg->repeatX) / 2), bg->y);
+				float lw = (float)tipWidth(h, h->svModBGLeft);
+				if (h->svModBGLeft >= 0)
+					placeControl(s, h->svModBGLeft, bg->x - lw, s->c[h->svModBGLeft].y);
+				if (h->svModBGRight >= 0)
+					placeControl(s, h->svModBGRight, bg->x + bg->repeatX, s->c[h->svModBGRight].y);
+				if (h->svModWarnLeft >= 0) {
+					placeControl(s, h->svModWarnLeft, s->c[h->svModBGLeft].x - 10, s->c[h->svModWarnLeft].y);
+					animatorReplay(&s->c[h->svModWarnLeft].anim);
+				}
+				if (h->svModWarnRight >= 0) {
+					placeControl(s, h->svModWarnRight, s->c[h->svModBGRight].x + 14, s->c[h->svModWarnRight].y);
+					animatorReplay(&s->c[h->svModWarnRight].anim);
+				}
+			}
+		}
+	}
+	// The dimension control panel's labels (ToggleDimensionalPortals: each frame as wide as its text)
+	bool portals = sh->dimensionalPortals;
+	setVisible(h, h->svReturnHome, portals);
+	setVisible(h, h->svReturnHomeText, portals);
+	setVisible(h, h->svTravelDeeper, portals);
+	setVisible(h, h->svTravelDeeperText, portals);
+	// The perk's popup (ShowSurvivalPerk, TickSurvivalPerk: in from 8 px down, faded in and out)
+	bool popup = sh->perkTimer > 0;
+	if (popup && !h->svPerkPopupWas && sh->perkPopup >= 3 && sh->perkPopup < 11) {
+		const char* name = kSvPerkNames[sh->perkPopup - 3];
+		char id[48];
+		snprintf(id, sizeof(id), "mnuPerk%s", name);
+		svTextSet(h, h->svPerkDesc, svStr(id));
+		snprintf(id, sizeof(id), "mnuPerk%sDesc", name);
+		const char* fmt = svStr(id);
+		char num[16];
+		snprintf(num, sizeof(num), "%d", (int)sm->data->perkDurations[sh->perkPopup - 3].v);
+		// (string.Format's {0}: the perk's duration)
+		char* o = h->svPerkDetailsText;
+		size_t left = sizeof(h->svPerkDetailsText) - 1;
+		for (const char* q = fmt; *q && left > 0; q++) {
+			if (!strncmp(q, "{0}", 3)) {
+				size_t n = strlen(num) < left ? strlen(num) : left;
+				memcpy(o, num, n);
+				o += n;
+				left -= n;
+				q += 2;
+			} else {
+				*o++ = *q;
+				left--;
+			}
+		}
+		*o = 0;
+	}
+	h->svPerkPopupWas = popup;
+	setVisible(h, h->svPerkStripe, popup);
+	if (popup) {
+		float t = sh->perkAnimateTimer / 0.3f;
+		t = t < 0 ? 0 : t > 1 ? 1 : t;
+		float dy = sineEaseInOut(1 - t) * 8.0f;
+		float a = clamp01(sh->perkAnimateTimer / 0.24f) * clamp01(sh->perkTimer / 0.16f);
+		if (h->svPerkStripe >= 0) {
+			s->c[h->svPerkStripe].y = h->svPerkStripeY0 + dy;
+			s->c[h->svPerkStripe].animColor = withAlpha(kWhite, a);
+		}
+		const int texts[3] = { h->svPerkTitle, h->svPerkDesc, h->svPerkDetails };
+		const float y0[3] = { h->svPerkTitleY0, h->svPerkDescY0, h->svPerkDetailsY0 };
+		for (int k = 0; k < 3; k++)
+			if (texts[k] >= 0) {
+				s->c[texts[k]].y = y0[k] + dy;
+				s->c[texts[k]].color = withAlpha(menuColor(data(s, texts[k])->textColor), a);
+				s->c[texts[k]].outline = withAlpha(menuColor(data(s, texts[k])->outlineColor), a);
+			}
+	}
+	// The reward shards: their animation (the white flash's row first, then the dimension's)
+	for (int i = 0; i < SURVIVAL_REWARD_SHARDS; i++)
+		if (sh->shards[i].visible && h->svCrystalSet)
+			animatorTick(&h->svShard[i], dt);
+	// The survival controls' animations and gauges (GameMenu.Tick: the shown ones; the panel's tick did the rest only
+	// while the panel's up)
+	const int groups[2] = { h->svGroup, h->svPerkStripe };
+	for (int gi = 0; gi < 2; gi++) {
+		int top = groups[gi];
+		if (top < 0 || !s->c[top].visible)
+			continue;
+		for (int i = top; i < s->count; i++) {
+			if (i != top && !menuIsInside(&s->menu, i, top))
+				continue;
+			bool shown = true;
+			for (int k = i; k >= 0 && k != top; k = s->menu.controls[k].parent)
+				if (!s->c[k].visible)
+					shown = false;
+			if (!shown || h->panelState == 4)
+				continue; // (the panel's tick ticks the HUD's shown controls once it's up)
+			if (s->c[i].set)
+				animatorTick(&s->c[i].anim, dt);
+			if (s->c[i].gauge >= 0)
+				gaugeTick(&h->gauges[s->c[i].gauge], dt);
+		}
+	}
+}
+
+// The portals' labels' window (Menu/Window/WindowNinePatch, StretchMiddle): `m` px corners over (x, y, w, hh)
+static void svWindowPart(const Hud* h, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh)
+{
+	if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0)
+		return;
+	const C3D_Tex* t = &h->svWindow.tex;
+	Tex3DS_SubTexture sub = {
+		.width = (u16)sw, .height = (u16)sh,
+		.left = sx / t->width, .right = (sx + sw) / t->width,
+		.top = 1.0f - sy / t->height, .bottom = 1.0f - (sy + sh) / t->height,
+	};
+	C2D_Image img = { (C3D_Tex*)t, &sub };
+	C2D_DrawImageAt(img, floorf(dx), floorf(dy), DEPTH, NULL, dw / sw, dh / sh);
+}
+
+static void svNinePatch(const Hud* h, float m, float x, float y, float w, float hh)
+{
+	float tw = (float)h->svWindow.w - 2 * m, th = (float)h->svWindow.h - 2 * m, cw = w - 2 * m, ch = hh - 2 * m;
+	float sx[3] = { 0, m, m + tw }, sw[3] = { m, tw, m }, dx[3] = { x, x + m, x + m + cw }, dw[3] = { m, cw, m };
+	float sy[3] = { 0, m, m + th }, sh[3] = { m, th, m }, dy[3] = { y, y + m, y + m + ch }, dh[3] = { m, ch, m };
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			svWindowPart(h, sx[c], sy[r], sw[c], sh[r], dx[c], dy[r], dw[c], dh[r]);
+}
+
+// A shard or the spinning icon on the 3DS screen: where the arena is ((wx, wy): the camera frame's top left there) as
+// it leaves its portal, where the counter is ((ex, ey): the bottom right corner's) as it comes in
+static void svBlend(float x, float y, float homeX, float homeY, float wx, float wy, float ex, float ey, float* ox,
+                    float* oy)
+{
+	float d = sqrtf((x - homeX) * (x - homeX) + (y - homeY) * (y - homeY));
+	float t = 1 - d / 200.0f;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	*ox = wx + (ex - wx) * t;
+	*oy = wy + (ey - wy) * t;
+}
+
+// The survival HUD on the 3DS screen: the counter and its icon at the bottom right corner, the perk's gauge at the
+// bottom left, the boss bars (hudDraw's), the messages and popups centered on the game screen, the portals' labels
+// and the flying shards where the arena is
+// One of the survival messages (MenuTitleHeaders: their fades' alpha): Go, Awesome, the dimension's name, crystal
+// acquired, challenge level increased
+static void svDrawTitle(Hud* h, int k, float cx, float cy)
+{
+	const CtlSet* s = &h->hud;
+	const int titles[5] = { h->svGo, h->svAwesome, h->svDimension, h->svCrystal, h->svLevel };
+	int i = titles[k];
+	if (i < 0 || !s->c[i].visible)
+		return;
+	float a = k >= 2 ? svTitleAlpha(h, k - 2) : 1;
+	const MenuControlData* d = data(s, i);
+	const GameFont* f = fontOf(h, s, i);
+	if (!f || !s->c[i].text[0] || a <= 0)
+		return;
+	char title[sizeof(s->c[0].text)];
+	snprintf(title, sizeof(title), "%s", s->c[i].text);
+	for (char* p = title; *p; p++)
+		*p = (char)toupper((unsigned char)*p);
+	menuDrawTitle(f, title, cx + s->c[i].x, cy + s->c[i].y, d->alignment, s->c[i].scale,
+	              withAlpha(menuColor(d->textColor), a), withAlpha(menuColor(d->textColor2), a),
+	              withAlpha(menuColor(d->innerOutlineColor), a), withAlpha(menuColor(d->outerOutlineColor), a));
+}
+
+void hudSurvivalDrawOverFade(Hud* h, const Survival* sm)
+{
+	if (!h || !h->ok || !h->env.survival || h->svGroup < 0 || sm->hud.hidden)
+		return;
+	const float cx = (float)(SCREEN_W - HUD_W) / 2, cy = (float)(SCREEN_H - HUD_H) / 2;
+	svDrawTitle(h, 3, cx, cy); // (crystal acquired)
+	svDrawTitle(h, 4, cx, cy); // (challenge level increased)
+}
+
+void hudSurvivalDraw(Hud* h, const Survival* sm, float ox, float oy)
+{
+	if (!h || !h->ok || !h->env.survival || h->svGroup < 0 || sm->hud.hidden)
+		return;
+	const CtlSet* s = &h->hud;
+	const SurvivalHud* sh = &sm->hud;
+	const float ex = (float)(SCREEN_W - HUD_W), ey = (float)(SCREEN_H - HUD_H); // (the bottom right corner's)
+	const float cx = ex / 2, cy = ey / 2;                                         // (the game screen centered)
+	// The counter (its icon drawn on its own: it flies about in the crystal spin)
+	if (h->svShards >= 0 && s->c[h->svShards].visible) {
+		HudCtl* ic = h->svShardsIcon >= 0 ? (HudCtl*)&s->c[h->svShardsIcon] : NULL;
+		bool iconShown = ic && ic->visible;
+		if (ic)
+			ic->visible = false;
+		drawControl(h, s, h->svShards, ex, ey);
+		if (ic)
+			ic->visible = iconShown;
+		if (iconShown && ic->set) {
+			float bx = ex, by = ey;
+			if (sh->spinActive)
+				svBlend(ic->x, ic->y, sm->data->hudShardsIcon[0], sm->data->hudShardsIcon[1], ox, oy, ex, ey, &bx, &by);
+			drawAnimated(h, ic, bx + ic->x, by + ic->y);
+		}
+	}
+	if (h->svPerkGroup >= 0 && s->c[h->svPerkGroup].visible)
+		drawControl(h, s, h->svPerkGroup, 0, ey);
+	if (h->svModGroup >= 0 && s->c[h->svModGroup].visible)
+		drawControl(h, s, h->svModGroup, cx, ey);
+	// The messages (MenuTitleHeaders: their fades' alpha) and the perk's popup, on the centered game screen
+	for (int k = 0; k < 5; k++)
+		svDrawTitle(h, k, cx, cy);
+	if (h->svPerkStripe >= 0 && s->c[h->svPerkStripe].visible) {
+		HudCtl* det = h->svPerkDetails >= 0 ? (HudCtl*)&s->c[h->svPerkDetails] : NULL;
+		bool detShown = det && det->visible;
+		if (det)
+			det->visible = false; // (the details: a dialog's lines, drawn below)
+		drawControl(h, s, h->svPerkStripe, cx, cy);
+		if (det)
+			det->visible = detShown;
+		if (detShown)
+			drawDetailsDialog(h, s, h->svPerkDetails, h->svPerkDetailsText, cx, cy);
+	}
+	// The dimension control panel's labels over its portals (the arena's place on the 3DS screen), each in a window
+	// as wide as its text
+	const int labels[2][2] = { { h->svReturnHome, h->svReturnHomeText }, { h->svTravelDeeper, h->svTravelDeeperText } };
+	for (int k = 0; k < 2; k++) {
+		int frame = labels[k][0], text = labels[k][1];
+		if (frame < 0 || text < 0 || !s->c[frame].visible)
+			continue;
+		const GameFont* f = fontOf(h, s, text);
+		char upper[sizeof(s->c[0].text)];
+		snprintf(upper, sizeof(upper), "%s", s->c[text].text);
+		for (char* p = upper; *p; p++)
+			*p = (char)toupper((unsigned char)*p);
+		float w = (f ? (float)(int)fontMeasureWidth(f, upper) : 0) + 16;
+		float fx = s->c[text].x - w * 0.5f, fy = s->c[frame].y, fh = (float)data(s, frame)->box[3];
+		if (h->svWindow.ok)
+			svNinePatch(h, 8, ox + fx, oy + fy, w, fh > 0 ? fh : 22);
+		drawControl(h, s, text, ox, oy);
+	}
+	// The crystal shards flying in (their own controls: in the flash's row, then the dimension's)
+	for (int i = 0; i < SURVIVAL_REWARD_SHARDS && h->svCrystalSet; i++) {
+		if (!sh->shards[i].visible)
+			continue;
+		const AnimSet* sheet = h->env.sheetSet(h->svCrystalSet, svRow(h->svCrystalSet, sh->shards[i].palette));
+		float bx, by;
+		svBlend(sh->shards[i].x, sh->shards[i].y, sh->shardsIcon.x, sh->shardsIcon.y, ox, oy, ex, ey, &bx, &by);
+		if (sheet)
+			animDrawFrame(sheet, 0, animatorFrame(&h->svShard[i]), floorf(bx + sh->shards[i].x), floorf(by + sh->shards[i].y),
+			              DEPTH, false);
+	}
+	// ...and their arrivals' sparkles (FX\Revive's)
+	for (int i = 0; i < SURVIVAL_REWARD_SHARDS && sh->reviveSet; i++) {
+		if (!sh->shards[i].vfxVisible)
+			continue;
+		const AnimSet* sheet = h->env.sheetSet(sh->reviveSet, 0);
+		if (sheet)
+			animDrawFrame(sheet, 0, animatorFrame(&sh->shards[i].vfx), floorf(ex + sh->shards[i].vfxX),
+			              floorf(ey + sh->shards[i].vfxY), DEPTH, false);
+	}
+}
+
+// The game over's portal collapse (SurvivalPortalCollapseGroup: the HUD menu's last control, so over all of it, the
+// panels and boss bars too; its black hole ends over the whole screen and stays there through the context's fade)
+void hudSurvivalDrawCollapse(Hud* h, const Survival* sm)
+{
+	if (!h || !h->ok || !h->env.survival || h->svGroup < 0 || sm->hud.hidden || !sm->hud.collapseActive)
+		return;
+	const CtlSet* s = &h->hud;
+	const SurvivalHud* sh = &sm->hud;
+	const float cx = (float)(SCREEN_W - HUD_W) / 2, cy = (float)(SCREEN_H - HUD_H) / 2; // (the game screen centered)
+	const Animator* parts[2] = { &sh->collapseHole, &sh->collapseOverlay };
+	const int ctls[2] = { h->svCollapseHole, h->svCollapseOverlay };
+	for (int k = 0; k < 2; k++) {
+		if (!parts[k]->set || !parts[k]->visible || ctls[k] < 0)
+			continue;
+		const MenuControlExt* e = ext(s, ctls[k]);
+		const AnimSet* sheet = h->env.sheetSet(parts[k]->set, e ? e->palette : 0);
+		if (sheet) // (its RenderOffset: the camera's shake)
+			animDrawFrame(sheet, 0, animatorFrame(parts[k]), floorf(cx + s->c[ctls[k]].x - sm->s->shakeOffsetX),
+			              floorf(cy + s->c[ctls[k]].y - sm->s->shakeOffsetY), DEPTH, false);
+	}
+}
+
+
+===== SOURCE egr-stage/source/hud.h BYTE 0 =====
+// The game's HUD (MainHUD and what it shows), for the one player: the player's panel (CharacterSelectionPanel in
+// the game's mode: portrait, score, lives, health, ninja power and hits), the boss bars, the go arrow, and what
+// the player shows over itself (Player.RenderOverlay: the spawn ID bubble, the 1-UP, the score popups, and the grab
+// reaction's and special attack reminder's prompts). Laid out from the game's menus (tools/pack_menu.py).
+#pragma once
+#include <stdbool.h>
+
+#include "animdata.h"
+#include "camera.h"
+#include "font.h"
+#include "menu.h"
+#include "scene.h"
+
+struct Player;
+
+typedef struct {
+	const AnimSet* (*dataSet)(const char* path);                  // an animation set's data (NULL if none)
+	const AnimSet* (*sheetSet)(const AnimSet* data, int palette); // ...drawable with that palette row
+	const GameFont* (*font)(const char* name);
+	void (*preload)(const AnimSet* data, int palette);            // ...every sheet of it loaded now
+	bool story;                                                   // GameInfo.GameMode: Story (its popups)
+	bool survival;                                                // ...Survival (its HUD, its boss bars)
+} HudEnv;
+
+typedef struct Hud Hud;
+
+// Loads the HUD's menus (once); NULL if they're missing.
+Hud* hudCreate(const HudEnv* env);
+void hudDestroy(Hud* h);
+// MainHUD.Reset and the panel's StateReady, at a level's start: everything as the menus have it, the panel for
+// the player's character, the boss bars hidden.
+void hudStart(Hud* h, Scene* s, struct Player* pl);
+// MainHUD.Tick (unpaused): the panel, the go arrow (not while `busy`: the completion screen), the boss bars; story
+// mode's popups (the challenges' reminder half a second into the stage, out of a cutscene).
+void hudTick(Hud* h, Scene* s, struct Player* pl, const StageCamera* cam, bool busy, float dt);
+// The next room (its scene's own MainHUD, Reset with the stage's start and given focus now): story mode's popups
+// gone, the challenges' reminder to come again, no boss bars (the last room's bosses' gone with it).
+void hudRoomChanged(Hud* h);
+// The HUD screen's parts, each kept to its 3DS screen edge (the game's 480x270 screen's are its own): the panel at
+// the top left, the go arrow at the top right, the boss bars along the bottom, centered.
+void hudDraw(Hud* h, Scene* s, struct Player* pl);
+// The HUD menu's controls after its RadicalMode group (the balloon minigame's title): drawn after hudDraw and the
+// player's radical mode group (game.c's).
+void hudDrawTop(Hud* h);
+// Player.RenderOverlay, over the player in the stage ((drawX, drawY): the view's top left in the world).
+void hudDrawOverlay(Hud* h, Scene* s, struct Player* pl, float drawX, float drawY);
+// ButtonRender's flash: a button just pressed (the 3DS A, the backflip's, X, the special's, or L, the taunt's) shows
+// its pressed look for a moment wherever a prompt shows it.
+void hudButtonsPressed(Hud* h, bool a, bool x, bool l);
+// Story mode (MainHUD on message 30): a challenge completed or failed, its text, shown at the screen's bottom left
+// (queued behind one showing)
+void hudChallengeUpdate(Hud* h, bool completed, const char* text);
+// Story mode (MainHUD on message 34): a power level up's reward (its description and details, either may be empty),
+// with the character's portrait (its LevelComplete set, palette row), queued behind one showing
+// The options' Force classic palette (SettingsSaveGame.StaticForceClassicPalette): the power level popup's portrait in
+// the classic row (1)
+extern bool gForceClassicPalette;
+void hudPowerLevelUp(Hud* h, const char* character, int palette, const char* description, const char* details);
+// Story mode: that portrait loaded now, so a power level up reads nothing from the SD card
+void hudPreloadPowerLevelUp(Hud* h, const char* character, int palette);
+// MainHUD.CanShowCompletionHUD's _powerLevelUpStripe.Visible as the HUD's tick of dt will leave it (the game checks
+// before that tick, the engine after its TickPowerLevelUp): a popup showing still, or the next queued one shown
+bool hudPowerLevelUpShownAfter(const Hud* h, float dt);
+// MainHUD.Tick while the game's paused (pausedState: the pause menu's Paused state, not the options, the move list or
+// the popup): story mode's popups go on, a challenge's cut to its last half second each time Paused is entered
+void hudPausedTick(Hud* h, bool pausedState, float dt);
+// The How To Play's panels (CharacterSelectionContainer in the game's mode, SetupHowToPlay): a player's panel alone.
+// hudPanelStart sets it up for the player (its panel ready once the player's in the scene), hudPanelTick ticks it at
+// (x, y) on the game's 480x270 screen, hudPanelDraw draws it with that screen's top left at (ox, oy) on the 3DS's
+// (nothing before it's ready); RequestSkipStatUpdateAnimations: its counts and bars as they are at its next tick.
+void hudPanelStart(Hud* h, struct Player* pl);
+void hudPanelSkipStatAnimations(Hud* h);
+void hudPanelTick(Hud* h, struct Player* pl, float x, float y, float dt);
+void hudPanelDraw(Hud* h, float ox, float oy);
+// playerNumber is the stable local seat (1–4), not an authored cast index.
+void hudSetLocalPlayer(Hud* h, unsigned playerNumber);
+void hudDrawLocalReconnect(const Hud* h);
+void hudPartyOverlayTick(Hud* h, struct Player* pl, float dt);
+// GetCharacterPanelZone: its character panel's frame, on the game's screen
+bool hudPanelZone(const Hud* h, float* x, float* y, float* w, float* hh);
+
+// MainHUD's survival part (HudEnv.survival), what the dimension's manager (survival.c's SurvivalHud) has it show: the
+// crystal shards' counter and the perk's gauge, the messages, the arena modifier, the dimension control panel's
+// labels, the perk's popup, the crystal rewards flying in, the portal collapse. hudSurvivalStart at each dimension's
+// start (its manager's Init), hudSurvivalTick after the manager's frame, hudSurvivalDraw over the game ((ox, oy): the
+// camera frame's top left on the 3DS screen, for what's over the arena).
+struct Survival;
+void hudSurvivalStart(Hud* h, struct Survival* sm);
+void hudSurvivalTick(Hud* h, struct Survival* sm, float dt);
+void hudSurvivalDraw(Hud* h, const struct Survival* sm, float ox, float oy);
+// The game over's portal collapse: over the rest of the HUD (the panel and boss bars too), so drawn after hudDraw
+void hudSurvivalDrawCollapse(Hud* h, const struct Survival* sm);
+// MainHUD.RenderOverFade: the crystal acquired and challenge level increased messages again, over the context's fade
+void hudSurvivalDrawOverFade(Hud* h, const struct Survival* sm);
+
+
+===== SOURCE egr-stage/source/main.c BYTE 0 =====
+// TMN3DS: Shredder's Revenge engine reimplementation for the New Nintendo 3DS.
+// For now the app is a menu of a movement test and debug viewers for the converted game data.
+#include <3ds.h>
+#include <citro2d.h>
+#include <malloc.h>
+#include <stdio.h>
+
+#include "achievements.h"
+#include "audio.h"
+#include "crash.h"
+#include "data.h"
+#include "frontend.h"
+#include "pal.h"
+#include "save.h"
+#include "saveicon.h"
+#include "stage.h"
+#include "story.h"
+#include "viewers.h"
+
+// Memory split: libctru's default caps the linear heap (where textures live) at 32 MB, too little for a
+// stage's sheets plus a character's. Fixing the regular heap's size instead hands everything else to the
+// linear heap. The regular heap holds file data (the stage files, their heightmaps kept as strips: well under 1 MB) and
+// the animation sets' data. An app given less memory (an Old 3DS: 80 MB at most, a New 3DS 124) gets SMALL_HEAP_SIZE.
+#define HEAP_SIZE       (16 * 1024 * 1024)
+// (every stage of every character loaded in turn, 2026-10-27: 8.8 MB in use at most, the heap 11.1 MB at its biggest)
+#define SMALL_HEAP_SIZE (12 * 1024 * 1024)
+#define BIG_MEMORY      (100 * 1024 * 1024)
+
+/* Original Xbox: nxdk owns the process heap. */
+static void printMenu(void)
+{
+	consoleClear();
+	printf("TMN3DS\n\n");
+	printf("  A      Play (title screen)\n");
+	printf("  X      Stage viewer\n");
+	printf("  B      Animation viewer\n");
+	printf("  START  Exit\n\n");
+	printf("Data is read from\n" TMN_DATA_ROOT "\n\n");
+	dataPrintMemoryFree();
+	printf("\n");
+}
+
+// The title screen and the game from it, over and over (the game over or the credits: the title screen again); false
+// when the main menu's Exit was picked (the app closes)
+static bool play(C3D_RenderTarget* top)
+{
+	FrontendChoice choice = { 0 };
+	while (frontendRun(top, &choice)) {
+		if (choice.howToPlay) { // (the How To Play's context, then the character select's, or the main menu's)
+			if (!gameHowToPlay(top, choice.difficulty, choice.story))
+				break;
+			if (choice.howToPlayToMenu)
+				choice.mainMenu = true;
+			else
+				choice.characterSelect = true;
+			continue;
+		}
+		if (choice.survival) { // (the run, its results; then the character select again, or the main menu)
+			GameSurvival run = { .skipToLevel = choice.skipToLevel };
+			if (!gameSurvival(top, choice.animProject, choice.palette, &run))
+				break;
+			if (run.ended == SURVIVAL_END_TRY_AGAIN)
+				choice.characterSelect = true;
+			else if (run.ended != SURVIVAL_END_TITLE) // (Quit Run: the title)
+				choice.mainMenu = true;
+			continue;
+		}
+		if (choice.story ? !storyRun(top, &choice)
+		                 : !gameRunParty(top, choice.animProject, choice.palette, choice.difficulty, NULL, &choice.localParty))
+			break;
+	}
+	return !choice.exitGame;
+}
+
+int main(void)
+{
+	// New 3DS: run at 804 MHz with the L2 cache (homebrew otherwise gets the old model's 268 MHz). No effect on an
+	// old 3DS.
+	osSetSpeedupEnable(true);
+	crashCatch("main"); // (a crash's report in crash.txt)
+#ifdef PERF_LOG
+	mallopt(M_TRIM_THRESHOLD, 0x7FFFFFFF); // (the heap never given back: the playtest log's report shows its peak)
+#endif
+	gfxInitDefault();
+	// (with the stereoscopic 3D built in, twice the defaults: a stage's frame in 3D is drawn once for each eye, in one
+	// frame)
+	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * (STEREO_3D_ON ? 2 : 1));
+	C2D_Init(C2D_DEFAULT_MAX_OBJECTS * (STEREO_3D_ON ? 2 : 1));
+	C2D_Prepare();
+	palInit(); // (the index sheets' palettes: measured on this GPU)
+	consoleInit(GFX_BOTTOM, NULL);
+	C3D_RenderTarget* top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+	saveIconInit(top); // (ContextManager.Init's SavingHUD)
+
+	frontendLoadSettings(); // (the options' volumes and shaking, as last saved)
+#ifdef SURVIVAL_TEST
+	audioSetVolumes(0, 0, 0, 0); // (the self-running test: silent)
+#endif
+	achievementsBind(saveGet()); // (AchievementManager.Init: the achievements and stats in the save)
+	// (the logos and the opening video, then straight into the title screen: frontendRun's first time; leaving it shows
+	// this menu)
+	bool closing = !play(top);
+	if (!closing)
+		printMenu();
+	while (!closing && aptMainLoop()) {
+		hidScanInput();
+		u32 down = hidKeysDown();
+		if (down & KEY_START)
+			break;
+		if (down & (KEY_A | KEY_B | KEY_X)) {
+			if (down & KEY_A) {
+				if (!play(top))
+					break;
+			} else if (down & KEY_X)
+				stageViewerRun(top);
+			else
+				animViewerRun(top);
+			printMenu();
+		}
+
+		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+		C3D_FrameEnd(0);
+	}
+
+	C2D_Fini();
+	C3D_Fini();
+	gfxExit();
+	return 0;
+}
+
+
+===== SOURCE egr-stage/source/particles.c BYTE 0 =====
+#include <stdio.h>
+#include <stdlib.h>
+#include "particles.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fx.h"
+
+enum { STATE_START, STATE_IDLE, STATE_END };
+
+#define BLINK_NEAR_DEATH_INTERVAL 0.06f
+#define BLINK_NEAR_DEATH_DURATION 0.42f
+#define PI_D 3.14159265358979323846
+#define PI_F ((float)PI_D)
+
+// ---- Math (ParisMath, AnglePair, Vector3) ----
+
+static float degToRad(float d) { return PI_F / 180.0f * d; }
+static AnglePair apRad(AnglePair a) { return (AnglePair){ degToRad(a.direction), degToRad(a.tilt) }; }
+static AnglePair apAdd(AnglePair a, AnglePair b) { return (AnglePair){ a.direction + b.direction, a.tilt + b.tilt }; }
+static AnglePair apScale(AnglePair a, float k) { return (AnglePair){ a.direction * k, a.tilt * k }; }
+static bool apIsZero(AnglePair a) { return a.direction == 0 && a.tilt == 0; }
+static Vec3 v3(const float f[3]) { return (Vec3){ f[0], f[1], f[2] }; }
+static Vec3 vAdd(Vec3 a, Vec3 b) { return (Vec3){ a.x + b.x, a.y + b.y, a.z + b.z }; }
+static Vec3 vSub(Vec3 a, Vec3 b) { return (Vec3){ a.x - b.x, a.y - b.y, a.z - b.z }; }
+static Vec3 vScale(Vec3 a, float k) { return (Vec3){ a.x * k, a.y * k, a.z * k }; }
+static Vec3 vMul(Vec3 a, Vec3 b) { return (Vec3){ a.x * b.x, a.y * b.y, a.z * b.z }; }
+static bool vIsZero(Vec3 a) { return a.x == 0 && a.y == 0 && a.z == 0; }
+static bool vEq(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+static Vec3 invertFacing(Vec3 v, bool facingRight) { return facingRight ? v : (Vec3){ -v.x, v.y, v.z }; }
+
+static float signOf(float v) { return (float)((v > 0) - (v < 0)); }
+
+// Vector3.ClampToAbsoluteMin
+static Vec3 clampToAbsoluteMin(Vec3 v, Vec3 min)
+{
+	if (fabsf(v.x) < fabsf(min.x))
+		v.x = fabsf(min.x) * signOf(v.x != 0 ? v.x : min.x);
+	if (fabsf(v.y) < fabsf(min.y))
+		v.y = fabsf(min.y) * signOf(v.y != 0 ? v.y : min.y);
+	if (fabsf(v.z) < fabsf(min.z))
+		v.z = fabsf(min.z) * signOf(v.z != 0 ? v.z : min.z);
+	return v;
+}
+
+// ParisMath.Vector3FromAnglePair
+static Vec3 vector3FromAnglePair(AnglePair a)
+{
+	float cx = (float)cos((double)a.direction), sy = (float)sin((double)a.direction);
+	if (fabsf(cx) < 1e-7f)
+		cx = 0;
+	if (fabsf(sy) < 1e-7f)
+		sy = 0;
+	double t = (double)a.tilt + PI_D / 2.0;
+	if (fabs(t) < 1.0000000116860974E-07)
+		t = 0;
+	float s = (float)sin(t), z = -(float)cos(t);
+	return (Vec3){ cx * s, sy * s, z };
+}
+
+// Vector3.GetAnglePair: (Vector2.Angle, ElevationAngle)
+static AnglePair getAnglePair(Vec3 v)
+{
+	float dir = (float)atan2((double)v.y, (double)v.x);
+	if (fabsf(dir - PI_F * 2.0f) < 1.401298464e-45f)
+		dir = 0;
+	if (dir < 0)
+		dir += PI_F * 2.0f;
+	float tilt = 0;
+	if (!vIsZero(v)) {
+		float len = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
+		float c = -v.z / len;
+		c = c < -1 ? -1 : c > 1 ? 1 : c;
+		tilt = (float)acos((double)c) - PI_F / 2.0f;
+		if (fabsf(tilt) < 1e-7f)
+			tilt = 0;
+	}
+	return (AnglePair){ dir, tilt };
+}
+
+// ParisMath.SnapAngleToQuarterTau
+static float snapAngleToQuarterTau(float r)
+{
+	float q = PI_F / 2.0f;
+	float n = fmodf(r, q);
+	return n < PI_F / 4.0f ? r - n : r + q - n;
+}
+
+static float rndF(Scene* s, const char* site, float a, float b) { return sceneRandomFloat(s, site, a, b); }
+static Vec3 rndV(Scene* s, const char* site, Vec3 a, Vec3 b)
+{
+	float x = rndF(s, site, a.x, b.x);
+	float y = rndF(s, site, a.y, b.y);
+	float z = rndF(s, site, a.z, b.z);
+	return (Vec3){ x, y, z };
+}
+static AnglePair rndAP(Scene* s, const char* site, AnglePair a, AnglePair b)
+{
+	float d = rndF(s, site, a.direction, b.direction);
+	float t = rndF(s, site, a.tilt, b.tilt);
+	return (AnglePair){ d, t };
+}
+
+// ---- Particle ----
+
+static const LvlParticleInstance* emitterInstanceAt(const ParticleSystem* sys, const ParticleEmitter* e, int i)
+{
+	return &sys->lib->particleInstances[e->pattern->firstParticleInstance + i];
+}
+
+static const AnimSet* patternSet(const ParticleSystem* sys, const LvlParticlePattern* pp)
+{
+	return sys->lib->patternSets[pp - sys->lib->particlePatterns];
+}
+
+Vec3 particlePosition(const ParticleSystem* sys, const Particle* pt)
+{
+	return vAdd(pt->instance->attachToSystem ? sys->position : pt->initialPosition, pt->offset);
+}
+
+static float updateSpeed(float dt, float speed, float accel, float maxSpeed)
+{
+	if (accel != 0) {
+		float a = speed < maxSpeed ? fabsf(accel) : -fabsf(accel);
+		speed += a * dt;
+		if ((a > 0 && speed > maxSpeed) || (a < 0 && speed < maxSpeed))
+			speed = maxSpeed;
+	} else {
+		speed = maxSpeed;
+	}
+	return speed;
+}
+
+static int animIndex(const AnimSet* set, const char* name) { return set && name[0] ? animFind(set, name) : -1; }
+
+static ParticleEmitter* spawnEmitter(ParticleSystem* sys, const LvlEmitterInstance* ei, Vec3 position);
+
+static void particleReset(ParticleSystem* sys, Particle* pt)
+{
+	Scene* s = sys->scene;
+	const LvlParticlePattern* pp = pt->pattern;
+	const LvlParticleInstance* in = pt->instance;
+	pt->active = true;
+	pt->shouldRelease = false;
+	pt->offset = pt->initialOffset;
+	pt->angle = pt->initialAngle;
+	if (in->targetEnabled)
+		pt->angle = getAnglePair(vSub(v3(in->targetOffset), pt->initialOffset));
+	pt->hasDir = false;
+	const AnimSet* set = patternSet(sys, pp);
+	if (set) {
+		// Init, Reset: a fresh animator on its first animation.
+		animatorInit(&pt->anim, set);
+	}
+	pt->speed = vScale(v3(pp->startSpeed), pt->speedRatio);
+	pt->maxSpeed = pp->enableMidSpeedAdjust ? v3(pp->midSpeed) : v3(pp->endSpeed);
+	pt->angularSpeed = apScale(apRad(pp->startAngularSpeed), pt->speedRatio);
+	pt->angularMaxSpeed = apRad(pp->enableMidSpeedAdjust ? pp->midAngularSpeed : pp->endAngularSpeed);
+	pt->reachedMidSpeed = !pp->enableMidSpeedAdjust;
+	pt->reachedEndSpeed = false;
+	pt->accel = v3(pp->startAccel);
+	pt->accelDelay = pp->startAccelDelay;
+	pt->angularAccel = apRad(pp->startAngularAccel);
+	pt->gravitySpeed = !vIsZero(v3(pp->gravityEndSpeed))
+		? rndV(s, "Particle.Reset", v3(pp->gravityStartSpeedMin), v3(pp->gravityStartSpeedMax))
+		: (Vec3){ 0, 0, 0 };
+	pt->bounceCount = 0;
+	pt->bounceLimit = sceneRandomInt(s, "Particle.Reset", in->bounceLimitMin, in->bounceLimitMax);
+	pt->rotation = degToRad(in->rotationAngle);
+	pt->animRotation = pp->rotationSnap90 ? snapAngleToQuarterTau(pt->rotation) : pt->rotation;
+	pt->animFlipX = (in->horizontalFlipped != 0) ^ pt->flipped;
+	pt->animFlipY = in->verticalFlipped != 0;
+	pt->audioEnabled = pp->audioMessageEnabled; // (sounds only from the patterns that allow them)
+	pt->anim.audible = &pt->audioEnabled;
+	pt->rotationDelay = pt->initialRotationDelay;
+	pt->state = pp->startAnimationEnabled ? STATE_START : STATE_IDLE;
+	if (set) {
+		int a = animIndex(set, pp->startAnimationEnabled ? pp->startAnimation : pp->idleAnimation);
+		if (a < 0)
+			a = 0; // (AnimationID.GetAnimID of a missing name)
+		if (pt->anim.anim == a)
+			animatorReplay(&pt->anim);
+		else
+			animatorSetAnim(&pt->anim, a);
+	}
+	pt->idleLoopCounter = 0;
+	pt->timeAlive = 0;
+	pt->timeLimit = in->timeLimitOverrideEnabled ? rndF(s, "Particle.Reset", in->timeLimitOverrideMin, in->timeLimitOverrideMax)
+	                                              : rndF(s, "Particle.Reset", pp->timeLimitMin, pp->timeLimitMax);
+	/* Original Particle.Reset after its actual random TimeLimit: foreach
+	 * source EmitterInstances with matching positive SpawnEmitterOnStartClusterID,
+	 * spawn at actual Particle.Position and retain ParentParticle. This is
+	 * reached only when an actual particle is emitted, never detached FX.Init. */
+	if(sys->marvelOriginalLifecycle&&sys->lib->sourceStartEmitterClusters){
+		int32_t cluster=sys->lib->sourceStartEmitterClusters[pp-sys->lib->particlePatterns];
+		if(cluster>0){
+			if(!pt->sourceSerial){sys->marvelSourceFault=true;return;}
+			for(int i=0;i<sys->project->emitterInstanceCount;i++){
+				const LvlEmitterInstance* ei=&sys->lib->emitterInstances[sys->project->firstEmitterInstance+i];
+				if(ei->clusterId!=cluster)continue;
+				ParticleEmitter* child=spawnEmitter(sys,ei,particlePosition(sys,pt));
+				if(!child){sys->marvelSourceFault=true;return;}
+				child->sourceParentSerial=pt->sourceSerial;
+			}
+		}
+	}
+	pt->deathBlinkTimer = 0;
+}
+
+static void particleTick(ParticleSystem* sys, Particle* pt, float dt)
+{
+	Scene* s = sys->scene;
+	const LvlParticlePattern* pp = pt->pattern;
+	const LvlParticleInstance* in = pt->instance;
+	Vec3 offset = pt->offset;
+	Vec3 position = particlePosition(sys, pt);
+	pt->timeAlive += dt;
+	if (pp->blinkNearDeath && pt->timeAlive >= pt->timeLimit - BLINK_NEAR_DEATH_DURATION)
+		pt->deathBlinkTimer += dt;
+	if (pt->timeAlive >= pt->timeLimit || in->disabled || pp->disabled)
+		pt->state = STATE_END;
+	pt->accelDelay -= dt;
+	if (pt->accelDelay <= 0) {
+		pt->speed.x = updateSpeed(dt, pt->speed.x, pt->accel.x * pt->speedRatio, pt->maxSpeed.x * pt->speedRatio);
+		pt->speed.y = updateSpeed(dt, pt->speed.y, pt->accel.y * pt->speedRatio, pt->maxSpeed.y * pt->speedRatio);
+		pt->speed.z = updateSpeed(dt, pt->speed.z, pt->accel.z * pt->speedRatio, pt->maxSpeed.z * pt->speedRatio);
+	}
+	pt->angularSpeed.direction = updateSpeed(dt, pt->angularSpeed.direction, pt->angularAccel.direction * pt->speedRatio,
+	                                         pt->angularMaxSpeed.direction * pt->speedRatio);
+	pt->angularSpeed.tilt = updateSpeed(dt, pt->angularSpeed.tilt, pt->angularAccel.tilt * pt->speedRatio,
+	                                    pt->angularMaxSpeed.tilt * pt->speedRatio);
+	Vec3 gravityEnd = v3(pp->gravityEndSpeed);
+	if (!vIsZero(gravityEnd)) {
+		pt->gravitySpeed.x = updateSpeed(dt, pt->gravitySpeed.x, pp->gravityAccel[0], gravityEnd.x);
+		pt->gravitySpeed.y = updateSpeed(dt, pt->gravitySpeed.y, pp->gravityAccel[1], gravityEnd.y);
+		pt->gravitySpeed.z = updateSpeed(dt, pt->gravitySpeed.z, pp->gravityAccel[2], gravityEnd.z);
+	}
+	// (The same angle, bit for bit, gives the same direction: its four double sines and cosines only when it turned.)
+	if (!pt->hasDir) {
+		pt->dir = vector3FromAnglePair(pt->angle);
+		pt->hasDir = true;
+	}
+	Vec3 dir = pt->dir;
+	AnglePair turned = apAdd(pt->angle, apScale(pt->angularSpeed, dt));
+	if (memcmp(&turned, &pt->angle, sizeof(turned)) != 0)
+		pt->hasDir = false;
+	pt->angle = turned;
+	pt->offset = vAdd(pt->offset, vScale(vAdd(vMul(invertFacing(pt->speed, !pt->flipped), dir), pt->gravitySpeed), dt));
+	pt->offset = vAdd(pt->offset, vScale(sys->passiveSpeed, dt));
+	Vec3 position2 = particlePosition(sys, pt);
+	if (in->bounceEnabled) {
+		float height = (float)physicsHeightAt(s->map, position2.x, position2.y, NULL);
+		float below = position2.z - height;
+		if (below <= 0) {
+			pt->offset.z -= below;
+			pt->bounceCount++;
+			float height2 = (float)physicsHeightAt(s->map, position.x, position.y, NULL);
+			if (height > height2) {
+				if (position.x != position2.x)
+					dir.x *= -1;
+				if (position.y != position2.y)
+					dir.y *= -1;
+				pt->angle = getAnglePair(dir);
+				pt->hasDir = false;
+				pt->offset = offset;
+			} else if (pt->bounceCount < pt->bounceLimit) {
+				float surface = rndF(s, "Particle.Tick", in->bounceSurfaceSpeedRatioMin, in->bounceSurfaceSpeedRatioMax);
+				float perpendicular = rndF(s, "Particle.Tick", in->bouncePerpendicularSpeedRatioMin, in->bouncePerpendicularSpeedRatioMax);
+				pt->speed = vMul(pt->speed, (Vec3){ surface, surface, -perpendicular });
+				pt->gravitySpeed.z *= -perpendicular;
+			}
+		}
+	}
+	if (pt->reachedMidSpeed) {
+		if (vEq(pt->speed, v3(pp->endSpeed)) && !pt->reachedEndSpeed) {
+			pt->reachedEndSpeed = true;
+			if (pp->disappearAtEndSpeed)
+				pt->state = STATE_END;
+		}
+	} else if (vEq(pt->speed, v3(pp->midSpeed))) {
+		pt->maxSpeed = v3(pp->endSpeed);
+		pt->accel = v3(pp->midAccel);
+		pt->angularMaxSpeed = apRad(pp->endAngularSpeed);
+		pt->angularSpeed = apRad(pp->midAngularSpeed);
+		pt->angularAccel = apRad(pp->midAngularAccel);
+		pt->reachedMidSpeed = true;
+	}
+	if (pp->rotationSpeed > 0) {
+		pt->rotationDelay -= dt;
+		if (pt->rotationDelay <= 0) {
+			pt->rotation += dt * degToRad(pp->rotationSpeed) * (in->rotationClockwise ? 1.0f : -1.0f);
+			pt->animRotation = pp->rotationSnap90 ? snapAngleToQuarterTau(pt->rotation) : pt->rotation;
+		}
+	}
+	const AnimSet* set = patternSet(sys, pp);
+	if (set) {
+		pt->anim.audible = &pt->audioEnabled; // (the particles move in their array)
+		animatorTick(&pt->anim, dt);
+	}
+	bool finished = set ? pt->anim.finished : true;
+	switch (pt->state) {
+	case STATE_START:
+		if (finished) {
+			int a = animIndex(set, pp->idleAnimation);
+			if (set)
+				animatorSetAnim(&pt->anim, a < 0 ? 0 : a);
+			pt->state = STATE_IDLE;
+		}
+		break;
+	case STATE_IDLE:
+		if (!finished)
+			break;
+		pt->idleLoopCounter++;
+		if (pp->idleAnimationLoopCount > 0 && pt->idleLoopCounter >= pp->idleAnimationLoopCount) {
+			if (pp->endAnimationEnabled && set) {
+				int a = animIndex(set, pp->endAnimation);
+				animatorSetAnim(&pt->anim, a < 0 ? 0 : a);
+			}
+			pt->state = STATE_END;
+		}
+		break;
+	case STATE_END:
+		if (pp->endAnimationEnabled && !finished)
+			break;
+		if (pp->spawnEmitterOnDeathClusterId > 0) {
+			const LvlParticleProject* pr = sys->project;
+			for (int i = 0; i < pr->emitterInstanceCount; i++) {
+				const LvlEmitterInstance* ei = &sys->lib->emitterInstances[pr->firstEmitterInstance + i];
+				if (ei->clusterId == pp->spawnEmitterOnDeathClusterId)
+					spawnEmitter(sys, ei, particlePosition(sys, pt));
+			}
+		}
+		pt->shouldRelease = true;
+		break;
+	}
+}
+
+bool particleVisible(const Particle* pt)
+{
+	if (pt->instance->hidden || pt->pattern->hidden)
+		return false;
+	return !(pt->pattern->blinkNearDeath && pt->deathBlinkTimer > 0 &&
+	         fmodf(pt->deathBlinkTimer, BLINK_NEAR_DEATH_INTERVAL * 2) >= BLINK_NEAR_DEATH_INTERVAL);
+}
+
+const char* particlePriority(const Particle* pt) { return pt->instance->priority; }
+
+// ---- ParticleEmitter ----
+
+static void resetEntry(ParticleSystem* sys, ParticleEmitter* e, int i)
+{
+	const LvlParticleInstance* in = emitterInstanceAt(sys, e, i);
+	ParticleEntry* en = &e->entries[i];
+	en->hasEnded = false;
+	en->timer = in->particleInstanceDelay;
+	en->currentOffset = v3(in->offset);
+	en->spawnLoopCount = 0;
+	en->hasLastSpawnOffset = false;
+}
+
+static void rebalanceEntries(ParticleSystem* sys, ParticleEmitter* e)
+{
+	int n = e->pattern->particleInstanceCount;
+	if (n > PARTICLE_MAX_ENTRIES)
+		n = PARTICLE_MAX_ENTRIES;
+	while (e->entryCount < n) {
+		memset(&e->entries[e->entryCount], 0, sizeof(ParticleEntry));
+		resetEntry(sys, e, e->entryCount++);
+	}
+	if (e->entryCount > n)
+		e->entryCount = n;
+}
+
+static ParticleEmitter* spawnEmitter(ParticleSystem* sys, const LvlEmitterInstance* ei, Vec3 position)
+{
+	if (sys->emitterCount >= sys->emitterCap) {
+		int cap = sys->emitterCap ? sys->emitterCap * 2 : 4;
+		ParticleEmitter* m = realloc(sys->emitters, (size_t)cap * sizeof(ParticleEmitter));
+		if (!m)
+			return NULL;
+		sys->emitters = m;
+		sys->emitterCap = cap;
+	}
+	ParticleEmitter* e = &sys->emitters[sys->emitterCount++];
+	memset(e, 0, sizeof(*e));
+	e->pattern = &sys->lib->emitterPatterns[sys->project->firstEmitterPattern + ei->patternId];
+	e->instance = ei;
+	e->initialPosition = position;
+	e->sourcePosition=sys->initialPosition; /* original SpawnEmitter.Position */
+	e->initialOffset = invertFacing(v3(ei->offset), !sys->flipped);
+	// Reset
+	e->active = true;
+	e->shouldRelease = false;
+	e->stopped = false;
+	e->offset = e->initialOffset;
+	rebalanceEntries(sys, e);
+	for (int i = 0; i < e->entryCount; i++)
+		resetEntry(sys, e, i);
+	e->timeAlive = 0;
+	return e;
+}
+
+static Particle* spawnRawParticle(ParticleSystem* sys, const LvlParticleInstance* in, const ParticleEmitter* e,
+                                  Vec3 emitterOffset, AnglePair spawnAngle, Vec3 spawnOffset)
+{
+	const LvlParticlePattern* pp = &sys->lib->particlePatterns[sys->project->firstParticlePattern + in->patternId];
+	if (in->disabled || pp->disabled)
+		return NULL;
+	if (sys->particleCount >= sys->particleCap) {
+		int cap = sys->particleCap ? sys->particleCap * 2 : 8;
+		Particle* m = realloc(sys->particles, (size_t)cap * sizeof(Particle));
+		if (!m)
+			return NULL;
+		sys->particles = m;
+		sys->particleCap = cap;
+	}
+	if(sys->marvelOriginalLifecycle&&sys->nextSourceParticleSerial==UINT64_MAX){sys->marvelSourceFault=true;return NULL;}
+	Particle* pt = &sys->particles[sys->particleCount++];
+	memset(pt, 0, sizeof(*pt));
+	if(sys->marvelOriginalLifecycle)pt->sourceSerial=++sys->nextSourceParticleSerial;
+	pt->pattern = pp;
+	pt->instance = in;
+	pt->flipped = sys->flipped;
+	pt->speedRatio = rndF(sys->scene, "ParticleSystem.SpawnRawParticle", in->speedRatioMin, in->speedRatioMax);
+	pt->initialPosition = e->instance->attachToSystem || in->attachSpawnPointToSystem ? sys->position : (sys->marvelOriginalLifecycle&&e->sourceParentSerial?e->sourcePosition:e->initialPosition);
+	pt->initialAngle = spawnAngle;
+	pt->initialRotationDelay = rndF(sys->scene, "ParticleSystem.SpawnRawParticle", in->rotationDelayMin, in->rotationDelayMax);
+	pt->initialRawSpawnOffset = spawnOffset;
+	pt->initialOffset = vAdd(spawnOffset, emitterOffset);
+	particleReset(sys, pt);
+	return pt;
+}
+
+// ParticleSystem.GetRandomParticleAngle (comparing the tilt scatter against the last direction, as the game does)
+static AnglePair randomParticleAngle(ParticleSystem* sys, const LvlParticleInstance* in, const ParticleEntry* en)
+{
+	Scene* s = sys->scene;
+	AnglePair a;
+	int n = 10;
+	do {
+		AnglePair spread = rndAP(s, "ParticleSystem.GetRandomParticleAngle", apRad(in->angleSpreadMin), apRad(in->angleSpreadMax));
+		float sign = !(sceneRandomDouble(s, "ParticleSystem.GetRandomParticleAngle") < 0.5) ? 1.0f : -1.0f;
+		a = apAdd(apAdd(apRad(in->angle), sys->angleOffset), apScale(spread, sign));
+	} while ((!en->hasLastAngle || !(fabsf(a.direction - en->lastAngle.direction) >= degToRad(in->angleScatter.direction)) ||
+	          !(fabsf(a.direction - en->lastAngle.tilt) >= degToRad(in->angleScatter.tilt))) &&
+	         --n > 0);
+	return a;
+}
+
+static Particle* spawnParticle(ParticleSystem* sys, const LvlParticleInstance* in, const ParticleEmitter* e, Vec3 emitterOffset,
+                               const ParticleEntry* en)
+{
+	Scene* s = sys->scene;
+	const LvlParticlePattern* pp = &sys->lib->particlePatterns[sys->project->firstParticlePattern + in->patternId];
+	if (in->disabled || pp->disabled)
+		return NULL;
+	Vec3 rangeMax = v3(in->spawnRangeMax), rangeMin = v3(in->spawnRangeMin);
+	AnglePair angle = randomParticleAngle(sys, in, en);
+	bool found = false;
+	int n = 10;
+	Vec3 spawnOffset = { 0, 0, 0 };
+	while (--n > 0 && !found) {
+		spawnOffset = invertFacing(en->currentOffset, !sys->flipped);
+		if (in->spawnShape == SPAWN_SHAPE_SPHERE) {
+			Vec3 value = vScale(rangeMax, (float)sceneRandomDouble(s, "ParticleSystem.SpawnParticle"));
+			float a1 = (float)(sceneRandomDouble(s, "ParticleSystem.SpawnParticle") * PI_D * 2.0);
+			float a2 = (float)(sceneRandomDouble(s, "ParticleSystem.SpawnParticle") * PI_D * 2.0);
+			if (!vIsZero(rangeMin))
+				value = clampToAbsoluteMin(value, rangeMin);
+			float c1 = (float)cos((double)a1), s1 = (float)sin((double)a1), c2 = (float)cos((double)a2), s2 = (float)sin((double)a2);
+			spawnOffset = vAdd(spawnOffset, (Vec3){ value.x * c1 * s2, value.y * s1 * s2, value.z * c2 });
+		} else {
+			Vec3 v = rndV(s, "ParticleSystem.SpawnParticle", vScale(rangeMax, -1), rangeMax);
+			if (!vIsZero(rangeMin))
+				v = clampToAbsoluteMin(v, rangeMin);
+			spawnOffset = vAdd(spawnOffset, v);
+		}
+		Vec3 scatter = v3(in->spawnScatter);
+		if (!en->hasLastSpawnOffset || (scatter.x > 0 && fabsf(en->lastSpawnOffset.x - spawnOffset.x) >= scatter.x) ||
+		    (scatter.y > 0 && fabsf(en->lastSpawnOffset.y - spawnOffset.y) >= scatter.y))
+			found = true;
+	}
+	return spawnRawParticle(sys, in, e, emitterOffset, angle, spawnOffset);
+}
+
+static void emitterTick(ParticleSystem* sys, int index, float dt)
+{
+	Scene* s = sys->scene;
+	ParticleEmitter* e = &sys->emitters[index];
+	if (e->instance->stopped || e->pattern->stopped) {
+		e->shouldRelease = true;
+		return;
+	}
+	if(sys->marvelOriginalLifecycle&&e->sourceParentSerial){
+		/* Original Emitter.Tick: parent Active false -> release, else copy
+		 * current parent Position before advancing emitter. Stable source
+		 * incarnation, not a pointer into the reallocating compact array. */
+		const Particle* parent=NULL;
+		for(int i=0;i<sys->particleCount;i++)if(sys->particles[i].sourceSerial==e->sourceParentSerial){
+			if(parent){sys->marvelSourceFault=true;return;}parent=&sys->particles[i];
+		}
+		if(!parent||!parent->active){e->shouldRelease=true;return;}
+		e->sourcePosition=particlePosition(sys,parent);
+	}
+	e->timeAlive += dt;
+	rebalanceEntries(sys, e);
+	if (!(e->timeAlive > e->pattern->emitterClassDelay + e->instance->emitterInstanceDelay))
+		return;
+	for (int i = 0; i < e->entryCount; i++) {
+		const LvlParticleInstance* in = emitterInstanceAt(sys, e, i);
+		ParticleEntry* en = &e->entries[i];
+		if (en->hasEnded || in->disabled)
+			continue;
+		en->timer -= dt;
+		if (!(en->timer <= 0))
+			continue;
+		bool spawn = true;
+		if (in->spawnChance < 1 && sceneRandomDouble(s, "ParticleEmitter.Tick") > (double)in->spawnChance)
+			spawn = false;
+		if (spawn) {
+			/* Original Particle.Reset may add child emitters and grow either
+			 * array. Reacquire stable emitter ordinal/entry after each spawn. */
+			Particle* pt = spawnParticle(sys, in, e, e->offset, en);
+			e=&sys->emitters[index];en=&e->entries[i];
+			if(sys->marvelSourceFault)return;
+			if (pt) {
+				AnglePair first = pt->initialAngle;
+				Vec3 raw = pt->initialRawSpawnOffset, initialOffset = pt->initialOffset;
+				AnglePair extra = apRad(in->angleSpreadPerExtraParticle);
+				for (int j = 0; j < in->spawnExtraParticlesPerEmit; j++) {
+					int k = (j / 2 + 1) * ((en->spawnLoopCount + j) % 2 != 0 ? 1 : -1);
+					spawnRawParticle(sys, in, e, e->offset, apAdd(first, apScale(extra, (float)k)), raw);
+					e=&sys->emitters[index];en=&e->entries[i];
+					if(sys->marvelSourceFault)return;
+				}
+				if (!apIsZero(in->angleScatter)) {
+					en->hasLastAngle = true;
+					en->lastAngle = first;
+				}
+				en->hasLastSpawnOffset = true;
+				en->lastSpawnOffset = initialOffset;
+			}
+		}
+		en->currentOffset = vAdd(en->currentOffset, v3(in->offsetStep));
+		en->spawnLoopCount++;
+		if (in->spawnMaxLoops > 0 && en->spawnLoopCount >= in->spawnMaxLoops)
+			en->hasEnded = true;
+		if (e->pattern->looping)
+			en->timer += rndF(s, "ParticleEmitter.Tick", in->spawnIntervalMin, in->spawnIntervalMax);
+		else
+			en->hasEnded = true;
+	}
+	bool any = false;
+	for (int k = 0; k < e->entryCount; k++)
+		if (!e->entries[k].hasEnded && !emitterInstanceAt(sys, e, k)->disabled)
+			any = true;
+	if (!any)
+		e->shouldRelease = true;
+}
+
+// ---- ParticleSystem ----
+
+static bool startEmitters(ParticleSystem* sys)
+{
+	const LvlParticleProject* pr = sys->project;
+	if (!pr) return false;
+	for (int i = 0; i < pr->emitterInstanceCount; i++) {
+		const LvlEmitterInstance* ei = &sys->lib->emitterInstances[pr->firstEmitterInstance + i];
+		if (ei->clusterId <= 0 && !spawnEmitter(sys, ei, sys->position) && sys->marvelOriginalLifecycle) return false;
+	}
+	return true;
+}
+
+static void systemReset(ParticleSystem* sys)
+{
+	sys->emitterCount = 0; // ReleaseSystem
+	sys->particleCount = 0;
+	sys->finished = false;
+	sys->position = sys->initialPosition;
+	sys->paused = false;
+	if (sys->marvelOriginalLifecycle) {
+		/* Original ParticleSystem.Reset #15943 does not call Start. */
+		sys->marvelStartPending = true;
+		sys->marvelSourceFault = false;
+	} else {
+		/* Stock route unchanged (its Reset eagerly starts emitters). */
+		(void)startEmitters(sys);
+	}
+}
+
+static void systemTick(ParticleSystem* sys, float dt)
+{
+	/* Original ParticleSystem.Tick #15951 calls Start before Paused check. */
+	if (sys->marvelOriginalLifecycle && sys->marvelStartPending) {
+		sys->marvelStartPending = false;
+		if (!startEmitters(sys)) sys->marvelSourceFault = true;
+	}
+	if (sys->marvelSourceFault || sys->paused)
+		return;
+	// (Each list ticked from its end, as the game does, and its released ones taken out after it in one pass that
+	// keeps the others in order: what taking out each in turn leaves, without moving all after it down once per
+	// release (a burst's particles, ~270 bytes each, end a few a frame). A tick changes only its own emitter's or
+	// particle's flags and adds none to its own list.)
+	bool running = false;
+	for (int i = sys->emitterCount - 1; i >= 0; i--) {
+		ParticleEmitter* e = &sys->emitters[i];
+		if (e->active) {
+			bool stopped = e->stopped;
+			if (!stopped)
+				emitterTick(sys, i, dt);
+			if(sys->marvelSourceFault)return;
+			if (!stopped || !sys->shouldFinishWhenStopped)
+				running = true;
+		}
+	}
+	int kept = 0;
+	for (int i = 0; i < sys->emitterCount; i++) {
+		const ParticleEmitter* e = &sys->emitters[i];
+		if (e->shouldRelease || !e->active)
+			continue;
+		if (kept != i)
+			memcpy(&sys->emitters[kept], e, sizeof(ParticleEmitter));
+		kept++;
+	}
+	sys->emitterCount = kept;
+	int count = sys->emitterCount;
+	for (int i = sys->particleCount - 1; i >= 0; i--) {
+		Particle* pt = &sys->particles[i];
+		if (pt->active)
+			particleTick(sys, pt, dt);
+	}
+	kept = 0;
+	for (int i = 0; i < sys->particleCount; i++) {
+		const Particle* pt = &sys->particles[i];
+		if (pt->shouldRelease || !pt->active)
+			continue;
+		if (kept != i)
+			memcpy(&sys->particles[kept], pt, sizeof(Particle));
+		kept++;
+	}
+	sys->particleCount = kept;
+	sys->passiveSpeed = (Vec3){ 0, 0, 0 };
+	if (!running && sys->emitterCount == count && sys->particleCount == 0)
+		sys->finished = true;
+}
+
+// ---- ParticleFX ----
+
+void particleFXSetFlipped(ParticleFX* p, bool flipped)
+{
+	p->obj.flipped = flipped;
+	for (int i = 0; i < p->systemCount; i++)
+		p->systems[i].flipped = flipped;
+}
+
+void particleFXSetScene(ParticleFX* p, Scene* s)
+{
+	for (int i = 0; i < p->systemCount; i++)
+		p->systems[i].scene = s;
+}
+
+void particleFXStopEmitters(ParticleFX* p)
+{
+	for (int i = 0; i < p->systemCount; i++)
+		for (int k = 0; k < p->systems[i].emitterCount; k++)
+			p->systems[i].emitters[k].stopped = true;
+}
+
+void particleFXStartEmitters(ParticleFX* p)
+{
+	for (int i = 0; i < p->systemCount; i++)
+		for (int k = 0; k < p->systems[i].emitterCount; k++)
+			p->systems[i].emitters[k].stopped = false;
+}
+
+void particleFXSetPosition(ParticleFX* p, Vec3 pos)
+{
+	p->obj.pos = pos;
+	for (int i = 0; i < p->systemCount; i++)
+		p->systems[i].position = pos;
+}
+
+void particleFXSetAngleOffset(ParticleFX* p, AnglePair a)
+{
+	for (int i = 0; i < p->systemCount; i++)
+		p->systems[i].angleOffset = a;
+}
+
+void particleFXInitOwned(ParticleFX* p, int project, const ParticleLibrary* lib, Scene* s)
+{
+	memset(p, 0, sizeof(*p));
+	p->obj.kind = OBJ_PARTICLEFX;
+	p->obj.initialized = true;
+	if (project < 0 || !lib)
+		return;
+	ParticleSystem* sys = &p->systems[p->systemCount++];
+	sys->lib = lib;
+	sys->project = &lib->projects[project];
+	sys->scene = s;
+}
+
+void particleFXOwnedReset(ParticleFX* p, Vec3 pos)
+{
+	p->obj.active = true;
+	p->obj.initialPos = p->obj.pos = pos;
+	particleFXSetFlipped(p, false); // (GameObject2d.Reset)
+	for (int i = 0; i < p->systemCount; i++) {
+		ParticleSystem* sys = &p->systems[i];
+		sys->angleOffset = (AnglePair){ 0, 0 };
+		sys->initialPosition = pos;
+		sys->position = pos;
+		sys->shouldFinishWhenStopped = true;
+		systemReset(sys);
+		p->timeAlive[i] = 0;
+	}
+}
+
+void particleFXOwnedTick(ParticleFX* p, float dt)
+{
+	bool finished = true;
+	for (int i = 0; i < p->systemCount; i++) {
+		p->timeAlive[i] += dt; // (no time limit)
+		systemTick(&p->systems[i], dt);
+		if (!p->systems[i].finished)
+			finished = false;
+	}
+	if (finished)
+		p->obj.active = false;
+}
+
+static Vec3 pfxChildPosition(const ParticleFX* p)
+{
+	Vec3 a = sceneChildAttachmentPoint(p->link, p->linkType);
+	return (Vec3){ a.x + p->linkAttachmentOffset.x, a.y + p->linkAttachmentOffset.y, a.z + p->linkAttachmentOffset.z };
+}
+
+void particleFXSetLink(ParticleFX* p, SceneObject* parent)
+{
+	p->link = parent;
+	if (parent)
+		p->linkPrevious = pfxChildPosition(p); // ResetLinkPosition
+}
+
+// GameObject2d.UpdateLink: a linked effect moves as much as its parent did
+static void pfxPostTick(SceneObject* o, Scene* s, float dt)
+{
+	(void)s;
+	(void)dt;
+	ParticleFX* p = (ParticleFX*)o;
+	if (!p->link || !p->link->active)
+		return;
+	Vec3 c = pfxChildPosition(p);
+	particleFXSetPosition(p, (Vec3){ o->pos.x + c.x - p->linkPrevious.x, o->pos.y + c.y - p->linkPrevious.y,
+	                                 o->pos.z + c.z - p->linkPrevious.z });
+	p->linkPrevious = c;
+}
+
+static void pfxReset(SceneObject* o, Scene* s)
+{
+	ParticleFX* p = (ParticleFX*)o;
+	o->active = o->startActive;
+	p->link = NULL; // (GameObject2d.Reset)
+	p->linkType = 0;
+	p->linkAttachmentOffset = (Vec3){ 0, 0, 0 };
+	sceneInvalidate(s, o);
+	o->pos = o->initialPos;
+	particleFXSetFlipped(p, false); // (GameObject2d.Reset: facing right)
+	p->canAutoScroll = p->data->startWithAutoScroll;
+	for (int i = 0; i < p->systemCount; i++) {
+		ParticleSystem* sys = &p->systems[i];
+		sys->angleOffset = (AnglePair){ 0, 0 };
+		sys->initialPosition = o->pos;
+		sys->position = o->pos;
+		sys->shouldFinishWhenStopped = p->data->shouldFinishWhenStopped;
+		systemReset(sys);
+		p->timeAlive[i] = 0;
+	}
+}
+
+static void pfxTick(SceneObject* o, Scene* s, float dt)
+{
+	(void)s;
+	ParticleFX* p = (ParticleFX*)o;
+	bool finished = true;
+	for (int i = 0; i < p->systemCount; i++) {
+		ParticleSystem* sys = &p->systems[i];
+		// ParticleSystemInstance.Tick
+		float before = p->timeAlive[i];
+		p->timeAlive[i] += dt;
+		float limit = p->data->timeLimit;
+		if (limit > 0 && p->timeAlive[i] >= limit && before < limit)
+			for (int k = 0; k < sys->emitterCount; k++)
+				sys->emitters[k].stopped = true;
+		systemTick(sys, dt);
+		if (!sys->finished)
+			finished = false;
+	}
+	if (finished)
+		o->active = false;
+}
+
+// ParticleFX.LoseFocus: a pooled one stops and is put away
+static void pfxLoseFocus(SceneObject* o, Scene* s)
+{
+	(void)s;
+	if (o->pooled) {
+		particleFXStopEmitters((ParticleFX*)o);
+		o->active = false;
+	}
+}
+
+static const ObjectVT pfxVT = {
+	.loseFocus = pfxLoseFocus,
+	.reset = pfxReset,
+	.tick = pfxTick,
+	.postTick = pfxPostTick,
+};
+
+void particleFXInit(ParticleFX* p, const LvlParticleFX* data, const LvlObject* obj, const ParticleLibrary* lib, Scene* s)
+{
+	memset(p, 0, sizeof(*p));
+	p->obj.vt = &pfxVT;
+	p->obj.kind = OBJ_PARTICLEFX;
+	p->obj.name = obj->name;
+	p->obj.startActive = p->obj.active = obj->startActive;
+	p->obj.initialPos = p->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	p->obj.initialized = true;
+	p->obj.pooled = (obj->flags & LVL_OBJ_POOLED) != 0;
+	p->obj.disposed = p->obj.pooled;
+	p->data = data;
+	const int32_t projects[4] = { data->project0, data->project1, data->project2, data->project3 };
+	for (int i = 0; i < data->definitionCount && i < PARTICLEFX_MAX_SYSTEMS; i++) {
+		if (projects[i] < 0)
+			continue;
+		ParticleSystem* sys = &p->systems[p->systemCount++];
+		sys->lib = lib;
+		sys->project = &lib->projects[projects[i]];
+		sys->scene = s;
+	}
+	if (!p->obj.pooled) // (a pooled one joins the scene when it's spawned)
+		sceneAdd(s, &p->obj);
+}
+
+bool particleFXInitOriginalShell(ParticleFX* p,const LvlParticleFX* data,const LvlObject* obj)
+{
+	if (!p || !data || !obj) return false;
+	memset(p,0,sizeof *p);
+	p->obj.vt=&pfxVT; p->obj.kind=OBJ_PARTICLEFX; p->obj.name=obj->name;
+	p->obj.startActive=p->obj.active=obj->startActive;
+	p->obj.initialPos=p->obj.pos=(Vec3){obj->pos[0],obj->pos[1],obj->pos[2]};
+	p->obj.pooled=(obj->flags&LVL_OBJ_POOLED)!=0; p->data=data;
+	return true;
+}
+
+static bool particleFXBindOriginalSystemRows(ParticleFX* p,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s,bool restoring)
+{
+	if(!p||p->obj.vt!=&pfxVT||p->obj.initialized!=restoring||p->systemCount||!p->data||!libraries) return false;
+	const LvlParticleFX* data=p->data;
+	if(data->definitionCount<1||data->definitionCount>PARTICLEFX_MAX_SYSTEMS) return false;
+	const int32_t projects[4]={data->project0,data->project1,data->project2,data->project3};
+	for(int i=0;i<data->definitionCount;++i)
+		if(projects[i]!=0 || !libraries[i] || !libraries[i]->projects) return false;
+	for(int i=0;i<data->definitionCount;++i) {
+		ParticleSystem* sys=&p->systems[p->systemCount++];
+		sys->lib=libraries[i];sys->project=libraries[i]->projects;sys->scene=s;
+		sys->marvelOriginalLifecycle=true;
+	}
+	return true;
+}
+
+
+bool particleFXBindOriginalSystems(ParticleFX* p,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s)
+{
+    return particleFXBindOriginalSystemRows(p,libraries,s,false);
+}
+
+bool particleFXRebindOriginalPooledSystems(ParticleFX* p,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s)
+{
+    if(!p||!p->obj.pooled||p->obj.disposed||!s||p->obj.index<0||
+       p->obj.index>=s->objectCount||s->objects[p->obj.index]!=&p->obj) return false;
+    return particleFXBindOriginalSystemRows(p,libraries,s,true);
+}
+
+/* Original ParticleSystemInstance.Uninit(true) -> ParticleSystem.ReleaseSystem.
+ * The pooled source Project/AnimationData remains owned by the source
+ * ContentManager. The actual instance list is cleared, not retained as an
+ * initialized fake pending system or used to overwrite original body identity. */
+bool particleFXDisposeOriginalPooledSystems(ParticleFX* p)
+{
+    if(!p||p->obj.vt!=&pfxVT||!p->obj.initialized||!p->obj.pooled||!p->obj.disposed||
+       !p->data||p->systemCount!=p->data->definitionCount||p->systemCount<1||p->systemCount>PARTICLEFX_MAX_SYSTEMS)return false;
+    for(int i=0;i<p->systemCount;i++){
+        const ParticleSystem*sys=p->systems+i;
+        if(!sys->marvelOriginalLifecycle||!sys->lib||!sys->project||sys->scene)return false;
+    }
+    particleFXFree(p);
+    memset(p->systems,0,sizeof p->systems);
+    memset(p->timeAlive,0,sizeof p->timeAlive);
+    p->systemCount=0;
+    return true;
+}
+
+/* Source GameObject2d.Reset before original ParticleFX recreates empty
+ * instances. Existing stock pfxReset path remains unchanged. Source
+ * Scene/registry/visibility owner performs non-particle class actions. */
+bool particleFXOriginalPooledResetBase(ParticleFX*p,Scene*s)
+{
+    if(!p||p->obj.vt!=&pfxVT||!p->obj.initialized||!p->obj.pooled||
+       p->obj.disposed||!p->data||!s||p->obj.index<0||p->obj.index>=s->objectCount||
+       s->objects[p->obj.index]!=&p->obj)return false;
+    SceneObject*o=&p->obj;
+    o->active=o->startActive;
+    particleFXSetFlipped(p,false);
+    p->link=NULL;p->linkType=0;p->linkAttachmentOffset=(Vec3){0,0,0};
+    o->pos=o->initialPos;
+    sceneInvalidate(s,o);
+    p->canAutoScroll=p->data->startWithAutoScroll;
+    return true;
+}
+bool particleFXOriginalPooledResetInstances(ParticleFX*p,Scene*s)
+{
+    if(!p||p->obj.vt!=&pfxVT||!p->obj.initialized||!p->obj.pooled||
+       p->obj.disposed||!s||!p->data||p->systemCount!=p->data->definitionCount||
+       p->systemCount<1||p->systemCount>PARTICLEFX_MAX_SYSTEMS)return false;
+    for(int i=0;i<p->systemCount;i++){
+        const ParticleSystem*sys=p->systems+i;
+        if(!sys->marvelOriginalLifecycle||!sys->lib||!sys->project||sys->scene!=s)return false;
+    }
+    for(int i=0;i<p->systemCount;i++){
+        ParticleSystem*sys=p->systems+i;
+        sys->angleOffset=(AnglePair){0,0};
+        sys->initialPosition=p->obj.pos;sys->position=p->obj.pos;
+        sys->shouldFinishWhenStopped=p->data->shouldFinishWhenStopped;
+        systemReset(sys);p->timeAlive[i]=0;
+        if(!sys->marvelStartPending||sys->emitterCount||sys->particleCount)return false;
+    }
+    return true;
+}
+
+bool particleFXInitOriginalCarrier(ParticleFX* p,const LvlParticleFX* data,const LvlObject* obj,
+	const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s)
+{
+	return particleFXInitOriginalShell(p,data,obj)&&particleFXBindOriginalSystems(p,libraries,s);
+}
+
+bool particleFXCompleteOriginalEagerInit(ParticleFX* p)
+{
+	if(!p||!p->obj.vt||p->obj.initialized||!p->systemCount) return false;
+	for(int i=0;i<p->systemCount;++i) {
+		ParticleSystem* sys=&p->systems[i];
+		if(!sys->marvelOriginalLifecycle||!sys->lib||!sys->project||
+		   sys->emitterCount||sys->particleCount) return false;
+		/* Original LoadAnimations/Init was completed through the source-
+		 * owned ParticleLibrary; real Reset has no Start or emissions. */
+		systemReset(sys);
+		if(!sys->marvelStartPending||sys->emitterCount||sys->particleCount) return false;
+	}
+	p->obj.initialized=true;p->obj.disposed=false;
+	return true;
+}
+
+void particleFXFree(ParticleFX* p)
+{
+	for (int i = 0; i < p->systemCount; i++) {
+		free(p->systems[i].emitters);
+		free(p->systems[i].particles);
+		p->systems[i].emitters = NULL;
+		p->systems[i].particles = NULL;
+	}
+}
+
+
+===== SOURCE egr-stage/source/particles.h BYTE 0 =====
+// The game's particle effects (Paris.Engine.Graphics: ParticleFX, ParticleSystem, ParticleEmitter, Particle):
+// pooled objects whose emitters spawn animated particles (hit sparks, KO bursts, debris). Pure C with no 3DS
+// dependencies.
+#pragma once
+#include <stdbool.h>
+
+#include "animdata.h"
+#include "scene.h"
+#include "../include/level_format.h"
+
+// The level's particle data: projects and their flattened parts, with each particle pattern's animation set
+// (NULL when it has none).
+typedef struct {
+	const LvlParticleProject*  projects;
+	const LvlEmitterInstance*  emitterInstances;
+	const LvlEmitterPattern*   emitterPatterns;
+	const LvlParticleInstance* particleInstances;
+	const LvlParticlePattern*  particlePatterns;
+	const AnimSet* const*      patternSets;
+	/* Exact original cooked source ParticlePattern sidecar; stock TLVL unchanged. */
+	const int32_t* sourceStartEmitterClusters;
+} ParticleLibrary;
+
+#define PARTICLE_MAX_ENTRIES 32
+
+// ParticleInstanceEntry
+typedef struct {
+	bool      hasEnded;
+	float     timer;
+	int       spawnLoopCount;
+	Vec3      currentOffset;
+	bool      hasLastSpawnOffset, hasLastAngle;
+	Vec3      lastSpawnOffset;
+	AnglePair lastAngle;
+} ParticleEntry;
+
+typedef struct {
+	const LvlEmitterInstance* instance;
+	const LvlEmitterPattern*  pattern;
+	Vec3          initialPosition, initialOffset, offset;
+	bool          active, shouldRelease, stopped;
+	float         timeAlive;
+	uint64_t      sourceParentSerial; /* actual original ParentParticle incarnation */
+	Vec3          sourcePosition;
+	ParticleEntry entries[PARTICLE_MAX_ENTRIES];
+	int           entryCount;
+} ParticleEmitter;
+
+typedef struct {
+	const LvlParticlePattern*  pattern;
+	const LvlParticleInstance* instance;
+	Animator  anim;
+	float     animRotation;     // the animator's rotation (radians)
+	bool      animFlipX, animFlipY;
+	Vec3      initialPosition, initialRawSpawnOffset, initialOffset;
+	AnglePair initialAngle;
+	float     initialRotationDelay, speedRatio;
+	bool      active, shouldRelease, flipped;
+	bool      audioEnabled;     // the animator's AudioMessageEnabled (its pattern's)
+	Vec3      offset;
+	AnglePair angle;
+	Vec3      dir;              // the direction angle gives, while hasDir (it seldom turns)
+	Vec3      speed, maxSpeed, accel, gravitySpeed;
+	AnglePair angularSpeed, angularMaxSpeed, angularAccel;
+	bool      reachedMidSpeed, reachedEndSpeed, hasDir;
+	float     accelDelay, rotation, rotationDelay;
+	int       bounceCount, bounceLimit;
+	int       state;
+	int       idleLoopCounter;
+	float     timeAlive, timeLimit, deathBlinkTimer;
+	uint64_t  sourceSerial;
+} Particle;
+
+typedef struct ParticleSystem {
+	const ParticleLibrary*    lib;
+	const LvlParticleProject* project;
+	Scene*           scene;
+	Vec3             initialPosition, position, passiveSpeed;
+	bool             finished, shouldFinishWhenStopped, paused, flipped;
+	AnglePair        angleOffset;
+	ParticleEmitter* emitters;
+	int              emitterCount, emitterCap;
+	Particle*        particles;
+	int              particleCount, particleCap;
+	/* Original source lifecycle: Reset only clears; first actual Tick starts. */
+	bool marvelOriginalLifecycle, marvelStartPending, marvelSourceFault;
+	uint64_t nextSourceParticleSerial;
+} ParticleSystem;
+
+#define PARTICLEFX_MAX_SYSTEMS 4
+
+typedef struct ParticleFX {
+	SceneObject          obj;
+	const LvlParticleFX* data;
+	ParticleSystem       systems[PARTICLEFX_MAX_SYSTEMS];
+	float                timeAlive[PARTICLEFX_MAX_SYSTEMS];
+	int                  systemCount;
+	bool                 canAutoScroll;
+	// Link: it follows the object it's linked to (by how far that one moves)
+	SceneObject*         link;
+	int                  linkType;
+	Vec3                 linkAttachmentOffset, linkPrevious;
+} ParticleFX;
+
+void particleFXInit(ParticleFX* p, const LvlParticleFX* data, const LvlObject* obj, const ParticleLibrary* lib, Scene* s);
+/* Original source detached carrier (no Scene append) and eager original
+ * ParticleSystem.Init/Reset completion, only after actual resource owner
+ * proved all pattern AnimationData source bindings. */
+bool particleFXInitOriginalShell(ParticleFX*,const LvlParticleFX*,const LvlObject*);
+bool particleFXBindOriginalSystems(ParticleFX*,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene*);
+bool particleFXInitOriginalCarrier(ParticleFX*,const LvlParticleFX*,const LvlObject*,
+    const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene*);
+bool particleFXCompleteOriginalEagerInit(ParticleFX*);
+/* Source pooled disposal destroys instance list while retaining actual source
+ * Project/AnimationData ownership. Recreate only at actual source Reset,
+ * after admitted GameObject2d base Reset, and use original per-instance Reset. */
+bool particleFXDisposeOriginalPooledSystems(ParticleFX*);
+bool particleFXOriginalPooledResetBase(ParticleFX*,Scene*);
+bool particleFXRebindOriginalPooledSystems(ParticleFX*,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene*);
+bool particleFXOriginalPooledResetInstances(ParticleFX*,Scene*);
+
+void particleFXFree(ParticleFX* p);
+// The HorizontalFlipped setter (its systems follow).
+void particleFXSetFlipped(ParticleFX* p, bool flipped);
+void particleFXStopEmitters(ParticleFX* p);
+void particleFXSetScene(ParticleFX* p, Scene* s); // (a pooled one spawned into another room's scene)
+void particleFXStartEmitters(ParticleFX* p);
+// A ParticleFX of one system that another object owns, ticks and draws (a projectile's trail): not in the scene,
+// no time limit, finishing when stopped.
+void particleFXInitOwned(ParticleFX* p, int project, const ParticleLibrary* lib, Scene* s);
+void particleFXOwnedReset(ParticleFX* p, Vec3 pos); // ParticleFX.Reset at a position
+void particleFXOwnedTick(ParticleFX* p, float dt);   // ParticleFX.Tick
+void particleFXSetPosition(ParticleFX* p, Vec3 pos); // the Position setter (its systems follow)
+void particleFXSetAngleOffset(ParticleFX* p, AnglePair a);
+// GameObject2d.Link's setter (NULL unlinks), with its link type and offset set before.
+void particleFXSetLink(ParticleFX* p, SceneObject* parent);
+
+// A particle as drawn: its animation frame at a screen position (x, y - z), sorted by its Y.
+bool particleVisible(const Particle* pt);
+Vec3 particlePosition(const ParticleSystem* sys, const Particle* pt);
+// Its render priority's layer name ("" for the default layer).
+const char* particlePriority(const Particle* pt);
+
+
+===== SOURCE egr-stage/source/player.c BYTE 0 =====
+#include "player.h"
+
+#include <ctype.h>
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "achievements.h"
+#include "autoscroll.h"
+#include "breakable.h"
+#include "challenge.h"
+#include "enemy.h"
+#include "fx.h"
+#include "survival.h"
+#include "hazard.h"
+#include "projectile.h"
+#include "cutscene.h"
+#include "settings.h"
+#include "stage_format.h"
+
+static void setNP(struct Player* p, int np);
+static void startSpecialActivation(struct Player* p);
+static void superFlyingKickOnAttackOutcome(struct Player* p, const AttackResult* r);
+static void superFlyingKickOnAnimationEvent(struct Player* p, const char* event);
+static void tickDonatelloVictims(struct Player* p, float dt);
+
+enum { BUFFER_ATTACK, BUFFER_SPECIAL, BUFFER_JUMP, BUFFER_BACKFLIP, BUFFER_TAUNT, BUFFER_PAUSE };
+// Player.AttackMovementType
+enum {
+	MOVE_NONE, MOVE_INITIALLY_MOVING, MOVE_FIRST_TIME_MOVING, MOVE_MOVING, MOVE_INITIALLY_NOT_MOVING,
+	MOVE_FIRST_TIME_NOT_MOVING, MOVE_NOT_MOVING,
+};
+
+typedef struct {
+	float x, y;
+} Vec2;
+
+// What a frame's logic can see besides the player.
+typedef struct {
+	Player*               p;
+	const PlayerInput*    in;   // NULL outside a frame (spawning)
+	const CollisionMap*   map;
+	StageCamera*          cam;
+} Ctx;
+
+static void changeState(Ctx* c, uint8_t state);
+static Scene* S(const Player* p) { return p->c.scene; }
+// (survival's mutation: mutation.inl)
+static bool mutApplied(const Player* p);
+static bool mutAttackState(const Player* p);
+static bool mutRecognizedState(const Player* p);
+static bool mutShowsAnimator(const Player* p);
+static void mutPlayerTick(Player* p, float dt);
+static void mutPlayerTickEnd(Player* p, float dt);
+static void mutSelectStartState(Player* p);
+static void stateMutationAttack(Ctx* c, int step, float dt);
+static void stateMutationHitWall(Ctx* c, int step, float dt);
+static void stateMutationPose(Ctx* c, int step, float dt);
+static void stateMutationMorph(Ctx* c, int step, float dt);
+static bool mutShootProjectileAttack(Player* p, const AttackStats* attack);
+static void mutSubRun(Player* p, uint8_t st, int step, float dt);
+static void startMutationAttack(Player* p, const AttackStats* attack);
+static bool mutBeforeHurt(Player* p);
+static void notifyDeactivateMutation(Player* p, bool animateMorph);
+static float mutWalkSpeed(const Player* p);
+static float mutRunSpeed(const Player* p);
+static bool cvtOwnBoxFlipped(const Character* c);
+static const AttackList* mutAttacks(const Player* p);
+static void playerKill(Ctx* c);
+static float playerDiveKickGravity(const Player* p);
+static float playerSuperDiveKickGravity(const Player* p);
+static float playerFlyingGuillotineGravity(const Player* p);
+static float playerRisingKickAccel(const Player* p);
+// CurrentWalkSpeed / CurrentRunSpeed / CurrentWalkAcceleration / CurrentWalkDeceleration: a mutation's own
+static float curWalkSpeed(const Player* p);
+static float curRunSpeed(const Player* p);
+static Vec2 curWalkAccel(const Player* p);
+static void mutOnDiveBounce(Player* p);
+static void mutOnStateIdle(Player* p, int step);
+static void mutOnStateWalk(Player* p, int step);
+static void mutOnStateSprint(Ctx* c, int step, float dt);
+static void mutOnStateJump(Player* p, int step);
+static void mutOnStateFall(Player* p, int step);
+static void mutOnStateLand(Player* p, int step);
+static void mutOnStateKnockdownFall(Player* p, int step);
+static void mutOnStateGetUp(Player* p, int step);
+static void mutOnStateHurt(Player* p, int step);
+static void mutOnStateIdleAnim(Player* p, int step);
+static void mutOnStateCelebration(Player* p, int step);
+static bool sprintOnAnalogFlick(const Player* p);
+static bool shouldDoBackKickAttack(Player* p);
+#define ATTACK_SLOT_MUTATION (-2) // (CurrentPlayerAttack: a mutation's attack, in c.currentAttack)
+static Ctx ctxOf(Player* p) { return (Ctx){ p, p->in, p->c.scene->map, p->c.scene->camera }; }
+
+// The body's camera collision (CollisionMask's CAMERA flag).
+static void setCollideWithCamera(Player* p, bool on)
+{
+	if (on)
+		p->c.collisionMask |= COL_CAMERA;
+	else
+		p->c.collisionMask &= (uint16_t)~COL_CAMERA;
+}
+
+// The attack slot, and with it Character.CurrentAttack.
+static void setAttackSlot(Player* p, int slot)
+{
+	p->currentAttack = slot;
+	p->c.currentAttack = slot >= 0 && slot < TCHR_ATTACK_COUNT ? p->attackStats[slot] : NULL;
+}
+
+static const AttackStats* mutAirAttack(const Player* p)
+{
+	return p->mutation.dive ? p->mutation.dive : p->mutation.standardAir ? p->mutation.standardAir : p->mutation.standard;
+}
+
+// (CurrentPlayerAttack = a mutation's attack)
+static void setAttackOverride(Player* p, const AttackStats* a)
+{
+	p->currentAttack = ATTACK_SLOT_MUTATION;
+	p->c.currentAttack = a;
+}
+
+static bool isMondo(const Player* p) { return p->chr->kind == TCHR_KIND_MONDO; }
+static float signf(float v) { return (float)((v > 0) - (v < 0)); }
+static int hValue(const Player* p) { return p->c.obj.flipped ? -1 : 1; }
+static bool animIs(const Player* p, const char* name) { return strcmp(animatorName(&p->c.anim), name) == 0; }
+
+static Vec2 normalize(Vec2 v)
+{
+	float s = 1.0f / sqrtf(v.x * v.x + v.y * v.y);
+	return (Vec2){ v.x * s, v.y * s };
+}
+
+// ---- Input ----
+
+static bool isDoingRoomExit(const Player* p) { return p->roomExit != NULL; }
+bool playerIsDoingRoomExit(const Player* p) { return isDoingRoomExit(p); }
+
+PlayerCarry playerSaveCarry(const Player* p)
+{
+	// (its info's HP is its own; a mutation's apart)
+	bool m = p->mutationHPActive;
+	return (PlayerCarry){ m ? p->normalHP : p->c.hp, m ? p->normalMaxHP : p->c.maxHP, p->np, p->ninjaPowerStacks, p->lifeCount,
+	                      p->score, p->comboPoints, p->totalHitCount, p->longestStreak, p->enemiesDefeated,
+	                      p->comboPointsExpirationTimer, p->timeInAir, p->timeSprinting, p->loadedMutationIndex,
+	                      p->activeMutationIndex, m ? p->c.hp : p->mutationHP, m ? p->c.maxHP : p->mutationMaxHP,
+	                      false, p->c.pbSpeedFactor, p->isDoingQuickStand, p->maxNPStacks, p->powerLevel };
+}
+
+// Player.LoadPlayerInfo in story mode: the unlocks of the power levels the hero has (else its arcade ones)
+static void loadPowerLevelUnlocks(Player* p)
+{
+	p->unlockedSpecialAir = p->unlockedSpecialDodge = p->unlockedRadicalMode = false;
+	for (int i = 1; i <= p->powerLevel && i <= gSettings.powerLevelCount; i++)
+		switch (gSettings.powerLevels[i - 1].bonusType) {
+		case POWER_BONUS_SPECIAL_ATTACK_AIR:   p->unlockedSpecialAir = true; break;
+		case POWER_BONUS_SPECIAL_ATTACK_DODGE: p->unlockedSpecialDodge = true; break;
+		case POWER_BONUS_RADICAL_MODE:         p->unlockedRadicalMode = true; break;
+		}
+}
+
+void playerApplyCarry(Player* p, const PlayerCarry* k)
+{
+	p->maxNPStacks = k->maxNPStacks;
+	p->powerLevel = k->powerLevel;
+	if (S(p)->story)
+		loadPowerLevelUnlocks(p);
+	p->c.hp = k->hp;
+	p->c.maxHP = k->maxHP;
+	p->loadedMutationIndex = k->loadedMutationIndex;
+	p->activeMutationIndex = k->activeMutationIndex;
+	p->mutationHP = k->mutationHP;
+	p->mutationMaxHP = k->mutationMaxHP;
+	p->np = k->np;
+	p->ninjaPowerStacks = k->ninjaPowerStacks;
+	p->lifeCount = k->lifeCount;
+	p->score = k->score;
+	p->comboPoints = k->comboPoints;
+	p->totalHitCount = k->totalHitCount;
+	p->longestStreak = k->longestStreak;
+	p->enemiesDefeated = k->enemiesDefeated;
+	p->comboPointsExpirationTimer = k->comboPointsExpirationTimer;
+	p->timeInAir = k->timeInAir;
+	p->timeSprinting = k->timeSprinting;
+	if (k->keepsPushback) {
+		p->c.pbSpeedFactor = k->pushbackSpeedFactor;
+		p->isDoingQuickStand = k->isDoingQuickStand;
+	}
+}
+
+// Player.SetupRoomExitStep: a random spot in the next step's zone ahead of it (or the last step's)
+static void setupRoomExitStep(Player* p)
+{
+	const LvlRoomExit* x = p->roomExit;
+	if (!x)
+		return;
+	if (x->stepC

@@ -1,0 +1,3724 @@
+
+
+===== SOURCE egr-stage/source/stage.c BYTE 15957 =====
+ stock stage-sprites-first grouping. The original flat insertion immediately precedes normal
+// for the same source object; only the explicitly selected render route produces a draw.
+static uint64_t marvelDrawTie(const Stage* st,uint32_t source,uint16_t suborder,uint32_t dynamic)
+{
+	if(!source)source=st->marvelOriginalSourceCount+1+dynamic;
+	return (uint64_t)source*65536u+suborder;
+}
+static double marvelSourcePriorityKey(const Stage* st,int index,float y,bool flat,float bias)
+{
+	/* Exact source normalized float priority, source clamped world Y ratio.
+	 * Preserve priority comparisons independently from insertion index.
+	 * This also preserves a spawner overlay's actual priority-1e-5, which
+	 * can sort after other authored actors in the same background layer. */
+	float step=1.f/(float)st->hdr->priorityCount;
+	float priority=1.f-(float)index*step;
+	priority=fminf(fmaxf(priority,0),1);
+	if(!st->priorities[index].background){
+		float ratio=fminf(fmaxf(y/(float)st->hdr->playfieldH,0),1);
+		priority+=((flat?1.f:.5f)-ratio/2.f)*step;
+	}
+	priority+=bias;
+	return (1.0-(double)priority)*(double)st->hdr->priorityCount*100000.0;
+}
+// A listOrder stage's (Stage.listOrder): by priority layer, then its group (0 the actors before the stage's own, 1 the
+// stage's sprites and anims, 2 the other actors), then its place in its group
+static float listKey(int priority, int group, uint32_t seq)
+{
+	return priority * 100000.0f + (float)group * 30000.0f + (float)(seq < 29999 ? seq : 29999);
+}
+
+// An image's pieces a sheet at a time (citro2d starts a draw call whenever the texture changes; an image's pieces
+// never overlap, so the order doesn't change what's drawn), skipping those off the screen.
+// The palette stage sheet `sheet` is drawn through (NULL: a direct color sheet)
+static const uint8_t* stageSheetPalette(const Stage* st, int sheet)
+{
+	if (!st->palettes || st->sheetGroups[sheet] == TANM_DIRECT)
+		return NULL;
+	return st->palettes + st->sheetGroups[sheet] * 1024;
+}
+
+// Renderer.DrawTexture with a color of alpha a below 1 (an object's: a triggered fade's, an AnimColor's): the whole
+// color times a, its alpha too (FNA's Color * float, each channel truncated), through premultiplied blending. So the
+// image adds its colors times t a (t: a texel's alpha) and leaves what's behind times 1 - t a²: more of it than an
+// alpha of a would. Drawn here in one pass: a tint of alpha a (citro2d's stages leave the color c and t a), then
+// texture stage 4 (citro2d's spare, a pass-through it sets once) makes that c t a and t a a (the vertex color's alpha,
+// the tint's, again), blended ONE, ONE_MINUS_SRC_ALPHA. Faded draws one after another share the stage and blending.
+static bool gFading;
+
+// alpha: the color's (a byte over 255). False when it's drawn as it is (opaque); *hidden: not at all (0)
+static bool fadeTint(float alpha, C2D_ImageTint* tint, bool* hidden)
+{
+	int a8 = (int)(alpha * 255.0f + 0.5f);
+	*hidden = a8 <= 0;
+	if (a8 <= 0 || a8 >= 255)
+		return false;
+	C2D_PlainImageTint(tint, C2D_Color32(255, 255, 255, (u8)a8), 0);
+	return true;
+}
+
+static void fadeBegin(void)
+{
+	if (gFading)
+		return;
+	C2D_Flush();
+	C3D_TexEnv* e = C3D_GetTexEnv(4);
+	C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+	C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, 0);
+	C3D_TexEnvSrc(e, C3D_Alpha, GPU_PREVIOUS, GPU_PRIMARY_COLOR, 0);
+	C3D_TexEnvOpAlpha(e, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA, 0);
+	C3D_TexEnvFunc(e, C3D_Both, GPU_MODULATE);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
+	gFading = true;
+}
+
+// (back to the pass-through and the usual alpha blending)
+static void fadeEnd(void)
+{
+	if (!gFading)
+		return;
+	C2D_Flush();
+	C3D_TexEnvInit(C3D_GetTexEnv(4));
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA,
+	               GPU_ONE_MINUS_SRC_ALPHA);
+	gFading = false;
+}
+
+// Renderer.Render with a color (c', a) over a sprite, in its shader (the Enforcer's shield's red pass, in its flash;
+// the color as Renderer.DrawTexture leaves it, already times its own alpha: game.c):
+// the shaded texel times the color's RGB, its alpha times a, through premultiplied blending, so the color's added in
+// full where the sprite is and what's behind kept times 1 - t a (the game's textures premultiplied: t c c'). Here
+// citro2d's stages give the shaded c and t (its tint the flash's, or none), texture stage 4 makes that c t and t a (a
+// from its constant), stage 5 c t c' (c' from its constant), blended ONE, ONE_MINUS_SRC_ALPHA.
+static void premulColorBegin(u32 color)
+{
+	fadeEnd();
+	C2D_Flush();
+	C3D_TexEnv* e = C3D_GetTexEnv(4);
+	C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+	C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, 0);
+	C3D_TexEnvSrc(e, C3D_Alpha, GPU_PREVIOUS, GPU_CONSTANT, 0);
+	C3D_TexEnvOpAlpha(e, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA, 0);
+	C3D_TexEnvFunc(e, C3D_Both, GPU_MODULATE);
+	C3D_TexEnvColor(e, C2D_Color32(255, 255, 255, (u8)(color >> 24)));
+	C3D_TexEnv* e5 = C3D_GetTexEnv(5);
+	C3D_TexEnvSrc(e5, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+	C3D_TexEnvOpRgb(e5, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, 0);
+	C3D_TexEnvFunc(e5, C3D_RGB, GPU_MODULATE);
+	C3D_TexEnvSrc(e5, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+	C3D_TexEnvOpAlpha(e5, GPU_TEVOP_A_SRC_ALPHA, 0, 0);
+	C3D_TexEnvFunc(e5, C3D_Alpha, GPU_REPLACE);
+	C3D_TexEnvColor(e5, color | 0xFF000000u);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+static void premulColorEnd(void)
+{
+	C2D_Flush();
+	C3D_TexEnvInit(C3D_GetTexEnv(4));
+	C3D_TexEnvInit(C3D_GetTexEnv(5));
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA,
+	               GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+// The same with an index sheet, exactly: its color, then its flash over that if it has one (the shader's order: the
+// texel times the color first), anim.c's palette of them, blended ONE, ONE_MINUS_SRC_ALPHA
+static void drawColorFlash(const StageActor* ac, float x, float y)
+{
+	fadeEnd();
+	bool flash = ac->tinted && ac->flashMode;
+	uint8_t color[4] = { (uint8_t)ac->multiply, (uint8_t)(ac->multiply >> 8), (uint8_t)(ac->multiply >> 16),
+	                     (uint8_t)(ac->multiply >> 24) };
+	uint8_t over[4] = { 0, 0, 0, 0 };
+	if (flash) {
+		over[0] = (uint8_t)ac->tint;
+		over[1] = (uint8_t)(ac->tint >> 8);
+		over[2] = (uint8_t)(ac->tint >> 16);
+		over[3] = (uint8_t)(ac->tintBlend * 255.0f + 0.5f);
+		animEndFlash();
+	}
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
+	animBeginColorFlash(color, over);
+	animDrawFrameTinted(ac->set, ac->variant, ac->frame, x, y, 0.5f, ac->flipX, NULL);
+	animEndColorFlash();
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA,
+	               GPU_ONE_MINUS_SRC_ALPHA);
+	if (flash)
+		animBeginFlash(ac->tint, ac->tintBlend);
+}
+
+// Original Basic Animator color: Renderer.DrawTexture multiplies source Color by its byte alpha
+// (including its alpha channel) before drawing through premultiplied blend. Direct and indexed
+// paths preserve the actual current source RGBA; normal/flat use identical source geometry.
+static void drawMarvelOriginalBasic(const StageActor* ac,float viewX,float viewY)
+{
+	fadeEnd();
+	if(ac->hidden)return;
+	float scale=ac->scale>0?ac->scale:1;
+	float x=ac->x+ac->marvelDrawOffsetX-viewX,y=ac->y+ac->marvelDrawOffsetY-ac->z-ac->marvelDrawOffsetZ-viewY;
+	uint32_t packed=ac->marvelComposedColor;
+	if(packed==0xffffffffu) {
+		animDrawFrameScaled(ac->set,ac->variant,ac->frame,x,y,.5f,ac->flipX,scale,NULL);
+		return;
+	}
+	if(animFrameIndexed(ac->set,ac->variant,ac->frame)) {
+		uint8_t color[4]={(uint8_t)packed,(uint8_t)(packed>>8),(uint8_t)(packed>>16),(uint8_t)(packed>>24)};
+		const uint8_t no_flash[4]={0};
+		C2D_Flush();
+		C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA);
+		animBeginColorFlash(color,no_flash);
+		animDrawFrameScaled(ac->set,ac->variant,ac->frame,x,y,.5f,ac->flipX,scale,NULL);
+		animEndColorFlash();C2D_Flush();
+		C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA);
+	}else{
+		premulColorBegin(packed);
+		animDrawFrameScaled(ac->set,ac->variant,ac->frame,x,y,.5f,ac->flipX,scale,NULL);
+		premulColorEnd();
+	}
+}
+
+static void drawImage(const Stage* st, const TstgImage* img, float left, float top, uint8_t flags,
+                      const C2D_ImageTint* tint)
+{
+	const TanmPiece* pieces = &st->pieces[img->pieceFirst];
+	bool fh = flags & TSTG_FLIP_H, fv = flags & TSTG_FLIP_V;
+	uint16_t sheets[32];
+	int sheetCount = 0;
+	for (int i = 0; i < img->pieceCount; i++) {
+		int k = 0;
+		while (k < sheetCount && sheets[k] != pieces[i].sheet)
+			k++;
+		if (k == sheetCount && sheetCount < 32)
+			sheets[sheetCount++] = pieces[i].sheet;
+	}
+	for (int k = 0; k < sheetCount; k++)
+		for (int i = 0; i < img->pieceCount; i++) {
+			const TanmPiece* pc = &pieces[i];
+			if (pc->sheet != sheets[k])
+				continue;
+			// Flipping mirrors the whole image, so each piece moves to the mirrored spot within it.
+			float x = floorf(fh ? left + img->w - pc->offX - pc->w : left + pc->offX);
+			float y = floorf(fv ? top + img->h - pc->offY - pc->h : top + pc->offY);
+			if (x >= SCREEN_W || y >= SCREEN_H || x + pc->w <= 0 || y + pc->h <= 0)
+				continue;
+			animDrawPieceTinted(&st->sheets[pc->sheet], pc, x, y, 0.5f, fh, fv, stageSheetPalette(st, pc->sheet), tint);
+		}
+}
+
+CollisionMap stageCollisionMap(const Stage* st) { return st->map; }
+
+bool stageCell(const Stage* st, int tx, int ty, int16_t* height, uint16_t* flags)
+{
+	const TstgHeader* h = st->hdr;
+	if (tx < 0 || ty < 0 || tx >= h->hmWidth || ty >= h->hmHeight)
+		return false;
+	*height = mapHeight(&st->map, ty * h->hmWidth + tx);
+	if (flags)
+		*flags = mapFlags(&st->map, ty * h->hmWidth + tx);
+	return true;
+}
+
+const TstgObject* stageFindObject(const Stage* st, const char* type)
+{
+	for (uint32_t i = 0; i < st->hdr->objectCount; i++)
+		if (!strcmp(stageString(st, st->objects[i].type), type))
+			return &st->objects[i];
+	return NULL;
+}
+
+static int findPriority(const Stage* st, const char* name)
+{
+	for (int i = 0; i < st->hdr->priorityCount; i++)
+		if (!strcmp(stageString(st, st->priorities[i].name), name))
+			return i;
+	return -1;
+}
+
+// Characters' shadows (ShadowRenderer, silhouette type): the current frame, black, squashed to a quarter
+// of its height (and to three quarters overall in mid-air) on the ground below. The game draws all
+// shadows into one layer (GameObjectLayer's shadow render target) that it lays over the stage with
+// Color.White.WithAlpha(EngineSettings.ShadowOpacity, 0.75): alpha 191, which Renderer.DrawTexture multiplies by
+// 191/255 again (FNA's Color * float, its alpha too, truncated), so 143: the shadows (black, the blob too) leave what's
+// behind times 1 - 143/255. Where shadows overlap (a character's and its weapon's, two characters') it's no darker.
+// Here each is drawn straight on at that alpha, each pixel darkened once (shadowLayerState).
+#define SHADOW_OPACITY (143.0f / 255.0f)
+// (the shadows' pass: the first shadow over a pixel lifts its depth to this, its test GREATER, so the others over it
+// are cut there; then the same shadows again, depth only, put it back)
+#define SHADOW_LAYER_DEPTH 0.6f
+static float gShadowDepth = 0.5f;
+static float gShadowOpacity = SHADOW_OPACITY;
+static bool  gShadowRestore;
+
+// 1: drawing the shadows; 2: putting the depth back where they were drawn; 0: done (citro2d's own state)
+static void shadowLayerState(int pass)
+{
+	C2D_Flush();
+	if (pass == 1) {
+		C3D_AlphaTest(true, GPU_GREATER, 0);
+		C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
+	} else if (pass == 2) {
+		C3D_AlphaTest(true, GPU_GREATER, 0);
+		C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
+	} else {
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+		C3D_AlphaTest(false, GPU_ALWAYS, 0);
+	}
+	gShadowDepth = pass == 1 ? SHADOW_LAYER_DEPTH : 0.5f;
+	gShadowRestore = pass == 2;
+}
+// (ShadowRenderer.Render's silhouette: one source's frame)
+static void drawSilhouetteShadow(const AnimSet* set, uint32_t frame, bool flipX, bool flipY, float shadowX, float shadowY,
+                                 float air, float viewX, float viewY)
+{
+	const TanmFrame* f = &set->frames[frame];
+	if (f->rectW <= 0)
+		return;
+	// The frame's offset from its origin, mirrored when flipped (AnimatedObject2dData.GetDrawArguments).
+	float offX = (float)-f->rectX, offY = (float)-f->rectY;
+	if (flipX)
+		offX = (float)f->rectW - offX;
+	if (flipY)
+		offY = (float)f->rectH - offY;
+	float w = (float)f->rectW, h = (float)f->rectH * 0.25f;
+	if (air >= 20) {
+		w *= 0.75f;
+		h *= 0.75f;
+	}
+	h = fmaxf((float)(int)h, 3);
+	offY = offY * 0.25f + (float)(int)(4.0f + air * 0.0f);
+	animDrawSilhouette(set, 0, frame, flipX, flipY, shadowX - offX - viewX, shadowY - offY - viewY, w, h, gShadowDepth,
+	                   C2D_Color32f(0, 0, 0, gShadowOpacity));
+}
+
+static void drawShadow(const StageActor* ac, float viewX, float viewY)
+{
+	float floorZ = ac->floorHeight, z = ac->hasShadowZ ? ac->shadowZ : ac->z;
+	// (a reticle's drawn over a pit too)
+	if (((int)z < 0 && !ac->shadowFromPit) || ((int)floorZ < 0 && !(ac->shadowBlobSet && ac->shadowReticle)))
+		return;
+	if (ac->shadowMask && !gShadowRestore) { // (the Statue's: through its shadow mask; its depth put back unmasked)
+		const StageMask* m = ac->shadowMask;
+		StageActor plain = *ac;
+		plain.shadowMask = NULL;
+		stageMaskBegin(m, viewX, viewY);
+		shadowLayerState(1); // (the mask in: the shadows' own test again, against it too)
+		drawShadow(&plain, viewX, viewY);
+		stageMaskEnd(m, viewX, viewY);
+		shadowLayerState(1);
+		return;
+	}
+	float air = fmaxf(z - fmaxf(floorZ, 0), 0);
+	float shadowX = ac->x + ac->shadowDX, shadowY = ac->y + ac->shadowDY - fmaxf(floorZ, 0);
+	if (ac->shadowBlobSet && ac->shadowReticle) // (not in the layer: drawn flat after it, drawReticle)
+		return;
+	if (ac->shadowBlobSet) { // (its blob animator, at the shadow's place: Blob scaled 0.75 from 20 up)
+		C2D_ImageTint t;
+		C2D_PlainImageTint(&t, C2D_Color32f(1, 1, 1, gShadowOpacity), 0);
+		animDrawFrameScaled(ac->shadowBlobSet, 0, ac->shadowBlobFrame, shadowX - viewX, shadowY - viewY, gShadowDepth,
+		                    false, ac->shadowBlobScale > 0 ? ac->shadowBlobScale : 1, &t);
+		return;
+	}
+	drawSilhouetteShadow(ac->set, ac->hasShadowFrame ? ac->shadowFrame : ac->frame, ac->flipX, ac->shadowFlipY, shadowX,
+	                     shadowY, air, viewX, viewY);
+	// (_shadowEquipment, at the same floor; its object position the Position setter's: the object's own height even when
+	// _shadow's is pinned to its floor, so Knucklehead's walker's is three quarters of its size as it drops)
+	if (ac->shadowEquipSet && (!ac->hasShadowZ || (int)ac->z >= 0))
+		drawSilhouetteShadow(ac->shadowEquipSet, ac->shadowEquipFrame, ac->flipX, false, shadowX, shadowY,
+		                     ac->hasShadowZ ? fmaxf(ac->z - fmaxf(floorZ, 0), 0) : air, viewX, viewY);
+	if (ac->shadowVehicleSet) // (its board: the shadow's source switched to the vehicle animator)
+		drawSilhouetteShadow(ac->shadowVehicleSet, ac->shadowVehicleFrame, ac->shadowVehicleFlipX, false, shadowX, shadowY,
+		                     air, viewX, viewY);
+}
+
+// A reticle (the hover board stage's shadows: Character.RenderFlat's RenderShadowLayers(reticle: true)): not in the
+// shadows' layer but drawn as it is, flat, after it (before its board), over a pit too; its equipment's _shadowEquipment
+// (a reticle too, its own animator at the same time) once more at the same place
+static void drawReticle(const StageActor* ac, float viewX, float viewY)
+{
+	if (!ac->shadowBlobSet || !ac->shadowReticle || ((int)ac->z < 0 && !ac->shadowFromPit))
+		return;
+	float shadowX = ac->x + ac->shadowDX - viewX, shadowY = ac->y + ac->shadowDY - fmaxf(ac->floorHeight, 0) - viewY;
+	for (int k = ac->shadowEquipSet ? 2 : 1; k > 0; k--)
+		animDrawFrameScaled(ac->shadowBlobSet, 0, ac->shadowBlobFrame, shadowX, shadowY, 0.5f, false, 1, NULL);
+}
+
+// Its board (riding: Character.RenderFlat), its back spark before it
+static void drawBoard(const StageActor* ac, float viewX, float viewY)
+{
+	if (ac->boardSparkSet)
+		animDrawFrame(ac->boardSparkSet, 0, ac->boardSparkFrame, ac->boardSparkX - viewX, ac->boardSparkY - viewY, 0.5f,
+		              false);
+	animDrawFrame(ac->boardSet, 0, ac->boardFrame, ac->boardX - viewX, ac->boardY - viewY, 0.5f, ac->boardFlipX);
+}
+
+bool stageMaskLoad(StageMask* m, const char* base, float playfieldW)
+{
+	memset(m, 0, sizeof(*m));
+	char path[96];
+	snprintf(path, sizeof(path), "%s.txt", base);
+	size_t size;
+	char* txt = dataReadFile(path, &size);
+	if (!txt)
+		return false;
+	char buf[64];
+	snprintf(buf, sizeof(buf), "%.*s", (int)(size < sizeof(buf) - 1 ? size : sizeof(buf) - 1), txt);
+	free(txt);
+	int fx = 1;
+	if (sscanf(buf, "%d %d %d", &m->w, &m->h, &fx) < 2 || m->w <= 0 || m->h <= 0)
+		return false;
+	snprintf(path, sizeof(path), "%s.t3x", base);
+	if (!dataLoadTexture(path, &m->tex))
+		return false;
+	// (_scale: the playfield's width over the game's map width, both ways; a halved map's pixels twice as wide)
+	float scale = playfieldW / (float)(m->w * (fx > 0 ? fx : 1));
+	m->sx = scale * (float)(fx > 0 ? fx : 1);
+	m->sy = scale;
+	m->ok = true;
+	return true;
+}
+
+void stageMaskFree(StageMask* m)
+{
+	if (m->ok)
+		C3D_TexDelete(&m->tex);
+	m->ok = false;
+}
+
+// (the map over the playfield, at that depth, alpha tested: only its blocked pixels)
+static void maskDraw(const StageMask* m, float viewX, float viewY, float depth)
+{
+	Tex3DS_SubTexture sub = { .width = (u16)m->w, .height = (u16)m->h, .left = 0, .top = 1,
+	                          .right = (float)m->w / m->tex.width, .bottom = 1.0f - (float)m->h / m->tex.height };
+	C2D_Image img = { (C3D_Tex*)&m->tex, &sub };
+	C2D_DrawImageAt(img, -viewX, -viewY, depth, NULL, m->sx, m->sy);
+}
+
+void stageMaskBegin(const StageMask* m, float viewX, float viewY)
+{
+	if (!m || !m->ok)
+		return;
+	C2D_Flush();
+	C3D_AlphaTest(true, GPU_GREATER, 0);
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_DEPTH);
+	maskDraw(m, viewX, viewY, 0.9f);
+	C2D_Flush();
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+	C3D_AlphaTest(false, GPU_ALWAYS, 0);
+}
+
+void stageMaskEnd(const StageMask* m, float viewX, float viewY)
+{
+	if (!m || !m->ok)
+		return;
+	C2D_Flush();
+	C3D_AlphaTest(true, GPU_GREATER, 0);
+	C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
+	maskDraw(m, viewX, viewY, 0.5f);
+	C2D_Flush();
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL); // (citro2d's)
+	C3D_AlphaTest(false, GPU_ALWAYS, 0);
+}
+
+static void (*gFlatHook)(void* ctx, float viewX, float viewY);
+static void* gFlatHookCtx;
+
+void stageSetFlatHook(void (*hook)(void* ctx, float viewX, float viewY), void* ctx)
+{
+	gFlatHook = hook;
+	gFlatHookCtx = ctx;
+}
+
+// OutlineShader (Is8Way false): every pixel outside a frame's opaque pixels with one of them left, right, above or below
+// it, in one color. Drawn as the frame's silhouette a pixel each way; ringOnly keeps those off the frame's own pixels
+// (the outline trail's afterimages, nothing drawn over them): its silhouette first marks the depth buffer (alpha
+// tested, nothing drawn), the four copies are depth-tested against it, and the mark is put back to the 2D depth after.
+// Without ringOnly the frame itself is drawn over them right after, which comes to the same.
+static void drawOutline(const AnimSet* set, uint32_t frame, float x, float y, bool flipX, u32 color, bool ringOnly)
+{
+	const TanmFrame* f = &set->frames[frame];
+	if (f->rectW <= 0 || f->rectH <= 0)
+		return;
+	float left = flipX ? x - (float)f->rectX - (float)f->rectW : x + (float)f->rectX, top = y + (float)f->rectY;
+	float w = (float)f->rectW, h = (float)f->rectH;
+	if (ringOnly) {
+		C2D_Flush();
+		C3D_AlphaTest(true, GPU_GREATER, 0);
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_DEPTH);
+		animDrawSilhouette(set, 0, frame, flipX, false, left, top, w, h, 0.9f, color);
+		C2D_Flush();
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+	}
+	static const float d[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+	for (int i = 0; i < 4; i++)
+		animDrawSilhouette(set, 0, frame, flipX, false, left + d[i][0], top + d[i][1], w, h, 0.5f, color);
+	if (ringOnly) {
+		C2D_Flush();
+		C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
+		animDrawSilhouette(set, 0, frame, flipX, false, left, top, w, h, 0.5f, color);
+		C2D_Flush();
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL); // (citro2d's)
+		C3D_AlphaTest(false, GPU_ALWAYS, 0);
+	}
+}
+
+// ---- The port's stereoscopic 3D: each layer at a depth (the eyes' views moved apart by it) ----
+
+#define STEREO_FAR_PX  6.0f // (each eye's shift for the furthest background, the slider all the way up)
+#define STEREO_NEAR_PX 2.0f // (the foreground's, in front of the screen)
+#define MAX_PRIORITIES 64
+
+static float gStereoEye; // the eye's side times the 3D slider: -1 to 1 (0: not in 3D)
+
+void stageSetStereo(float eye) { gStereoEye = eye; }
+
+// Each priority's shift for the eye (added to what's drawn on it): the backgrounds from the furthest (STEREO_FAR_PX)
+// to the main ground (none); the ground, the playfield's layers and the actors' at the screen; the foreground just in
+// front of it; the HUD's at the screen.
+static void stereoShifts(const Stage* st, float* out, int count)
+{
+	int ground = findPriority(st, "BG/Main Ground");
+	for (int p = 0; p < count; p++) {
+		float depth = 0;
+		const char* name = stageString(st, st->priorities[p].name);
+		if (ground > 0 && p < ground)
+			depth = (float)(ground - p) / (float)ground;
+		else if (!strncmp(name, "Foreground", 10) || !strncmp(name, "AboveForeground", 15))
+			depth = -STEREO_NEAR_PX / STEREO_FAR_PX;
+		out[p] = gStereoEye * STEREO_FAR_PX * depth;
+	}
+}
+
+float stageFrameReach(const AnimSet* set, uint32_t frame, bool turned)
+{
+	const TanmFrame* f = &set->frames[frame];
+	float rx = fmaxf(fabsf((float)f->rectX), fabsf((float)(f->rectX + f->rectW)));
+	if (!turned)
+		return rx;
+	float ry = fmaxf(fabsf((float)f->rectY), fabsf((float)(f->rectY + f->rectH)));
+	return sqrtf(rx * rx + ry * ry);
+}
+
+bool stageReachesScreen(float x, float reach, float viewX)
+{
+	return x + reach >= viewX - STEREO_FAR_PX - 2 && x - reach <= viewX + SCREEN_W + STEREO_FAR_PX + 2;
+}
+
+// A row actor's copy k (StageActor.repeat): where its own actor was placed (game.c sceneActors' copies)
+static float rowCopyX(const StageActor* ac, int k)
+{
+	return k ? ac->repeatX + (float)(k * ac->repeatSpacing) : ac->repeatX;
+}
+
+// A row actor's reach (a plain actor's: actorOffScreen's, its frame's alone)
+static float rowReach(const StageActor* ac)
+{
+	float scale = ac->scale > 1 ? ac->scale : 1;
+	return stageFrameReach(ac->set, ac->frame, ac->rotation != 0) * scale;
+}
+
+// A row actor none of whose copies reaches the screen (each copy's actor would have been left out)
+static bool rowOffScreen(const StageActor* ac, float viewX)
+{
+	float r = rowReach(ac);
+	for (int j = 0; j < ac->repeat; j++)
+		if (stageReachesScreen(rowCopyX(ac, ac->repeatFrom + j), r, viewX))
+			return false;
+	return true;
+}
+
+// A row actor's copies, as their own (plain) actors' items one after another would draw them: each one's fadeEnd (the
+// first's does all there is to do) and its frame, at its place; one its own actor's cull (viewX0) would have left out,
+// not drawn
+static void drawRow(const StageActor* ac, float viewX0, float viewX, float viewY)
+{
+	float r = rowReach(ac), xs[32];
+	int n = 0;
+	fadeEnd();
+	for (int j = 0; j < ac->repeat; j++) {
+		float x = rowCopyX(ac, ac->repeatFrom + j);
+		if (!stageReachesScreen(x, r, viewX0))
+			continue;
+		xs[n++] = x - viewX;
+		if (n == (int)(sizeof xs / sizeof xs[0])) {
+			animDrawFrameRowTinted(ac->set, ac->variant, ac->frame, xs, n, ac->y - ac->z - viewY, 0.5f, ac->flipX, NULL);
+			n = 0;
+		}
+	}
+	if (n)
+		animDrawFrameRowTinted(ac->set, ac->variant, ac->frame, xs, n, ac->y - ac->z - viewY, 0.5f, ac->flipX, NULL);
+}
+
+// An actor nothing of which reaches the screen's columns (its frames, the shadow under them, its afterimages and its
+// board): left out of the list, which draws the same without it (its sorting, and its pieces' checks one by one,
+// spared)
+static bool actorOffScreen(const StageActor* ac, float viewX)
+{
+	float scale = ac->scale > 1 ? ac->scale : 1;
+	float r = stageFrameReach(ac->set, ac->frame, ac->rotation != 0) * scale;
+	if (ac->overlaySet)
+		r = fmaxf(r, stageFrameReach(ac->overlaySet, ac->overlayFrame, false) * scale);
+	if (ac->charOverlaySet)
+		r = fmaxf(r, stageFrameReach(ac->charOverlaySet, ac->charOverlayFrame, false) * scale);
+	if (ac->underlaySet)
+		r = fmaxf(r, stageFrameReach(ac->underlaySet, ac->underlayFrame, false));
+	if (ac->vfxSet)
+		r = fmaxf(r, stageFrameReach(ac->vfxSet, ac->vfxFrame, false));
+	if (stageReachesScreen(ac->x+(ac->marvelOriginalBasicColor?ac->marvelDrawOffsetX:0),r,viewX))
+		return false;
+	if (ac->marvelOriginalBasicColor && ac->shadow && ac->shadowBlobSet &&
+	    stageReachesScreen(ac->x+ac->shadowDX,
+	        stageFrameReach(ac->shadowBlobSet,ac->shadowBlobFrame,false),viewX))return false;
+	for (int g = 0; g < ac->ghostCount; g++)
+		if (stageReachesScreen(ac->ghosts[g].x, stageFrameReach(ac->set, ac->ghosts[g].frame, false), viewX))
+			return false;
+	return !ac->boardSet || !stageReachesScreen(ac->boardX, stageFrameReach(ac->boardSet, ac->boardFrame, false), viewX);
+}
+
+// An actor's color over its sprite and its overlays: its tinted flash's (faded too for a faded boss), or its opacity;
+// false when there's none
+static bool actorTint(const StageActor* ac, C2D_ImageTint* tint)
+{
+	if (ac->tinted) {
+		u32 color = ac->tint;
+		if (ac->colorFade && ac->alpha > 0 && ac->alpha < 1) // (a faded boss in its hurt or death flash: faded too)
+			color = (color & 0x00FFFFFFu) | ((u32)(ac->alpha * 255.0f + 0.5f) << 24);
+		C2D_PlainImageTint(tint, color, ac->tintBlend);
+	} else if (ac->alpha > 0 && ac->alpha < 1)
+		C2D_PlainImageTint(tint, C2D_Color32f(1, 1, 1, ac->alpha), 0);
+	return ac->tinted || (ac->alpha > 0 && ac->alpha < 1);
+}
+
+void stageDraw(Stage* st, float viewX0, float viewY, float centerX, float centerY, const StageActor* actors,
+               int actorCount)
+{
+	const TstgHeader* h = st->hdr;
+	gShadowOpacity=st->marvelOriginalSourceCount?st->marvelOriginalShadowAlpha:SHADOW_OPACITY;
+	float viewX = viewX0; // (the eye's, per layer, when drawn)
+	float shift[MAX_PRIORITIES] = { 0 };
+	int shiftCount = h->priorityCount < MAX_PRIORITIES ? h->priorityCount : MAX_PRIORITIES;
+	if (gStereoEye != 0)
+		stereoShifts(st, shift, shiftCount);
+	float cx = centerX, cy = centerY;
+	static DrawItem* items; // (and after them, as many again: the sort's scratch)
+	static uint32_t capacity;
+	uint32_t need = h->spriteCount + h->animCount + actorCount * 4 + 4;
+	if (need > capacity) {
+		free(items);
+		items = malloc(need * 2 * sizeof(DrawItem));
+		capacity = items ? need : 0;
+		if (!items)
+			return;
+	}
+
+	uint32_t n = 0;
+	for (uint32_t i = 0; i < h->spriteCount; i++) {
+		const TstgSprite* s = &st->sprites[i];
+		if ((s->flags & TSTG_START_OFF) || st->spriteOff[i])
+			continue;
+		const TstgImage* img = &st->images[s->image];
+		float left = s->x - s->originX + (s->x + s->originX - cx) * s->parallaxX;
+		float top = s->y - s->originY + (s->y + s->originY - cy) * s->parallaxY;
+		if (left > viewX + SCREEN_W || top > viewY + SCREEN_H || left + img->w < viewX || top + img->h < viewY)
+			continue;
+		double key=st->marvelOriginalSourceCount ?
+		    marvelSourcePriorityKey(st,s->priority,s->y,false,0) :
+		    st->listOrder ? listKey(s->priority,1,i) : sortKey(st,s->priority,s->y);
+		uint64_t tie=st->marvelOriginalSourceCount?marvelDrawTie(st,st->marvelSpriteSourceOrdinals[i],1,i):0;
+		items[n++]=(DrawItem){key,0,s->priority,i,tie};
+	}
+	for (uint32_t i = 0; i < h->animCount; i++) {
+		const TstgAnim* a = &st->anims[i];
+		if ((a->flags & TSTG_START_OFF) || st->animLive[i])
+			continue;
+		float x = a->x + (a->x - cx) * a->parallaxX, y = a->y + (a->y - cy) * a->parallaxY;
+		// Its frame's rectangle once its set is loaded (Stage 5's train behind the platform reaches a screen and more
+		// from its origin), until then anything near the view
+		const Animator* an = &st->animators[i];
+		if (!an->set && st->animSets[a->set].blob) // (its set in already, for another piece: its frame known)
+			animSetFor(st, i);
+		const TanmFrame* fr = an->set ? &an->set->frames[animatorFrame(an)] : NULL;
+		if (fr && fr->rectW > 0 && fr->rectH > 0) {
+			float left = (a->flags & TSTG_FLIP_H) ? x - fr->rectX - fr->rectW : x + fr->rectX, top = y + fr->rectY;
+			if (left > viewX + SCREEN_W || left + fr->rectW < viewX || top > viewY + SCREEN_H || top + fr->rectH < viewY)
+				continue;
+		} else if (x < viewX - ANIM_MARGIN || x > viewX + SCREEN_W + ANIM_MARGIN ||
+		           y < viewY - ANIM_MARGIN || y > viewY + SCREEN_H + ANIM_MARGIN) {
+			continue;
+		}
+		if (!animSetFor(st, i))
+			continue;
+		items[n++] = (DrawItem){ st->listOrder ? listKey(a->priority, 1, h->spriteCount + i) : sortKey(st, a->priority, a->y),
+		                         1, a->priority, i };
+	}
+	// The color overlays (ColorOverlayGameObject.Render): the background's over everything behind its layer, the
+	// foreground's over everything up to its own.
+	int dimPriority = st->dimLayer;
+	if (st->backgroundColor[3] > 0 && dimPriority >= 0 && n < capacity)
+		items[n++] = (DrawItem){ dimPriority * 100000.0f + 99999.0f, 4, (uint16_t)dimPriority, 0 };
+	int fgPriority = st->foregroundLayer;
+	if (fgPriority < 0)
+		fgPriority = st->hdr->priorityCount - 1;
+	if (st->foregroundColor[3] > 0 && n < capacity)
+		items[n++] = (DrawItem){ fgPriority * 100000.0f + 99999.0f, 4, (uint16_t)fgPriority, 1 };
+	int actorPriority = st->actorLayer;
+	if (actorPriority < 0)
+		actorPriority = 0;
+	// Shadows go on the game's shadow layer, over everything else on it.
+	int shadowPriority = st->shadowLayer;
+	int pitPriority = st->pitLayer;
+	// (the actors' named layers, each name found once a frame: actors of a kind share theirs)
+	const char* layerNames[16];
+	int layerPriorities[16], layerCount = 0;
+	// A character's overlay animator is drawn at its render priority - 1e-5 (Character.Render). Within a layer the
+	// game's priority is its value + (0.5 - Y / PlayfieldSize.Y / 2) * PriorityStep (GameObject2d.GetRenderPriority,
+	// PriorityStep = 1 / the layer count): 1e-5 is a Y this much further down (in front), enough for the grab's arms
+	// to be over the victim held 0.1 in front of the grabber.
+	float overlayDY = 1e-5f * 2.0f * (float)h->playfieldH * (float)h->priorityCount;
+	for (int i = 0; i < actorCount; i++) {
+		if (!actors[i].set ||
+		    (actors[i].repeat > 1 ? rowOffScreen(&actors[i], viewX0) : actorOffScreen(&actors[i], viewX0)))
+			continue;
+		int priority = actorPriority;
+		bool top = false; // (priority 0, an animator's Render(): in front of every layer)
+		if (actors[i].layer && actors[i].layer[0]) {
+			// A named layer (one the stage lacks, such as HUD, goes over everything).
+			int found = 0;
+			while (found < layerCount && layerNames[found] != actors[i].layer)
+				found++;
+			if (found < layerCount)
+				priority = layerPriorities[found];
+			else {
+				priority = findPriority(st, actors[i].layer);
+				if (layerCount < 16) {
+					layerNames[layerCount] = actors[i].layer;
+					layerPriorities[layerCount++] = priority;
+				}
+			}
+			if (priority < 0) {
+				priority = st->hdr->priorityCount - 1;
+				top = true;
+			}
+		}
+		// Inside a pit: behind the ground over it (its PitObjects layer), from a layer in front of that
+		if (actors[i].inPit && pitPriority >= 0 && pitPriority < priority && !st->priorities[priority].background)
+			priority = pitPriority;
+		double key = st->listOrder ? listKey(priority, actors[i].beforeStageAnims ? 0 : 2, (uint32_t)i)
+		          : top           ? (double)h->priorityCount * 100000.0 + actors[i].y // (after the last layer, its overlay too)
+		                          : objectSortKey(st, priority, actors[i].y);
+		uint64_t tie=0;
+		if (st->marvelOriginalSourceCount && !top) {
+			float sortY=actors[i].marvelHasOriginalSortY?actors[i].marvelOriginalSortY:actors[i].y;
+			key=marvelSourcePriorityKey(st,priority,sortY,actors[i].marvelOriginalFlat,actors[i].marvelOriginalPriorityBias);
+			tie=marvelDrawTie(st,actors[i].marvelSourceOrdinalPlusOne,actors[i].marvelSourceDrawSuborder,i);
+		}
+		if (actors[i].marvelOriginalFlat) {
+			// Original Basic.RenderFlat: genuine background priority, flat path one time only, no silhouette or
+			// board substitution. Never draw via ordinary path if an exact source lease wasn't installed.
+			if (!st->marvelOriginalSourceCount || !actors[i].marvelSourceOrdinalPlusOne ||
+			    !st->priorities[priority].background || top || actors[i].shadow || actors[i].repeat>1)
+				continue;
+			items[n++]=(DrawItem){key,8,(uint16_t)priority,i,tie};
+			continue;
+		}
+		items[n++] = (DrawItem){ key, 2, (uint16_t)priority, i,tie };
+		if (actors[i].charOverlaySet)
+			items[n++] = (DrawItem){ st->listOrder ? key + 0.5f : objectSortKey(st, priority, actors[i].y + overlayDY), 6,
+			                         (uint16_t)priority, i };
+		double flatKey = shadowPriority >= 0 ? shadowPriority * 100000.0f + 99999.0f : sortKey(st, actorPriority, -1);
+		uint16_t flatPriority = (uint16_t)(shadowPriority >= 0 ? shadowPriority : actorPriority);
+		if (actors[i].shadow)
+			items[n++] = (DrawItem){ flatKey, 3, flatPriority, i };
+		// (Its board: drawn flat right after its shadow.)
+		if (actors[i].boardSet)
+			items[n++] = (DrawItem){ flatKey, 5, flatPriority, i };
+	}
+	// (the flat pass's hook, just under the shadows: the puddles' ripples)
+	if (gFlatHook && n < capacity) {
+		double hookKey = shadowPriority >= 0 ? shadowPriority * 100000.0f + 99998.0f : sortKey(st, actorPriority, -2);
+		items[n++] = (DrawItem){ hookKey, 7, (uint16_t)(shadowPriority >= 0 ? shadowPriority : actorPriority), 0 };
+	}
+	sortDrawItems(items, items + capacity, n);
+
+	for (uint32_t k = 0; k < n; k++) {
+		viewX = viewX0 - (items[k].priority < shiftCount ? shift[items[k].priority] : 0);
+		if (items[k].kind == 0) {
+			const TstgSprite* s = &st->sprites[items[k].index];
+			float left = s->x - s->originX + (s->x + s->originX - cx) * s->parallaxX;
+			float top = s->y - s->originY + (s->y + s->originY - cy) * s->parallaxY;
+			// (its object's color: a triggered fade's alpha, as Renderer.DrawTexture has it)
+			const float* alpha = st->spriteAlpha[items[k].index];
+			C2D_ImageTint fade;
+			bool hidden = false;
+			bool faded = alpha && fadeTint(*alpha, &fade, &hidden);
+			if (hidden)
+				continue;
+			if (faded)
+				fadeBegin();
+			else
+				fadeEnd();
+			drawImage(st, &st->images[s->image], left - viewX, top - viewY, s->flags, faded ? &fade : NULL);
+		} else if (items[k].kind == 1) {
+			const TstgAnim* a = &st->anims[items[k].index];
+			const Animator* an = &st->animators[items[k].index];
+			float x = a->x + (a->x - cx) * a->parallaxX, y = a->y + (a->y - cy) * a->parallaxY;
+			const float* alpha = st->animAlpha[items[k].index];
+			C2D_ImageTint fade;
+			bool hidden = false;
+			bool faded = alpha && fadeTint(*alpha, &fade, &hidden);
+			if (hidden)
+				continue;
+			if (faded)
+				fadeBegin();
+			else
+				fadeEnd();
+			animDrawFrameTinted(an->set, a->variant, animatorFrame(an), x - viewX, y - viewY, 0.5f, a->flags & TSTG_FLIP_H,
+			                    faded ? &fade : NULL);
+		} else if (items[k].kind == 2 && actors[items[k].index].repeat > 1) {
+			drawRow(&actors[items[k].index], viewX0, viewX, viewY); // (an ExpandableHazard's row: StageActor.repeat)
+		} else if (items[k].kind == 8 || (items[k].kind == 2 && actors[items[k].index].marvelOriginalBasicColor)) {
+			// Original Basic RenderFlat is a distinct item. Routine below uses the same true
+			// Animator source color and (x,y-z) geometry, not a silhouette/normal fallback.
+			const StageActor* ac=&actors[items[k].index];
+			if(ac->marvelOriginalBasicColor)drawMarvelOriginalBasic(ac,viewX,viewY);
+		} else if (items[k].kind == 2) {
+			const StageActor* ac = &actors[items[k].index];
+			// (a BasicAnim's faded color: its frame as Renderer.DrawTexture draws it; its other parts as usual)
+			C2D_ImageTint fade;
+			bool fadeHidden = false;
+			bool faded = ac->colorFade && !ac->tinted && ac->alpha > 0 && ac->alpha < 1 &&
+			             fadeTint(ac->alpha, &fade, &fadeHidden);
+			if (!faded || ac->hidden || ac->clipped || ac->ghostCount || ac->underlaySet || ac->overlaySet ||
+			    (ac->vfxSet && ac->vfxBehind) || ac->outline || ac->outlineGhostCount)
+				fadeEnd();
+			// (a mutation's outline trail: outlines only, under everything of it)
+			for (int g = 0; g < ac->outlineGhostCount; g++)
+				drawOutline(ac->set, ac->outlineGhosts[g].frame, ac->outlineGhosts[g].x - viewX,
+				            ac->outlineGhosts[g].y - viewY, ac->outlineGhosts[g].flipX, ac->outlineGhosts[g].color, true);
+			// (its outline, before any flash's drawing mode: under it, which covers their part on its own pixels)
+			if (ac->outline && !ac->hidden && !ac->clipped)
+				drawOutline(ac->set, ac->frame, ac->x - viewX, ac->y - ac->z - viewY, ac->flipX, ac->outlineColor, false);
+			// Trail.Render: the afterimages, before (under) the character. MotionTrail draws each at the sprite's own
+			// alpha (its filter's GetColor: white) through the TintedFlash shader in Trail mode with its color (the
+			// motion trail filters, indexed or not): anim.c animBeginTrail, its color's alpha dimming it.
+			for (int g = 0; g < ac->ghostCount; g++) {
+				u32 gc = ac->ghosts[g].color;
+				const uint8_t col[4] = { (uint8_t)gc, (uint8_t)(gc >> 8), (uint8_t)(gc >> 16), (uint8_t)(gc >> 24) };
+				animBeginTrail(col);
+				animDrawFrameTinted(ac->set, 0, ac->ghosts[g].frame, ac->ghosts[g].x - viewX, ac->ghosts[g].y - viewY, 0.5f,
+				                    ac->ghosts[g].flipX, NULL);
+				animEndTrail();
+			}
+			if (ac->underlaySet && !ac->underlayOver)
+				animDrawFrame(ac->underlaySet, 0, ac->underlayFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f,
+				              ac->flipX);
+			// (a burnt player's flames: the player's priority + 0.0001 as the underlay's, drawn after it, so over it at
+			// the same depth; beneath him)
+			if (ac->vfxSet && ac->vfxBehind)
+				animDrawFrame(ac->vfxSet, 0, ac->vfxFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->flipX);
+			C2D_ImageTint tint;
+			bool useTint = actorTint(ac, &tint);
+			float scale = ac->scale > 0 ? ac->scale : 1;
+			if (ac->tinted && ac->flashMode)
+				animBeginFlash(ac->tint, ac->tintBlend);
+			if (ac->trailMode)
+				animBeginTrail(ac->trailColor);
+			if (ac->overlaySet && ac->overlayBehind) {
+				if (faded) // (a faded boss's weapon: the same color as the boss)
+					fadeBegin();
+				animDrawFrameScaled(ac->overlaySet, 0, ac->overlayFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f,
+				                    ac->flipX, scale, faded ? &fade : ac->tinted ? &tint : NULL);
+			}
+			if (ac->clipped) // (a part of the frame: the Laser's beam over a character)
+				animDrawFrameRect(ac->set, ac->frame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->clipL - viewX,
+				                  ac->clipT - viewY, ac->clipR - viewX, ac->clipB - viewY);
+			else if (!ac->hidden) {
+				const C2D_ImageTint* t = faded ? &fade : useTint ? &tint : NULL;
+				if (faded)
+					fadeBegin();
+				if (ac->multiply && animFrameIndexed(ac->set, ac->variant, ac->frame)) {
+					drawColorFlash(ac, ac->x - viewX, ac->y - ac->z - viewY);
+				} else if (ac->multiply) { // (a direct color sheet: in its flash, if it has one, its tint, the color after)
+					premulColorBegin(ac->multiply);
+					animDrawFrameTinted(ac->set, ac->variant, ac->frame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->flipX,
+					                    t);
+					premulColorEnd();
+				} else if (scale != 1)
+					animDrawFrameScaled(ac->set, ac->variant, ac->frame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f,
+					                    ac->flipX, scale, t);
+				else if (ac->flipY || ac->rotation != 0)
+					animDrawFrameEx(ac->set, ac->frame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->flipX,
+					                ac->flipY, ac->rotation, t);
+				else
+					animDrawFrameTinted(ac->set, ac->variant, ac->frame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->flipX,
+					                    t);
+				if (ac->rankSet) // (Enemy.RenderCustomOverlay: its armor, its priority, after it and its flash)
+					animDrawFrameScaled(ac->rankSet, 0, ac->rankFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->flipX,
+					                    scale, t);
+				if (ac->vfxSet || ac->underlaySet || (ac->overlaySet && !faded))
+					fadeEnd();
+			}
+			if (ac->overlaySet && !ac->overlayBehind) {
+				if (faded)
+					fadeBegin();
+				animDrawFrameScaled(ac->overlaySet, 0, ac->overlayFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f,
+				                    ac->flipX, scale, faded ? &fade : ac->tinted ? &tint : NULL);
+				if (faded)
+					fadeEnd();
+			}
+			if (ac->tinted && ac->flashMode)
+				animEndFlash();
+			if (ac->trailMode)
+				animEndTrail();
+			if (ac->vfxSet && !ac->vfxBehind && ac->vfxTinted) { // (TintedFlashEffect.Render(_vfxLayerAnimator))
+				if (ac->tinted && ac->flashMode)
+					animBeginFlash(ac->tint, ac->tintBlend);
+				if (ac->trailMode)
+					animBeginTrail(ac->trailColor);
+				animDrawFrameTinted(ac->vfxSet, 0, ac->vfxFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->flipX,
+				                    useTint ? &tint : NULL);
+				if (ac->tinted && ac->flashMode)
+					animEndFlash();
+				if (ac->trailMode)
+					animEndTrail();
+			} else if (ac->vfxSet && !ac->vfxBehind) {
+				animDrawFrame(ac->vfxSet, 0, ac->vfxFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f, ac->flipX);
+			}
+			if (ac->underlaySet && ac->underlayOver) // (its priority just before the actor's: over its VFX layer too)
+				animDrawFrame(ac->underlaySet, 0, ac->underlayFrame, ac->x - viewX, ac->y - ac->z - viewY, 0.5f,
+				              ac->flipX);
+		} else if (items[k].kind == 4) {
+			fadeEnd();
+			const uint8_t* c = items[k].index ? st->foregroundColor : st->backgroundColor;
+			C2D_DrawRectSolid(0, 0, 0.5f, SCREEN_W, SCREEN_H, C2D_Color32(c[0], c[1], c[2], c[3]));
+		} else if (items[k].kind == 5) {
+			fadeEnd();
+			drawBoard(&actors[items[k].index], viewX, viewY);
+		} else if (items[k].kind == 7) {
+			fadeEnd();
+			gFlatHook(gFlatHookCtx, viewX, viewY);
+		} else if (items[k].kind == 6) {
+			// Character._overlayAnimator (drawn when the character's animator is: its tinted flash too), at its offset
+			fadeEnd();
+			const StageActor* ac = &actors[items[k].index];
+			if (ac->hidden || ac->clipped)
+				continue;
+			C2D_ImageTint tint;
+			bool useTint = actorTint(ac, &tint);
+			if (ac->tinted && ac->flashMode)
+				animBeginFlash(ac->tint, ac->tintBlend);
+			if (ac->trailMode)
+				animBeginTrail(ac->trailColor);
+			animDrawFrameScaled(ac->charOverlaySet, 0, ac->charOverlayFrame, ac->x + ac->charOverlayDX - viewX,
+			                    ac->y - ac->z + ac->charOverlayDY - viewY, 0.5f, ac->flipX, ac->scale > 0 ? ac->scale : 1,
+			                    useTint ? &tint : NULL);
+			if (ac->tinted && ac->flashMode)
+				animEndFlash();
+			if (ac->trailMode)
+				animEndTrail();
+		} else {
+			// The shadows' layer (GameObjectLayer.Render: every shadow into its render target, laid over at the shadow
+			// priority, then each object's RenderFlat): the run of shadows at this place, each pixel darkened once,
+			// then the boards drawn flat with them
+			fadeEnd();
+			uint32_t end = k;
+			while (end < n && (items[end].kind == 3 || items[end].kind == 5) && items[end].key == items[k].key)
+				end++;
+			for (int pass = 1; pass <= 2; pass++) {
+				shadowLayerState(pass);
+				for (uint32_t j = k; j < end; j++)
+					if (items[j].kind == 3)
+						drawShadow(&actors[items[j].index], viewX0 - (items[j].priority < shiftCount ? shift[items[j].priority] : 0),
+						           viewY);
+			}
+			shadowLayerState(0);
+			for (uint32_t j = k; j < end; j++) {
+				float vx = viewX0 - (items[j].priority < shiftCount ? shift[items[j].priority] : 0);
+				if (items[j].kind == 3)
+					drawReticle(&actors[items[j].index], vx, viewY);
+				else if (items[j].kind == 5)
+					drawBoard(&actors[items[j].index], vx, viewY);
+			}
+			k = end - 1;
+		}
+	}
+	fadeEnd();
+}
+
+/* Exact actual source Stage draw at source logical viewport; does not
+ * mutate camera, source fader, original placement or stock default. */
+bool stageDrawOriginalViewportCentered(Stage*st,float x,float y,float centerX,float centerY,unsigned w,unsigned h,const StageActor*actors,int count)
+{
+    if(!st||!st->hdr||!st->marvelOriginalSourceCount||sourceViewport||w!=480||h!=270||
+       !isfinite(x)||!isfinite(y)||!isfinite(centerX)||!isfinite(centerY)||count<0||(count&&!actors))return false;
+    /* Preserve preexisting native viewport rather than modifying stock
+     * mode; actual source camera shake changes draw origin only. */
+    const int oldW=screenW,oldH=screenH;
+    sourceViewport=true;screenW=(int)w;screenH=(int)h;
+    stageDraw(st,x,y,centerX,centerY,actors,count);
+    screenW=oldW;screenH=oldH;sourceViewport=false;return true;
+}
+bool stageDrawOriginalViewport(Stage*st,float x,float y,unsigned w,unsigned h,const StageActor*actors,int count)
+{return stageDrawOriginalViewportCentered(st,x,y,x+(float)w*.5f,y+(float)h*.5f,w,h,actors,count);}
+
+
+===== SOURCE egr-stage/source/stage.h BYTE 0 =====
+// Loading and drawing of packed stages (.stg, see include/stage_format.h).
+#pragma once
+#include "anim.h"
+#include "physics.h"
+#include "stage_format.h"
+
+typedef struct {
+	void*               blob;
+	const TstgHeader*   hdr;
+	const uint32_t*     sheetNames;
+	const TstgPriority* priorities;
+	const uint32_t*     animSetNames;
+	const TstgImage*    images;
+	const TanmPiece*    pieces;
+	const TstgSprite*   sprites;
+	const TstgAnim*     anims;
+	const TstgObject*   objects;
+	CollisionMap        map;          // the heightmap (its arrays in the blob)
+	const float*        path;         // camera path, pathCount (x, y) pairs
+	const char*         strings;
+	C3D_Tex*            sheets;
+	const uint8_t*      palettes;     // the sheets' palettes, 256 RGBA8 each (NULL: none)
+	const uint8_t*      sheetGroups;  // each sheet's palette (TANM_DIRECT: a direct color sheet)
+	AnimSet*            animSets;     // loaded lazily, the first time one of their anims is on screen
+	bool*               animSetTried; // load attempted (failed loads aren't retried)
+	Animator*           animators;    // one per TstgAnim
+	bool*               animLive;     // one per TstgAnim: a scene object (BasicAnim) draws it instead
+	bool*               spriteOff;    // one per TstgSprite: not drawn (survival: another background's)
+	const float**       spriteAlpha;  // one per TstgSprite: its object's color alpha (a triggered fade), or NULL
+	const float**       animAlpha;    // one per TstgAnim: the same, for an anim the stage itself draws
+	uint8_t             backgroundColor[4]; // the color overlays' colors: behind (on BackgroundFlash)
+	uint8_t             foregroundColor[4]; // ...and over everything (on AboveForegroundVFX)
+	// (the layers stageDraw puts things on, found by name at load: -1 when the stage hasn't one)
+	int                 dimLayer, foregroundLayer, actorLayer, shadowLayer, pitLayer;
+	// A scene that isn't 3D (the world map; set by its caller after stageLoad): its render priorities have no Y, so
+	// everything on a layer is at one depth and the engine's list order decides (GameObjectLayer.Render: the scene's
+	// objects in order, the later over the earlier). Each layer: the actors marked beforeStageAnims, then the stage's
+	// sprites and anims, then the other actors, each in its own order; never by Y.
+	bool                listOrder;
+	// Borrowed immutable real paired writer sprite->source ordinals (+1); lifetime within this admitted room.
+	const uint32_t* marvelSpriteSourceOrdinals;
+	uint32_t marvelOriginalSourceCount;
+	float marvelOriginalShadowAlpha; // original composed effective byte alpha, not stock fallback.
+
+} Stage;
+
+// Lists the .stg files on the SD card (paths relative to the data root), sorted. Scans once.
+int         stageFindAll(char* const** paths);
+bool        stageLoad(Stage* st, const char* path);
+// Optional product admission: synchronous read-only bytes from the one
+// actual dataReadFile, before any Stage table/header walk. The callback
+// must not take ownership, mutate the bytes, publish a room, or keep the
+// borrowed pointer. Its caller owns the accepted artifact/room context.
+typedef bool (*StageByteAdmission)(void*, const char*, const uint8_t*, size_t);
+bool        stageLoadAdmitted(Stage*, const char*, StageByteAdmission, void*);
+bool        stageLoadDataAdmitted(Stage*, const char*, StageByteAdmission, void*);
+// Product admission and separate output are required. Only a successful load
+// writes the count of the very allocation Stage now owns. Graphics failure
+// never publishes a count. Caller guards the matching Stage's lifetime.
+bool        stageLoadAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
+bool        stageLoadDataAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
+// A stage in two parts (a stage of several rooms keeps every room's data, but only the current room's graphics):
+// its data (layout, collision, camera path), then its sheets; stageFreeGraphics lets go of the sheets and animation
+// sets, keeping the data. stageLoad does both.
+bool        stageLoadData(Stage* st, const char* path);
+bool        stageLoadGraphics(Stage* st);
+void        stageFreeGraphics(Stage* st);
+void        stageFree(Stage* st);
+const char* stageString(const Stage* st, uint32_t offset);
+int         stageLoadedAnimSets(const Stage* st);
+
+// The stage's collision data, for physics.c.
+CollisionMap stageCollisionMap(const Stage* st);
+// Heightmap cell lookup (for debug drawing; use physics.h for collision); out-of-range cells return false.
+bool     stageCell(const Stage* st, int tx, int ty, int16_t* height, uint16_t* flags);
+// Finds the first object of a type; returns NULL if none.
+const TstgObject* stageFindObject(const Stage* st, const char* type);
+
+// Something drawn in the stage's draw order (players, enemies...), on the Default layer by its Y.
+typedef struct {
+	const AnimSet* set;
+	uint32_t       frame;
+	uint8_t        variant;       // the set's texture variant its frame's drawn from (a decoration's CurrentPalette)
+	float          x, y, z;       // ground position and height; drawn at (x, y - z)
+	bool           flipX;
+	// An ExpandableHazard's row as one actor: copies repeatFrom to repeatFrom + repeat - 1 of it, copy k at repeatX +
+	// k * repeatSpacing (copy 0 at repeatX itself; x is the first's), drawn one after another in its place, each left
+	// out that its own actor would have been (stage.c rowCopyX). Only for an actor drawn plainly (none of the parts and
+	// effects below: game.c actorPlain). 0 or 1: the actor alone.
+	uint16_t       repeat, repeatFrom;
+	int            repeatSpacing;
+	float          repeatX;
+	const AnimSet* underlaySet;   // drawn just beneath the actor (Mondo's skateboard), or NULL
+	uint32_t       underlayFrame;
+	bool           underlayOver;  // (drawn just over it instead)
+	const AnimSet* overlaySet;    // drawn just over the actor (an enemy's weapon), or NULL
+	uint32_t       overlayFrame;
+	bool           overlayBehind; // (EquipmentRenderInFront false: drawn just beneath it instead)
+	const AnimSet* charOverlaySet; // Character._overlayAnimator (its own set, playing): drawn just in front of it (a draw
+	uint32_t       charOverlayFrame; // of its own, its render priority 1e-5 before the actor's), or NULL
+	float          charOverlayDX, charOverlayDY; // (its OverlayAnimationOffset: x, y - z)
+	const AnimSet* rankSet;       // drawn right over its frame, in its tint (an enemy's rank overlay, Enemy.RenderCustomOverlay)
+	uint32_t       rankFrame;
+	const AnimSet* vfxSet;        // drawn over everything of the actor, untinted (a player's VFX layer), or NULL
+	uint32_t       vfxFrame;
+	bool           vfxBehind;     // (drawn just beneath it instead: a burnt player's flames)
+	bool           vfxTinted;     // (in the actor's flash: the infinite ninja power flash, Player.Render's)
+	float          alpha;         // opacity (Animator.AnimColor's alpha); 0 means opaque
+	bool           colorFade;     // that alpha drawn as Renderer.DrawTexture draws its color's (a BasicAnim's fades)
+	int            ghostCount;    // motion-trail afterimages behind it, each one flat color (screen positions)
+	struct { uint32_t frame; float x, y; bool flipX; u32 color; } ghosts[3];
+	bool           hidden;        // only its shadow is drawn
+	bool           flipY;
+	float          scale;         // Animator.Scale around its origin (the screen toss); 0 means 1
+	float          rotation;      // radians, around its origin (particles)
+	const char*    layer;         // its render priority's name; NULL or "" for the Default layer
+	bool           inPit;         // inside a pit (GameObject2d.GetGamePriorityInfo): on the stage's PitObjects layer
+	                              // when that's behind its own (and its own isn't a background one)
+	u32            multiply;      // drawn multiplied by this color, its alpha too (Render's color argument), or 0
+	bool           tinted;        // a color laid over the sprite and its overlay: lerp(sprite, tint, tintBlend)
+	u32            tint;
+	float          tintBlend;
+	bool           flashMode;     // the tint is the game's Flash mode (lerp toward min(lightness + tint, 1)), not a plain lerp
+	bool           trailMode;     // the game's Trail tint mode in trailColor (anim.c animBeginTrail): untinted
+	uint8_t        trailColor[4];
+	bool           outline;       // OutlineShader (4-way): a 1-pixel outline just outside its frame's pixels, outlineColor
+	u32            outlineColor;
+	int            outlineGhostCount; // outline-only afterimages (OutlineMotionTrailFilter), before (under) it
+	struct { uint32_t frame; float x, y; bool flipX; u32 color; } outlineGhosts[3];
+	bool           shadow;        // the game's silhouette shadow on the ground at floorHeight
+	const AnimSet* shadowEquipSet; // its equipment's silhouette with it (_shadowEquipment: its weapon), or NULL
+	uint32_t       shadowEquipFrame;
+	const AnimSet* shadowVehicleSet; // its board's silhouette at its shadow's place (RenderShadowLayers' vehicle pass), or NULL
+	uint32_t       shadowVehicleFrame;
+	bool           shadowVehicleFlipX;
+	const AnimSet* shadowBlobSet; // ShadowTypes Blob / Reticle: this sprite (FX\Proto_shadow, FX\FlyingPosition) at the
+	uint32_t       shadowBlobFrame; // shadow's place instead of the silhouette (in the shadows' layer at 75% like the
+	float          shadowBlobScale; // others; a blob scaled, a reticle not)
+	bool           shadowReticle;
+	const struct StageMask* shadowMask; // its shadow drawn through this mask (the Statue's), or NULL
+	bool           shadowFromPit; // (ShadowRenderer.ForceShadowFromPit: drawn though it's below 0)
+	float          floorHeight;
+	bool           shadowFlipY;   // (its shadow source's VerticalFlipped: a projectile's)
+	bool           hasShadowZ;    // its shadow's object height shadowZ instead of z (Knucklehead's pinned to its floor)
+	float          shadowZ;
+	float          shadowDX, shadowDY; // its shadow's place this far from (x, y) (a pickup's: its position's, the
+	                                   // sprite's AnimationOffset left out)
+	bool           hasShadowFrame; // the shadow drawn from shadowFrame instead of frame (ShadowOverrideAnimation)
+	uint32_t       shadowFrame;
+	const AnimSet* boardSparkSet; // its board's back spark (Character.RenderFlat: before the board), or NULL
+	uint32_t       boardSparkFrame;
+	float          boardSparkX, boardSparkY;
+	const AnimSet* boardSet;      // its board (riding, RenderFlat): drawn flat with the shadows, at boardX/boardY, or NULL
+	uint32_t       boardFrame;
+	float          boardX, boardY;
+	bool           boardFlipX;
+	bool           clipped;       // only its part within [clipL, clipR) x [clipT, clipB) (world screen space), unflipped
+	float          clipL, clipT, clipR, clipB;
+	// Authored source sublayer insertion order, positive source ordinal+1, zero for dynamic actors.
+	uint32_t marvelSourceOrdinalPlusOne;
+	uint16_t marvelSourceDrawSuborder;
+	bool marvelOriginalFlat; // source Basic.RenderFlat only, never normal Render or shadow item.
+	bool marvelOriginalBasicColor;
+	// AnimatedGameObject.GetRenderPosition includes AnimationOffset; Basic
+	// uses raw object Position. Original overlay priority subtracts 1e-5.
+	bool marvelHasOriginalSortY;
+	float marvelOriginalSortY, marvelOriginalPriorityBias;
+	uint32_t marvelComposedColor; // Renderer.DrawTexture effective premultiplied source color bytes
+	float marvelDrawOffsetX,marvelDrawOffsetY,marvelDrawOffsetZ; // actual source Animator.Position offset, NOT floor/sort
+	const void* marvelActualObject; // actual native source owner, never inferred from sprite/name
+	bool           beforeStageAnims; // (a listOrder stage's: its scene object comes before the stage's own on its layer)
+} StageActor;
+
+// The Puddle shader's masks (tools/pack_masks.py: level/<Stage>_<kind>.t3x and .txt): the game's map of where its
+// ripples (or the Statue's shadows) may show, laid over the playfield (its width across the map's); what's drawn between
+// stageMaskBegin and stageMaskEnd only shows where the map is clear (the depth buffer: the map's blocked pixels marked,
+// then put back)
+typedef struct StageMask {
+	C3D_Tex tex;
+	int     w, h;   // the map's own size (in the texture's top left)
+	float   sx, sy; // the playfield's pixels per map pixel
+	bool    ok;
+} StageMask;
+bool stageMaskLoad(StageMask* m, const char* base, float playfieldW);
+void stageMaskFree(StageMask* m);
+void stageMaskBegin(const StageMask* m, float viewX, float viewY);
+void stageMaskEnd(const StageMask* m, float viewX, float viewY);
+// A hook drawn in the stage's flat pass, just under its shadows (the puddles' ripples), or NULL
+void stageSetFlatHook(void (*hook)(void* ctx, float viewX, float viewY), void* ctx);
+
+void stageLoadAnimSets(Stage* st);
+/* Exact, opt-in first-room decor load; no animator start, no retry or default clip. */
+AnimSet* stageLoadRequiredDecorView(Stage* st, uint32_t animIndex,
+                                    const char* expectedSetPath,
+                                    unsigned expectedClip, int expectedRow,
+                                    unsigned expectedVariant);
+// Where the stage's animated pieces' sets can come from instead of the stage's own copies (packed with only the
+// animations its pieces play): borrow(path, palette row, out) fills *out with a view of the same set that someone else
+// holds (and frees) and returns true, or returns false (then the stage loads its own). NULL: always its own.
+void stageSetAnimSetLender(bool (*borrow)(const char* path, int palette, AnimSet* out));
+void stageUpdate(Stage* st, float dt);
+// Draws everything visible with the 400x240 view's top-left at (viewX, viewY). Parallax layers move
+// relative to (centerX, centerY), the center of the game camera's 480x270 frame.
+void stageDraw(Stage* st, float viewX, float viewY, float centerX, float centerY, const StageActor* actors,
+               int actorCount);
+/* Source-only current camera logical viewport; normal stageDraw unchanged. */
+bool stageDrawOriginalViewport(Stage*,float x,float y,unsigned width,unsigned height,const StageActor*,int count);
+bool stageDrawOriginalViewportCentered(Stage*,float drawX,float drawY,float centerX,float centerY,unsigned width,unsigned height,const StageActor*,int count);
+#define TMNX_MARVEL_SOURCE_VIEWPORT 1
+// How far a frame reaches from its origin along X, either way (flipped or not), or in any direction (turned): its
+// pieces are all within its rectangle (every set's are, pack_anims.py's trimming)
+float stageFrameReach(const AnimSet* set, uint32_t frame, bool turned);
+// Whether something reaching that far from x can reach the screen's columns with the view at viewX (each eye's shift
+// and the pieces' rounding to spare). stageDraw leaves out the actors that can't.
+bool stageReachesScreen(float x, float reach, float viewX);
+// The port's stereoscopic 3D: the eye stageDraw draws for, its side times the 3D slider (-1 to 1: the left eye's
+// negative), each layer moved by its depth; 0: the plain picture.
+void stageSetStereo(float eye);
+// Whether it's built in (make STEREO3D=1; off by default)
+#ifdef STEREO_3D
+#define STEREO_3D_ON 1
+#else
+#define STEREO_3D_ON 0
+#endif
+
+
+===== SOURCE egr-stage/source/story.c BYTE 0 =====
+#include "story.h"
+
+#include <3ds.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ending.h"
+#include "save.h"
+#include "viewers.h"
+#include "worldmap.h"
+
+bool storyRun(C3D_RenderTarget* top, FrontendChoice* choice)
+{
+	SaveGame* save = saveGet();
+	int stage = 1, justCompleted = 0;
+	bool intro = choice->storyNew, map = !choice->storyNew;
+	if (!intro) // (Continue: no story intro; the one the menus loaded let go of)
+		endingDestroy(frontendTakeIntro());
+	if (!map) { // (a new story: saved from the start)
+		save->storyDifficulty = choice->difficulty;
+		saveWrite();
+	}
+	for (;;) {
+		if (map) {
+			int r = worldMapRun(top, choice, justCompleted, &stage);
+			justCompleted = 0;
+			if (r == WORLDMAP_QUIT)
+				return false;
+			if (r == WORLDMAP_LEAVE) { // (the map left: the character select, then the map again)
+				r = frontendSelectHero(top, choice);
+				if (r < 0)
+					return false;
+				if (r == 0)
+					return true;
+				continue;
+			}
+		}
+		snprintf(save->lastStagePlayed, sizeof(save->lastStagePlayed), "Stage%02d", stage);
+		saveWrite();
+		char name[16];
+		snprintf(name, sizeof(name), "Stage%02d", stage);
+		GameStory gs = { .stage = stage, .intro = intro, .secrets = worldMapStageSecrets(name) };
+		intro = false;
+		gameRunParty(top, choice->animProject, choice->palette, choice->difficulty, &gs, &choice->localParty);
+		switch (gs.ended) {
+		case STORY_END_COMPLETED: // (GameInfo.HasJustCompletedCurrentLevel: the map reveals what a first completion unlocks)
+			justCompleted = stage;
+			map = true;
+			break;
+		case STORY_END_MAP:
+			map = true;
+			break;
+		case STORY_END_RETRY:
+			map = false;
+			break;
+		case STORY_END_SELECT_HERO: { // (the character select, then the world map)
+			int r = frontendSelectHero(top, choice);
+			if (r < 0)
+				return false;
+			if (r == 0)
+				return true;
+			map = true;
+			break;
+		}
+		case STORY_END_MAIN_MENU:
+			return true;
+		default:
+			return false;
+		}
+	}
+}
+
+
+===== SOURCE egr-stage/source/video.c BYTE 0 =====
+#include "video.h"
+#include "crash.h"
+
+#include <3ds.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "audio.h"
+#include "data.h"
+#include "playlog.h"
+#include "../include/video_format.h"
+
+#define INTRO_VIDEO  "video/TMNT_GameIntro.etc"
+#define INTRO_MUSIC  "TMNT_GameIntro"
+#define TEX_W        512
+#define TEX_H        256
+#define SKIP_FADE    0.5f // (VideoContext.SKIP_FADE_OUT_DURATION)
+#define START_FADE   0.3f // (ContextManager.DoneLoading's fade in, from the logo screen's white)
+#define FRAME_TIME   (1.0f / 60.0f)
+#define CHUNK_FRAMES 16   // (the ring's blocks: one allocation, one read each)
+#define RESERVE      (4 * 1024 * 1024) // (graphics memory left free while it plays: its texture, the sounds' buffers)
+#define START_FRAMES 90   // (in before it starts, when its preload had no time: the logos skipped)
+
+// The video's frames, read ahead by a thread of their own into a ring of blocks of CHUNK_FRAMES frames in linear memory
+// (as many blocks as there's room for, up to the whole video): frame i in slot i % slots once loaded, until released.
+static struct {
+	FILE*         f;
+	VideoHeader   hdr;
+	uint8_t**     chunks;
+	u32           chunkCount, slots;
+	volatile u32  loaded;   // frames read so far
+	volatile u32  released; // frames the drawing's done with (their slots the reader's again)
+	volatile bool quit, done; // (done: the reader's stopped, at the end or at a failed read)
+	Thread        reader;
+	u64           readTicks, readBytes; // (the playtest log's: how fast the card gave them)
+} V;
+
+static void readerMain(void* arg)
+{
+	(void)arg;
+	crashCatch("video reader");
+	while (!V.quit && V.loaded < V.hdr.frameCount) {
+		u32 i = V.loaded, slot = i % V.slots, inChunk = slot % CHUNK_FRAMES;
+		// (to the block's end: one read, the frames next to each other in memory and in the file)
+		u32 n = CHUNK_FRAMES - inChunk;
+		if (n > V.hdr.frameCount - i)
+			n = V.hdr.frameCount - i;
+		if (V.slots - (i - V.released) < n) { // (not that much room yet: the drawing's behind)
+			svcSleepThread(4000000);
+			continue;
+		}
+		u64 t0 = svcGetSystemTick();
+		size_t got = fread(V.chunks[slot / CHUNK_FRAMES] + (size_t)inChunk * V.hdr.frameBytes, V.hdr.frameBytes, n, V.f);
+		V.readTicks += svcGetSystemTick() - t0;
+		V.readBytes += (u64)got * V.hdr.frameBytes;
+		if (!got) // (a read failed: what's in is what plays)
+			break;
+		__dmb(); // (the frames in before they're counted)
+		V.loaded = i + (u32)got;
+	}
+	V.done = true;
+}
+
+static void videoClose(void)
+{
+	if (V.reader) {
+		V.quit = true;
+		threadJoin(V.reader, U64_MAX);
+		threadFree(V.reader);
+	}
+	for (u32 c = 0; c < V.chunkCount; c++)
+		linearFree(V.chunks[c]);
+	free(V.chunks);
+	if (V.f)
+		fclose(V.f);
+	memset(&V, 0, sizeof(V));
+}
+
+bool videoPreload(void)
+{
+	if (V.f)
+		return true;
+	memset(&V, 0, sizeof(V));
+	char path[256];
+	dataPath(INTRO_VIDEO, path, sizeof(path));
+	V.f = fopen(path, "rb");
+	if (!V.f)
+		return false;
+	setvbuf(V.f, NULL, _IONBF, 0); // (its reads straight into the ring)
+	VideoHeader* h = &V.hdr;
+	if (fread(h, sizeof(*h), 1, V.f) != 1 || h->magic != VIDEO_MAGIC || h->version != VIDEO_VERSION ||
+	    h->width > TEX_W || h->height > TEX_H || h->width % 8 || h->height % 8 || !h->fps || !h->frameCount ||
+	    h->frameBytes != (u32)(h->width / 8) * (h->height / 8) * 32) {
+		videoClose();
+		return false;
+	}
+	// The ring: as many blocks as there's room for, up to the whole video
+	u32 want = (h->frameCount + CHUNK_FRAMES - 1) / CHUNK_FRAMES;
+#ifdef TMNX_XBOX
+	// Xbox shares physical RAM with the game heap and framebuffer. Bound
+	// lookahead, but keep the source ring, block size and 90-frame warmup.
+#ifndef TMNX_INTRO_MAX_CHUNKS
+#define TMNX_INTRO_MAX_CHUNKS 8
+#endif
+#if TMNX_INTRO_MAX_CHUNKS < (START_FRAMES + CHUNK_FRAMES - 1) / CHUNK_FRAMES
+#error Xbox intro lookahead must fit the original warmup
+#endif
+	if (want > TMNX_INTRO_MAX_CHUNKS)
+		want = TMNX_INTRO_MAX_CHUNKS;
+#endif
+	size_t chunkBytes = (size_t)CHUNK_FRAMES * h->frameBytes;
+	V.chunks = calloc(want, sizeof(*V.chunks));
+	while (V.chunks && V.chunkCount < want && linearSpaceFree() >= RESERVE + chunkBytes) {
+		uint8_t* c = linearAlloc(chunkBytes);
+		if (!c)
+			break;
+		V.chunks[V.chunkCount++] = c;
+	}
+	V.slots = V.chunkCount * CHUNK_FRAMES;
+	s32 prio = 0x30;
+	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+	if (V.chunkCount)
+		V.reader = threadCreate(readerMain, NULL, 16 * 1024, prio - 1, -2, false);
+	if (!V.reader) {
+		videoClose();
+		return false;
+	}
+	return true;
+}
+
+void videoCancel(void) { videoClose(); }
+
+// A frame into the texture: its rows of tiles to the texture's tile rows' starts
+static void frameToTexture(const uint8_t* frame, C3D_Tex* tex)
+{
+	u32 rowBytes = (u32)(V.hdr.width / 8) * 32, texRowBytes = (u32)(TEX_W / 8) * 32;
+	for (u32 r = 0; r < V.hdr.height / 8u; r++)
+		memcpy((uint8_t*)tex->data + r * texRowBytes, frame + r * rowBytes, rowBytes);
+	GSPGPU_FlushDataCache(tex->data, (V.hdr.height / 8u) * texRowBytes);
+}
+
+bool videoPlayIntro(C3D_RenderTarget* top)
+{
+	if (!videoPreload())
+		return aptMainLoop();
+	C3D_Tex tex;
+	bool running = aptMainLoop();
+	if (C3D_TexInit(&tex, TEX_W, TEX_H, GPU_ETC1)) {
+		C3D_TexSetFilter(&tex, GPU_LINEAR, GPU_LINEAR);
+		memset(tex.data, 0, tex.size); // (black until the first frame)
+		GSPGPU_FlushDataCache(tex.data, tex.size);
+		const VideoHeader* h = &V.hdr;
+		const Tex3DS_SubTexture sub = { h->width, h->height, 0.0f, 1.0f, (float)h->width / TEX_W,
+		                                1.0f - (float)h->height / TEX_H };
+		const C2D_Image image = { &tex, &sub };
+
+		// StatePlaying: the video and its sound (the music's volume: FinalMusicVolume, VideoVolumeFactor 1) from now,
+		// once its first seconds are in (read behind the logos, most often all there is room for already)
+		u32 start = START_FRAMES < V.slots ? START_FRAMES : V.slots;
+		if (start > h->frameCount)
+			start = h->frameCount;
+		while (V.loaded < start && !V.done && running && (running = aptMainLoop()))
+			svcSleepThread(2000000);
+		// (the logos' switch's last update (this context's load), DoneLoading's and _justDoneLoading's: ContextManager
+		// returns before its tick, its fade from the logos' white not ticking; StateIdle's first tick starts the video)
+		for (int k = 0; k < 3 && running && (running = aptMainLoop()); k++) {
+			C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+			C2D_TargetClear(top, C2D_Color32(255, 255, 255, 255));
+			C3D_FrameEnd(0);
+		}
+		audioInit();
+		audioPlayMusic(INTRO_MUSIC, NULL, false, false, 1.0f);
+		u64 begin = osGetTime();
+		u32 shown = 0, passed = 0, waits = 0, current = UINT32_MAX;
+		float skipFade = -1; // (StateSkipping: the fade to black, 0 to 1)
+		float fadeIn = START_FADE; // (the switch to it from the logos: ContextManager's fade in from white, left)
+		while (running && (running = aptMainLoop())) {
+			hidScanInput();
+			fadeIn = fadeIn > FRAME_TIME ? fadeIn - FRAME_TIME : 0;
+			u32 due = (u32)((double)(osGetTime() - begin) / 1000.0 * h->fps), show = UINT32_MAX;
+			if (skipFade < 0) {
+				if (due >= h->frameCount) // (StateDone: its end)
+					break;
+				u32 loaded = V.loaded;
+				__dmb();
+				if (due >= loaded) { // (the card behind: the newest frame in, held)
+					waits++;
+					due = loaded ? loaded - 1 : UINT32_MAX;
+				}
+				if (due != UINT32_MAX && due != current) {
+					if (current != UINT32_MAX && due > current + 1)
+						passed += due - current - 1;
+					show = due;
+				}
+				if (hidKeysDown() & (KEY_A | KEY_START)) { // (CheckSkip)
+					skipFade = 0;
+					audioStopMusic(SKIP_FADE);
+				}
+			} else {
+				skipFade += FRAME_TIME / SKIP_FADE;
+				if (skipFade >= 1)
+					break;
+			}
+			audioTick(FRAME_TIME);
+			C3D_FrameBegin(C3D_FRAME_SYNCDRAW); // (the GPU done with the texture: the next frame into it)
+			if (show != UINT32_MAX) {
+				u32 slot = show % V.slots;
+				frameToTexture(V.chunks[slot / CHUNK_FRAMES] + (size_t)(slot % CHUNK_FRAMES) * h->frameBytes, &tex);
+				V.released = show + 1; // (it and those before it: the reader's)
+				current = show;
+				shown++;
+			}
+			C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+			C2D_SceneBegin(top);
+			C2D_DrawImageAt(image, 0, 0, 0.5f, NULL, 1, 1);
+			if (skipFade > 0)
+				C2D_DrawRectSolid(0, 0, 0.9f, h->width, h->height,
+				                  C2D_Color32(0, 0, 0, (u8)(255.0f * (skipFade > 1 ? 1 : skipFade))));
+			if (fadeIn > 0)
+				C2D_DrawRectSolid(0, 0, 0.9f, h->width, h->height,
+				                  C2D_Color32(255, 255, 255, (u8)(int)(fadeIn / START_FADE * 255.0f)));
+			C3D_FrameEnd(0);
+		}
+		// StateDone: SwitchToContext(the main menu, black)
+		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+		C3D_FrameEnd(0);
+		audioStopMusic(0);
+		// (the playtest log: whether the card kept up)
+		double readMs = (double)V.readTicks / CPU_TICKS_PER_MSEC;
+		playlogNote("opening video: %lu of %lu frames shown, %lu passed over, %lu screen frames waiting for the card; ring "
+		            "%lu frames (%.1f MB), read %.1f MB at %.1f MB/s",
+		            (unsigned long)shown, (unsigned long)h->frameCount, (unsigned long)passed, (unsigned long)waits,
+		            (unsigned long)V.slots, V.slots * (double)h->frameBytes / 1048576.0, V.readBytes / 1048576.0,
+		            readMs > 0 ? V.readBytes / 1048576.0 / (readMs / 1000.0) : 0.0);
+		playlogFlush(); // (behind the black: not left waiting for a stage to write it)
+		C3D_TexDelete(&tex);
+	}
+	videoClose();
+	return running;
+}
+
+
+===== SOURCE egr-stage/source/viewers.h BYTE 0 =====
+// Modes reachable from the main menu. Each returns when START is pressed.
+#pragma once
+#include <citro2d.h>
+#include <tmnx-local-party.h>
+#include "combat.h"
+
+void animViewerRun(C3D_RenderTarget* top);
+void stageViewerRun(C3D_RenderTarget* top);
+// A story mode stage (GameMode.Story: from the world map, or a new story's first stage after its intro): which, and
+// how it ended (STORY_END_*)
+enum {
+	STORY_END_COMPLETED,   // its endings over: GameInfo.OnEndStage's world map (or, the last stage, the credits over)
+	STORY_END_MAP,         // the pause menu's Return to Map, or the game over's Go to Map
+	STORY_END_RETRY,       // the game over's Retry: the stage again
+	STORY_END_SELECT_HERO, // the game over's Select Hero: the character select
+	STORY_END_MAIN_MENU,   // the pause menu's or the game over's return to the main menu
+	STORY_END_QUIT,        // the app is closing
+};
+typedef struct {
+	int  stage;   // its StageData index (Stage_NN)
+	bool intro;   // the story intro first (CharacterSelect.StartLevel: a new story's first stage)
+	int  secrets; // its cameos and collectibles (StageData.CameoPickups and SideMissionCollectibles: the pause's count)
+	int  ended;  // out: STORY_END_*
+} GameStory;
+
+// The game: from the story intro and the first stage, as the character with that animation folder (NULL: the
+// first) in that palette (its texture row), on that difficulty (0 easy, 1 normal, 2 hard). True: the game's over
+// (a game over, or the credits) and the title screen's next. With `story`, that story mode stage instead (the
+// hero's progress from the save, and back to it), story->ended saying how it ended.
+bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story);
+bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+                  const TmnxLocalParty* party);
+struct Scene;
+struct SceneObject;
+struct CameraObject;
+/* Product-only. Publish may refuse a completed Level; revoke is idempotent
+ * and runs before disposal or after refusal, including partial startup. */
+typedef struct {
+    bool (*publish)(void*, const void* nativeLevel, const struct Scene* initialScene);
+    void (*revoke)(void*);
+    /* Optional exact room-artifact verifier. The actual decoded Level and
+     * Stage buffers are borrowed for this synchronous preparse visit only.
+     * Verify the unchanged path, admitted room occurrence and exact bytes;
+     * absence must refuse instead of choosing a stock or alternate path. */
+    bool (*admit_stage_room)(void*, const void* decodedLevel, size_t levelBytes,
+        unsigned room, const char* path, const void* stageBytes, size_t stageSize);
+    bool require_stage_room; /* selected product profile must supply its verifier */
+    /* Product choice is from actual committed typed StageData after its
+     * illustration/context handoff, not the stock Stage_01 directory scan.
+     * Return retained exact Stage key; native confirms one exact entry. */
+    bool (*select_stage_path)(void*, const GameStory*, const char**);
+    bool (*select_level_keys)(void*, const char* chosenStage, bool story,
+        char* baseKey, size_t baseCapacity, char* selectedKey, size_t selectedCapacity);
+    bool (*publish_adopted)(void*, const void* nativeLevel, const struct Scene*,
+        const void* adoptedBytes, size_t adoptedSize);
+    /* Synchronous product preparation after the real Stage and Scene are
+     * adopted, before levelLoad resolves actor references or runs Reset.
+     * Native Stage and Scene are borrowed on this load attempt; decoded
+     * Level bytes are not a native Level yet. Revoke staged state on failure. */
+    bool (*prepare_adopted_room)(void*, const void* decodedLevel, size_t levelBytes,
+        unsigned room, const char* actualStagePath, const void* nativeStage, size_t actualStageBytes,
+        struct Scene* roomScene);
+    /* Genuine native product settings/data/resource owners before the
+     * first factory. Missing original art/audio/typed services refuse;
+     * never preload fixed legacy TMNT paths to make this pass. */
+    bool (*prepare_product_resources)(void*, void* nativeLevel, struct Scene*);
+    /* Stage01 only: join the original emitted camera row to its real
+     * initialized native actor. Callback installs the original Reset op
+     * while the owning scene is live, and observes the retained row.
+     * Inputs are the actual Level, object index, exact native LvlObject
+     * pointer, native Scene, and camera. No path/name-only inference. */
+    bool (*admit_camera_actor)(void*, void* nativeLevel, unsigned room,
+        unsigned emittedObjectIndex, const void* nativeRow,
+        struct Scene*, struct CameraObject*);
+    /* Receipt from the existing exact factory append, for every concrete
+     * placed actor except the separately admitted camera. The actual
+     * native actor must already be attached to its real Scene once.
+     * The provider joins exact authored type and emitted row, not name. */
+    bool (*admit_factory_actor)(void*, void* nativeLevel, unsigned room,
+        unsigned emittedObjectIndex, const void* nativeRow,
+        struct Scene*, struct SceneObject*);
+    /* Reached unsupported native row only: true means the real
+     * product typed actor was constructed and appended once at this
+     * original position. No native WaveProxy fallback on product rows. */
+    bool (*construct_original_actor)(void*, void* nativeLevel, unsigned room,
+        unsigned emittedObjectIndex, const void* nativeRow,
+        struct Scene*, struct SceneObject** actual);
+    /* Exact native factory/pool completion, before sequencer/cast/reset
+     * consumers; bind the original typed actor identities here. Must
+     * refuse any unsupported real dependency before it can be read. */
+    bool (*prepare_level_actors)(void*, void* nativeLevel, struct Scene*, unsigned roomCount);
+    /* Execute the actual single-room original Story Scene.Init/Reset,
+     * Stage.Reset/focus and associated typed resolutions. No second
+     * stock Scene.Reset, stock Resolve/Reset, or replay on return.
+     * Provider must preserve original lifecycle; not supplied by hook. */
+    bool (*run_original_room_lifecycle)(void*, void* nativeLevel, struct Scene*);
+} GameRunProductLevelHooks;
+bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
+    const TmnxLocalParty*, bool (*)(void*, const char*, const void*, size_t), void*,
+    const GameRunProductLevelHooks*);
+/* Original Marvel only. Lease from the actual selected StageData/Story
+ * context, controller-selected participant and mounted typed AttackList.
+ * All IDs are from their current owners, not code-generated diagnostics.
+ * Retain the AttackList and original source backing until release. */
+typedef struct {
+    AttackList attacks;
+    uint64_t stage_data, catalog_generation, context, ticket;
+    uint64_t participant, attack_generation, settings_generation;
+    int difficulty, authored_stage_index;
+} GameRunProductLaunchView;
+struct MarvelProductLevelView;
+typedef struct {
+    void* ctx;
+    bool (*acquire_original_launch)(void*, const GameStory*, GameRunProductLaunchView*);
+    bool (*still_owns_launch)(void*, const GameRunProductLaunchView*);
+    /* Join the exact room owner's reached selection receipt to this same
+     * retained StageData handle/generation and original entered context. */
+    bool (*qualify_room_selection)(void*, const void* roomOwner, const GameRunProductLaunchView*);
+    /* Actual product globals, graphics, audio and controller session Init.
+     * Failure unwinds via release_original_launch; no stock paths. */
+    bool (*prepare_original_session)(void*, C3D_RenderTarget*, const GameRunProductLaunchView*);
+    /* Verify actual original Engine/Game/Scene settings source lease and
+     * explicit product version's settings disposition against this exact
+     * admitted Level allocation. Return only the qualified common native
+     * projection. All non-equivalent fields stay under original typed
+     * owners, not inferred stock defaults. Caller retains the owner. */
+    bool (*read_original_common_settings)(void*,const GameRunProductLaunchView*,
+        const void* admittedLevel,size_t admittedBytes,const LvlSettings**);
+    /* The immutable file is source metadata, never itself runtime proof.
+     * Actual source owner must independently qualify every external
+     * disposition, actor class, resource, settings and lifecycle provider
+     * for this exact admitted source generation before native loading. */
+    bool (*qualify_runtime_metadata)(void*,const GameRunProductLaunchView*,
+        const void* admittedLevel,size_t admittedBytes,const struct MarvelProductLevelView*);
+    /* Exact authored typed camera row and the adopted native Stage camera
+     * position/identity, not a stock camera lookup/default coordinate. */
+    bool (*read_original_camera_seed)(void*, const GameRunProductLaunchView*,
+        const void* nativeStage, size_t nativeStageBytes, float* x, float* y);
+    /* Actual native typed participant/hero owner already selected by the
+     * original frontend. Bind the real player/session/HUD/input providers,
+     * without stock playerInit or preempting original Intro SpawnIn. */
+    bool (*bind_original_participants)(void*, const GameRunProductLaunchView*,
+        void* nativeLevel, struct Scene*);
+    /* Actual original context tick/render/input loop, only after the room
+     * owner publishes. A true return is the real session's result. */
+    bool (*run_original_session)(void*, C3D_RenderTarget*, const GameRunProductLaunchView*,
+        void* nativeLevel, struct Scene*, GameStory*);
+    /* Always after room revoke and native disposal. Idempotent even if
+     * acquire/prepare refused after partial source-owner setup. */
+    void (*release_original_launch)(void*, GameRunProductLaunchView*);
+} GameRunProductSessionOps;
+/* Real source session's native stage render primitive. The source owner
+ * provides current source camera/view and verifies every actual gathered
+ * draw (including typed actor ownership) before the native draw. Its real
+ * HUD/cinematic overlay owner runs inside the same actual frame. */
+typedef struct {
+    void* ctx;
+    float viewX,viewY,centerX,centerY;
+    /* Actual original logical source camera viewport and current source
+     * renderer witness. The product cannot use stock 400x240 geometry. */
+    unsigned source_width,source_height;
+    float source_zoom;
+    bool (*verify_original_camera_frame)(void*,const GameRunProductLaunchView*,const struct Scene*,const C3D_RenderTarget*,
+        float viewX,float viewY,float centerX,float centerY,unsigned width,unsigned height,float zoom);
+    /* Mandatory source class collector: explicit zero rows for genuinely
+     * nonvisual active objects, exact native rows for original actor types.
+     * Never call a stock Enemy/Pickup/Spawner cast for source-owned actors. */
+    bool (*collect_original_other_actor)(void*,const GameRunProductLaunchView*,const struct Scene*,
+        const void* actualObject,void* actualStageActors,size_t capacity,size_t*written);
+    bool (*verify_original_draw_actors)(void*,const GameRunProductLaunchView*,const struct Scene*,
+        const void* nativeStage,const void* nativeStageActors,size_t actorCount);
+    bool (*draw_original_overlays)(void*,const GameRunProductLaunchView*,struct Scene*,float drawX,float drawY);
+} GameRunProductOriginalDrawFrame;
+struct SceneObject;
+bool gameCollectOriginalBasicDrawActor(const struct SceneObject*,void* nativeStageActor,bool*drawn);
+bool gameProductSetOriginalContextLoading(C3D_RenderTarget*,const GameRunProductLaunchView*,void* nativeLevel,
+    struct Scene*,bool sourceLoading);
+bool gameProductDrawOriginalStageFrame(C3D_RenderTarget*,const GameRunProductLaunchView*,void* nativeLevel,
+    struct Scene*,const GameRunProductOriginalDrawFrame*);
+
+/* Exact native canonical product cache/view acquisition. Actual artifact
+ * owner qualifies the source request before native read, then verifies
+ * actual native parsed raw bytes and texture-backed view. No stock copies. */
+typedef struct {
+    void* ctx;
+    const char* canonical_key;
+    int palette_row;
+    unsigned clip,variant;
+    bool (*qualify_original_request)(void*,const char*,int,unsigned,unsigned);
+    bool (*verify_actual_native_art)(void*,const char*,const void*,size_t,const void*,const void*);
+} GameRunProductOriginalAnimationRequest;
+typedef struct {
+    const void* native_data;
+    void* native_view;
+    const void* actual_blob;
+    size_t bytes;
+} GameRunProductOriginalAnimationView;
+bool gameProductAcquireOriginalAnimationView(void* nativeLevel,struct Scene*,
+    const GameRunProductOriginalAnimationRequest*,GameRunProductOriginalAnimationView*);
+
+/* Native original product TLVL candidate file read for independent
+ * metadata/source qualification. Borrow only for synchronous visit;
+ * file is freed here, no Level/Scene construction or mount. */
+typedef bool (*GameProductLevelCandidateVisit)(void*,const char*,const void*,size_t);
+bool gameProductReadLevelCandidate(const char*,GameProductLevelCandidateVisit,void*);
+/* Retained actual native Stage mount for original nonblocking ContextManager
+ * ownership. The source session is the only authority which may read or
+ * retire its exact actual mount; no inferred participant or Story. */
+typedef struct {
+    C3D_RenderTarget*target;
+    const GameRunProductLaunchView*launch;
+    void*native_level;
+    struct Scene*scene;
+    GameStory*story;
+} GameRunProductMountedView;
+bool gameProductMountOriginalWithLevelAdmission(C3D_RenderTarget*,GameStory*,
+    bool(*)(void*,const char*,const void*,size_t),void*,const GameRunProductLevelHooks*,const GameRunProductSessionOps*);
+bool gameProductReadOriginalMount(const GameRunProductSessionOps*,GameRunProductMountedView*);
+bool gameProductRetireOriginalMount(const GameRunProductSessionOps*);
+bool gameRunProductWithLevelAdmission(C3D_RenderTarget*, GameStory*,
+    bool (*)(void*, const char*, const void*, size_t), void*,
+    const GameRunProductLevelHooks*, const GameRunProductSessionOps*);
+
+// The How To Play (GameSettings.GameContextHowToPlay: its scene with its HowToPlay HUD) on that difficulty, story
+// mode's (every sequence) or the arcade's, until its sequences are over or it's skipped (START held a second), then a
+// second's black with the music fading out (Exit's switch to the character select). False if the app is closing.
+bool gameHowToPlay(C3D_RenderTarget* top, int difficulty, bool story);
+// Survival mode (GameMode.Survival: SurvivalContext): a run as the character with that animation folder in that palette
+// (CharacterSelect.StartSurvival: the survival story intro the first time this session), its dimensions one after the
+// other until the run's over: then its ending, if it has one, and its results (SurvivalResultsMenu). False if the app is
+// closing; run->ended says where to go next.
+enum {
+	SURVIVAL_END_MAIN_MENU, // the results' Abandon (the leaderboard's place: the main menu)
+	SURVIVAL_END_TRY_AGAIN, // the results' Try Again: the character select (survival's)
+	SURVIVAL_END_QUIT,      // the app is closing
+	SURVIVAL_END_TITLE,     // the pause menu's Quit Run (ConfirmedReturnToMainMenu: the main menu's context, its title)
+};
+typedef struct {
+	int skipToLevel; // SurvivalInfo.SkipToLevel (DimensionSkipMenu's level; 0 none)
+	int ended;       // out: SURVIVAL_END_*
+} GameSurvival;
+bool gameSurvival(C3D_RenderTarget* top, const char* animProject, int palette, GameSurvival* run);
+
+
+===== SOURCE xbox/include/tmnx-original-pad.h BYTE 0 =====
+#ifndef TMNX_ORIGINAL_PAD_H
+#define TMNX_ORIGINAL_PAD_H
+#include <stdbool.h>
+#include <stdint.h>
+enum { TMNX_ORIGINAL_PAD_AXES=6 };
+typedef struct {
+ uint32_t buttons; /* A B X Y Start Back LB RB LS RS Guide Dpad U D L R */
+ int16_t axis[TMNX_ORIGINAL_PAD_AXES]; /* SDL: LX LY RX RY LT RT */
+} TmnxOriginalPadRaw;
+typedef struct {
+ uint64_t attachment_generation,scan_epoch;
+ int32_t instance;
+ unsigned port;
+ TmnxOriginalPadRaw previous,current;
+ bool previous_attached,attached;
+} TmnxOriginalPadSample;
+/* Read one actual native HID scan. No read re-scans or changes input. */
+bool tmnxOriginalPadRead(unsigned seat,TmnxOriginalPadSample *);
+/* Genuine compiled platform input topology: native Xbox XID only (stock
+ * keyboard/mouse host backend not compiled). This describes available
+ * native source input slots, not an assertion that devices are attached. */
+bool tmnxOriginalPadTopology(unsigned *source_slots,bool *xid_only);
+#endif
+
+
+===== SOURCE xbox/include/tmnx-original-save-slot.h BYTE 0 =====
+#ifndef TMNX_ORIGINAL_SAVE_SLOT_H
+#define TMNX_ORIGINAL_SAVE_SLOT_H
+/* Existing mounted native diagnostic storage only; return 0 genuinely
+ * absent, 1 existing (including unsupported directory), -1 unavailable.
+ * No writes, no examination of existing content, no consent state. */
+int tmnxOriginalSaveSlotProbe(const char *filename,unsigned player,unsigned slot,unsigned long *native_error);
+/* Exact original Settings.cfg filename only, same actual diagnostic slot. */
+int tmnxOriginalSettingsProbe(const char *filename,unsigned long *native_error);
+/* Exact original UGCSave.dat filename only, same diagnostic mount. */
+int tmnxOriginalUGCSaveProbe(const char *filename,unsigned long *native_error);
+#endif
+
+
+===== SOURCE xbox/render/render.c BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "texel.h"
+#include "sample.h"
+#include "rows.h"
+#include "data.h"
+#include "pal.h"
+#include <math.h>
+#include <string.h>
+#include <stdarg.h>
+
+/* Render at the 3DS game's logical resolution, not at dashboard/output
+   resolution. Texture source remains compact and swizzled so a level does not
+   inflate three sheets' worth of memory just to colorize alternate palettes. */
+#define MAX_BATCH 96
+#define MAX_SCREEN_W 400
+#define MAX_SCREEN_H 240
+#define Z_SHIFT 16777215.0f
+typedef struct {
+    C3D_Tex *texture;
+    Tex3DS_SubTexture uv;
+    C2D_ImageTint tint;
+    float left,top,w,h,angle,cx,cy,z;
+    uint32_t color;
+    bool flipX,flipY,sourceCustomVideo;
+} Draw;
+typedef struct {
+    bool depth,alpha;
+    int zFunc,zMask,aFunc,aRef;
+    int srcRgb,dstRgb,srcA,dstA;
+    uint32_t blend;
+    C3D_TexEnv env[6];
+    int tint;
+} State;
+static State s;
+static Draw queue[MAX_BATCH];
+static unsigned queued;
+static C3D_RenderTarget *target,*top,*bottom;
+static uint32_t palette[256];
+static const uint8_t *palKey;
+static unsigned palSize;
+static bool palArmed;
+static const C3D_Tex *palTex;
+static TmnxPresent present;
+static void *presentUser;
+static uint32_t *etc;
+static size_t etcCapacity,framebufferBytes;
+static const C3D_Tex *etcKey;
+static const void *etcBytes;
+static uint32_t etcEpoch;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+static unsigned etcDecodeCount;
+unsigned tmnxTestETCDecodes(void){return etcDecodeCount;}
+#endif
+static bool topDirty,active;
+/* Actual offscreen frame completion proof, independent from normal stock
+ * top buffering. No presentation until an actual completed render. */
+static C3D_RenderTarget *frameTarget,*completedTarget;
+static bool frameOpen;
+static C3D_RenderTarget *customProjectionTarget,*customCompletedTarget;
+static float customProjectionScale;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+static uint64_t sourceSamplerContext;
+static bool sourceForcedSampler,sourceSamplerFault;
+static const C3D_Tex* sourceCustomVideoTexture;
+static bool sourceCustomVideoSubmitted,sourceCustomVideoPainted;
+static bool (*sourceCustomVideoProducer)(void*);
+static void*sourceCustomVideoProducerContext;
+#endif
+static uint8_t topReadback[MAX_SCREEN_W*MAX_SCREEN_H*3];
+static uint16_t bottomReadback[320*240];
+static uint64_t frameStart,rasterTicks;
+static float processMs,rasterMs;
+extern size_t tmnxTextureAllocated(void);
+extern void __wrap_C3D_FrameEnd(uint8_t);
+
+void tmnxRenderSetPresenter(TmnxPresent fn,void *user){present=fn;presentUser=user;}
+size_t tmnxRenderAllocated(void){
+    return framebufferBytes+sizeof(topReadback)+sizeof(bottomReadback)+etcCapacity*sizeof(*etc)
+        +sizeof(queue)+sizeof(palette)+tmnxTextureAllocated();
+}
+static unsigned stateDefault(void) {
+    return (unsigned)(s.srcRgb==GPU_SRC_ALPHA&&s.dstRgb==GPU_ONE_MINUS_SRC_ALPHA&&s.srcA==GPU_SRC_ALPHA&&s.dstA==GPU_ONE_MINUS_SRC_ALPHA);
+}
+static unsigned factor(int which,unsigned alpha){
+    switch(which){
+        case GPU_ONE:return 255;
+        case GPU_SRC_ALPHA:return alpha;
+        case GPU_ONE_MINUS_SRC_ALPHA:return 255-alpha;
+        case GPU_CONSTANT_ALPHA:return s.blend>>24;
+        case GPU_ONE_MINUS_CONSTANT_ALPHA:return 255-(s.blend>>24);
+        default:return 0;
+    }
+}
+static unsigned mix(unsigned src,unsigned dst,unsigned sf,unsigned df) {
+    unsigned v=src*sf+dst*df+128;
+    v=(v+(v>>8))>>8;return v>255?255:v;
+}
+static uint32_t blendNormal(uint32_t src,uint32_t dst){
+    unsigned a=src>>24;
+    if(!a)return dst;
+    if(a==255)return src;
+    uint32_t lo=(src&0x00ff00ffu)*a+(dst&0x00ff00ffu)*(255-a)+0x00800080u;
+    uint32_t hi=((src>>8)&0x00ff00ffu)*a+((dst>>8)&0x00ff00ffu)*(255-a)+0x00800080u;
+    lo+=(lo>>8)&0x00ff00ffu;
+    hi+=(hi>>8)&0x00ff00ffu;
+    return ((lo>>8)&0x00ff00ffu)|(hi&0xff00ff00u);
+}
+static uint32_t blendAdvanced(uint32_t src,uint32_t dst) {
+    unsigned a=src>>24;
+    unsigned sf=factor(s.srcRgb,a),df=factor(s.dstRgb,a),sa=factor(s.srcA,a),da=factor(s.dstA,a);
+    return rgba(mix(ch(src,0),ch(dst,0),sf,df),mix(ch(src,1),ch(dst,1),sf,df),mix(ch(src,2),ch(dst,2),sf,df),mix(a,dst>>24,sa,da));
+}
+static bool testValue(unsigned a,unsigned b,int fn) {
+    if(fn==GPU_GEQUAL)return a>=b;
+    if(fn==GPU_GREATER)return a>b;
+    return true;
+}
+static uint32_t sampleNearest(const C3D_Tex*t,unsigned x,unsigned y,const uint32_t*pal,const uint32_t*decoded) {
+    if(decoded)return decoded[y*t->width+x];
+    return td_color(t->data,t->fmt,tiledY(y,t->width)+tiledX(x),pal);
+}
+static unsigned clampIndex(int i,unsigned lim){return i<0?0:(unsigned)i>=lim?lim-1:(unsigned)i;}
+static uint32_t interpolate(uint32_t a,uint32_t b,unsigned w) {
+    unsigned p=256-w;
+    uint32_t ag=(a&0x00ff00ffu)*p+(b&0x00ff00ffu)*w+0x00800080u;
+    uint32_t rb=((a>>8)&0x00ff00ffu)*p+((b>>8)&0x00ff00ffu)*w+0x00800080u;
+    return ((ag>>8)&0x00ff00ffu)|(rb&0xff00ff00u);
+}
+static uint32_t sampleLinear(const C3D_Tex*t,int x,int y,const uint32_t*pal,const uint32_t*decoded) {
+    x-=32768;y-=32768;
+    int sx=x>>16,sy=y>>16;
+    unsigned fx=(x>>8)&255,fy=(y>>8)&255;
+    unsigned x0=clampIndex(sx,t->width),x1=clampIndex(sx+1,t->width),y0=clampIndex(sy,t->height),y1=clampIndex(sy+1,t->height);
+    uint32_t a=interpolate(sampleNearest(t,x0,y0,pal,decoded),sampleNearest(t,x1,y0,pal,decoded),fx);
+    uint32_t b=interpolate(sampleNearest(t,x0,y1,pal,decoded),sampleNearest(t,x1,y1,pal,decoded),fx);
+    return interpolate(a,b,fy);
+}
+static unsigned fromEnv(int source,int op,int channel,uint32_t prev,uint32_t texture,uint32_t vertex,uint32_t color) {
+    uint32_t val;
+    switch(source){
+        case GPU_TEXTURE0:val=texture;break;
+        case GPU_PRIMARY_COLOR:val=vertex;break;
+        case GPU_CONSTANT:val=color;break;
+        default:val=prev;break;
+    }
+    return ch(val,op==GPU_TEVOP_RGB_SRC_ALPHA?3:channel);
+}
+static unsigned combine(int func,unsigned a,unsigned b){
+    switch(func){
+        case GPU_MODULATE:return mul8(a,b);
+        case GPU_ADD:return a+b>255?255:a+b;
+        case GPU_SUBTRACT:return a>b?a-b:0;
+        default:return a;
+    }
+}
+static uint32_t shade(uint32_t texture,uint32_t color,int weight){
+    unsigned a=mul8(texture>>24,color>>24);
+    uint32_t prev=(texture&0x00ffffffu)|(a<<24);
+    if(weight){
+        unsigned f[3],luma=(77*ch(texture,0)+150*ch(texture,1)+29*ch(texture,2)+128)>>8;
+        for(int i=0;i<3;i++){
+            unsigned raw=ch(texture,i),tint=ch(color,i),out=tint;
+            switch(s.tint){
+            case C2D_TintMult:out=mul8(raw,tint);break;
+            case C2D_TintLuma:out=s.env[2].rgbFunc==GPU_ADD?combine(GPU_ADD,luma,tint):mul8(luma,tint);break;
+            default:break;
+            }
+            f[i]=mix(out,raw,(unsigned)weight,255u-(unsigned)weight);
+        }
+        prev=rgba(f[0],f[1],f[2],a);
+    }
+    for(int i=4;i<=5;i++){
+        const C3D_TexEnv*e=s.env+i;
+        unsigned o[4];
+        if(!(e->rgbFunc|e->alphaFunc))continue;
+        for(int c=0;c<3;c++)
+            o[c]=combine(e->rgbFunc,fromEnv(e->rgb[0],e->rgbOp[0],c,prev,texture,color,e->color),fromEnv(e->rgb[1],e->rgbOp[1],c,prev,texture,color,e->color));
+        o[3]=combine(e->alphaFunc,fromEnv(e->alpha[0],e->alphaOp[0],3,prev,texture,color,e->color),fromEnv(e->alpha[1],e->alphaOp[1],3,prev,texture,color,e->color));
+        prev=rgba(o[0],o[1],o[2],o[3]);
+    }
+    return prev;
+}
+static uint32_t depthValue(float z) {
+    return z<=0?0u:z>=1?0xffffffu:(unsigned)(z*Z_SHIFT+0.5f);
+}
+static uint32_t lerpTint(const C2D_ImageTint*t,float x,float y,unsigned *weight){
+    unsigned a[4];float b[4];
+    /* citro2d's two quad triangles share the TR/BL diagonal. */
+    if(x+y<=1){b[0]=1-x-y;b[1]=x;b[2]=y;b[3]=0;}
+    else {b[0]=0;b[1]=1-y;b[2]=1-x;b[3]=x+y-1;}
+    for(int k=0;k<4;k++){
+        float v=0;
+        for(int i=0;i<4;i++)v+=b[i]*ch(t->corners[i].color,k);
+        a[k]=sat((int)(v+0.5f));
+    }
+    float w=0;for(int i=0;i<4;i++)w+=b[i]*t->corners[i].blend;
+    *weight=sat((int)(255*w+0.5f));return rgba(a[0],a[1],a[2],a[3]);
+}
+static bool allSolid(const C2D_ImageTint*t){
+    return t->corners[0].color==t->corners[1].color&&t->corners[0].color==t->corners[2].color&&
+        t->corners[0].color==t->corners[3].color&&t->corners[0].blend==t->corners[1].blend&&
+        t->corners[0].blend==t->corners[2].blend&&t->corners[0].blend==t->corners[3].blend;
+}
+static int clipFrom(float p,int end) {
+    if(!(p>0.5f)) return 0;
+    if(p>(float)end+0.5f)return end;
+    return (int)ceilf(p-0.5f);
+}
+static int fixed(float x) {
+    if(x>8192.f)x=8192.f;else if(x<-8192.f)x=-8192.f;
+    return (int)(x*65536.f);
+}
+static void bounds(const Draw*d,float c,float q,float *x0,float*y0,float*x1,float*y1) {
+    if(d->angle==0){
+        *x0=d->left;*x1=d->left+d->w;*y0=d->top;*y1=d->top+d->h;return;
+    }
+    *x0=*y0=1e8f;*x1=*y1=-1e8f;
+    for(int i=0;i<4;i++){
+        float x=(i&1?d->w:0)-d->cx,y=(i&2?d->h:0)-d->cy;
+        float dx=d->left+d->cx+x*c-y*q,dy=d->top+d->cy+x*q+y*c;
+        *x0=fminf(*x0,dx);*x1=fmaxf(*x1,dx);*y0=fminf(*y0,dy);*y1=fmaxf(*y1,dy);
+    }
+}
+/* Region packed at its own pitch, retaining the same texture-generation key. */
+static unsigned etcX,etcY,etcW,etcH;
+/* The decoded scratch has one owner. Delete is reached after the original
+   drawing/decode fence, never to an active in-flight bitmap. */
+void tmnxRenderForgetETC(const C3D_Tex*t){
+    if(t&&t==etcKey){
+        free(etc); etc=NULL; etcCapacity=0; etcKey=NULL; etcBytes=NULL;
+        etcX=etcY=etcW=etcH=0;
+    }
+}
+extern bool tmnxDecodeETCRegion(const C3D_Tex*,unsigned,unsigned,unsigned,unsigned,uint32_t*);
+static bool setupETCWindow(const C3D_Tex*t,unsigned x,unsigned y,unsigned w,unsigned h){
+    uint32_t epoch=tmnxTextureEpoch();
+    if(etcKey==t&&etcBytes==t->data&&etcEpoch==epoch&&etcW&&etcH&&
+       x>=etcX&&y>=etcY&&x+w<=etcX+etcW&&y+h<=etcY+etcH)
+        return true;
+    unsigned need=w*h;
+    if(need>etcCapacity){
+        uint32_t *p=realloc(etc,need*sizeof(*p));
+        if(!p)return false;
+        etc=p;etcCapacity=need;
+    }
+    if(!tmnxDecodeETCRegion(t,x,y,w,h,etc))return false;
+    etcX=x;etcY=y;etcW=w;etcH=h;etcKey=t;etcBytes=t->data;etcEpoch=epoch;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+    etcDecodeCount++;
+#endif
+    return true;
+}
+static bool setupETC(const C3D_Tex*t) {
+    uint32_t epoch=tmnxTextureEpoch();
+    if(etcKey==t && etcBytes==t->data && etcEpoch==epoch && !etcX && !etcY && etcW==t->width && etcH==t->height)return true;
+    unsigned n=t->width*t->height;
+    if(n>etcCapacity){
+        uint32_t *p=realloc(etc,n*sizeof(*p));
+        if(!p)return false;
+        etc=p;etcCapacity=n;
+    }
+    tmnxDecodeETC(t,etc);etcKey=t;etcBytes=t->data;etcEpoch=epoch;
+    etcX=etcY=0;etcW=t->width;etcH=t->height;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+    etcDecodeCount++;
+#endif
+    return true;
+}
+/* Same source main thread, before actual native video raster work and
+ * at bounded row intervals; no device/audio lock held by renderer. */
+static bool serviceCustomVideoProducer(void){
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    return sourceCustomVideoProducer&&sourceCustomVideoProducerContext&&
+       sourceCustomVideoProducer(sourceCustomVideoProducerContext);
+#else
+    return false;
+#endif
+}
+#include "scanline.inl"
+#include "target-depth.inl"
+static void paint(const Draw*d) {
+    if(!target || d->w<=0 || d->h<=0)return;
+    const C3D_Tex*t=d->texture;td_use(t);
+    if(t&&!t->data)return;
+    bool rotated=d->angle!=0;
+    float c=rotated?cosf(d->angle):1,q=rotated?sinf(d->angle):0;
+    float x0,y0,x1,y1;
+    bounds(d,c,q,&x0,&y0,&x1,&y1);
+    const int stride=target->logicalW,hgt=target->logicalH;
+    const int xl=clipFrom(x0,stride),xr=clipFrom(x1,stride),yt=clipFrom(y0,hgt),yb=clipFrom(y1,hgt);
+    if(xl>=xr||yt>=yb)return;
+    if(target==top)topDirty=true;
+    const uint32_t *decoded=NULL,*pal=NULL;
+    if(t){
+        if(palKey&&(t->fmt==GPU_L4||t->fmt==GPU_L8))pal=palette;
+    }
+    bool normal=stateDefault(),all=allSolid(&d->tint);
+    bool doTest=s.depth&&target->depth&&s.zFunc!=GPU_ALWAYS,writeZ=target->depth&&(s.zMask&GPU_WRITE_DEPTH);
+    bool writeC=(s.zMask&GPU_WRITE_COLOR)!=0;
+    uint32_t vDepth=depthValue(d->z);
+#ifdef TMNX_BOUND_REPORT
+    const bool originalTest=doTest;
+#endif
+    doTest=boundCheck(target,vDepth,writeZ,doTest);
+#ifdef TMNX_BOUND_REPORT
+    if(originalTest&&!doTest)boundObserve(t?(unsigned)t->fmt:14u,(unsigned)((xr-xl)*(yb-yt)));
+#endif
+    const unsigned va=d->tint.corners[0].color>>24;
+    const unsigned weight=sat((int)(255*d->tint.corners[0].blend+0.5f));
+    bool custom=(s.env[4].rgbFunc|s.env[4].alphaFunc|s.env[5].rgbFunc|s.env[5].alphaFunc)!=0;
+    bool basic=normal&&!custom&&(!t||(all&&va==255&&!weight));
+    uint32_t *color=target->frameBuf.colorBuf,*z=(uint32_t*)target->depth;
+    float ax=0,bx=0,ay=0,by=0,originX=0,originY=0;
+    if(t){
+        /* Citro3D stores v=1 at the upper row. A rotated atlas entry is
+           indicated by top<bottom, not by a screen-space mirroring scale. */
+        if(d->uv.top>=d->uv.bottom){
+            ax=(d->uv.right-d->uv.left)*t->width;
+            by=(d->uv.top-d->uv.bottom)*t->height;
+            originX=d->uv.left*t->width; originY=(1-d->uv.top)*t->height;
+        }else {
+            bx=(d->uv.bottom-d->uv.top)*t->width;
+            ay=(d->uv.left-d->uv.right)*t->height;
+            originX=d->uv.top*t->width; originY=(1-d->uv.left)*t->height;
+        }
+    }
+    if(d->flipX){originX+=ax;originY+=ay;ax=-ax;ay=-ay;}
+    if(d->flipY){originX+=bx;originY+=by;bx=-bx;by=-by;}
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    /* Source VideoContext.RegainFocus sets AnisotropicClamp. Our native
+     * texture backend has a single source mip level; at exact unit
+     * texel-center placement all filtering samples the same source texel.
+     * Refuse other reached texture placements instead of claiming an
+     * unimplemented anisotropic minification or transformed sample. */
+    if(d->sourceCustomVideo){
+        /* Only the actual synchronous source Video full-image operation.
+         * Uniform native magnification of the already source-qualified
+         * 480x270 ETC1 level, not original 1920x1080 anisotropic parity.
+         * Other source forced draws keep the strict unit rule below. */
+        if(!sourceForcedSampler||!t||t!=sourceCustomVideoTexture||t->fmt!=GPU_ETC1||
+           !frameOpen||target!=customProjectionTarget||customProjectionScale<1.f||
+           rotated||d->flipX||d->flipY||originX!=0.f||originY!=0.f||bx!=0.f||ay!=0.f||
+           ax!=480.f||by!=270.f||d->left!=0.f||d->top!=0.f||
+           d->w!=(float)target->logicalW||d->h!=(float)target->logicalH||
+           !(normal&&all&&!custom&&!weight&&va==255&&!doTest&&writeC)){
+            sourceSamplerFault=true;return;
+        }
+    }else if(t&&sourceForcedSampler){
+       float u=originX+d->left,v=originY+d->top;
+       if(rotated||bx!=0.f||ay!=0.f||fabsf(ax)!=d->w||fabsf(by)!=d->h||
+          u!=floorf(u)||v!=floorf(v)){sourceSamplerFault=true;return;}
+    }
+#endif
+    /* Rect/fade hot path avoids transforming or sampling each pixel. */
+    if(!t&&all&&!rotated){
+        unsigned a=d->color>>24;
+        if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc))return;
+        if(normal&&solidPaint(color,z,stride,xl,xr,yt,yb,vDepth,d->color,doTest,writeZ,writeC))return;
+        if(!doTest&&normal&&writeC&&a==255){
+            for(int y=yt;y<yb;y++){
+                uint32_t *line=color+y*stride;
+                for(int x=xl;x<xr;x++)line[x]=d->color;
+            }
+            if(writeZ)for(int y=yt;y<yb;y++){
+                uint32_t *line=z+y*stride;
+                for(int x=xl;x<xr;x++)line[x]=vDepth;
+            }
+            return;
+        }
+        for(int y=yt;y<yb;y++){
+            unsigned off=(unsigned)(y*stride+xl);
+            for(int x=xl;x<xr;x++,off++){
+                if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+                if(writeZ)z[off]=vDepth;
+                if(writeC)color[off]=normal?blendNormal(d->color,color[off]):blendAdvanced(d->color,color[off]);
+            }
+        }
+        return;
+    }
+    /* The intro video is ETC1 and sets linear filtering, but its normal
+       placement samples texel centers at a 1:1 scale. Exact rows can be
+       copied directly after decoding; overlays still blend over them. */
+    if(t&&t->fmt==GPU_ETC1&&normal&&!custom&&all&&!weight&&va==255&&
+        !rotated&&ax==d->w&&by==d->h&&bx==0&&ay==0&&!doTest&&writeC){
+        float fx=originX+(float)xl-d->left,fy=originY+(float)yt-d->top;
+        if(fx==floorf(fx)&&fy==floorf(fy)&&fx>=0&&fy>=0&&fx+xr-xl<=t->width&&fy+yb-yt<=t->height){
+            unsigned ox=(unsigned)fx&~7u,oy=(unsigned)fy&~7u;
+            unsigned endx=((unsigned)fx+(unsigned)(xr-xl)+7u)&~7u;
+            unsigned endy=((unsigned)fy+(unsigned)(yb-yt)+7u)&~7u;
+            if(setupETCWindow(t,ox,oy,endx-ox,endy-oy)){
+                const uint32_t *row=etc+((unsigned)fy-etcY)*etcW+(unsigned)fx-etcX;
+                for(int y=yt;y<yb;y++,row+=etcW){
+                    memcpy(color+y*stride+xl,row,(unsigned)(xr-xl)*sizeof(*row));
+                    if(writeZ)for(int x=xl;x<xr;x++)z[y*stride+x]=vDepth;
+                }
+                return;
+            }
+            // Unsupported or allocation failure leaves original complete fallback.
+
+        }
+    }
+    if(t&&(t->fmt==GPU_ETC1||t->fmt==GPU_ETC1A4)){
+        if(!setupETC(t))return;
+        decoded=etc;
+    }
+    bool linear=t&&t->filter==GPU_LINEAR;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    if(d->sourceCustomVideo){
+        if(!decoded||pal||!serviceCustomVideoProducer()||!alignedPaint(d,t,decoded,NULL,color,z,stride,xl,xr,yt,yb,
+            originX,originY,ax,bx,ay,by,true,normal,custom,weight,vDepth,doTest,writeZ,writeC)){
+            sourceSamplerFault=true;return;
+        }
+        sourceCustomVideoPainted=true;return;
+    }
+    if(t&&sourceForcedSampler)linear=true;
+#endif
+    if(linear&&!rotated&&bx==0&&ay==0&&fabsf(ax)==d->w&&fabsf(by)==d->h) {
+        float u=originX+d->left,v=originY+d->top;
+        if(u==floorf(u)&&v==floorf(v))linear=false;
+    }
+    /* Axis-aligned sprite hot path: fixed point x advance, a Morton row
+       calculated once per scanline, no float work in the pixel loop. */
+    if(t&&normal&&!custom&&all&&!weight&&!rotated&&!linear&&bx==0&&ay==0){
+        if(nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,0.0f,0.0f,va,vDepth,doTest,writeZ,writeC))return;
+        int step=fixed(ax/d->w),start=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
+        for(int y=yt;y<yb;y++){
+            unsigned sy=clampIndex((int)floorf(originY+((float)y+0.5f-d->top)*by/d->h),t->height);
+            unsigned row=tiledY(sy,t->width);
+            int tx=start,off=y*stride+xl;
+            for(int x=xl;x<xr;x++,off++,tx+=step){
+                if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+                unsigned sx=clampIndex(tx>>16,t->width);
+                uint32_t src=decoded?decoded[sy*t->width+sx]:td_color(t->data,t->fmt,row+tiledX(sx),pal);
+                unsigned a=src>>24;
+                if(va!=255){a=mul8(a,va);src=(src&0xffffffu)|(a<<24);}
+                if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc))continue;
+                if(writeZ)z[off]=vDepth;
+                if(writeC&&a)color[off]=a==255?src:blendNormal(src,color[off]);
+            }
+        }
+        return;
+    }
+    if(t&&!rotated&&all&&!linear&&normal&&!custom&&!weight&&(bx!=0||ay!=0)&&nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,bx,ay,va,vDepth,doTest,writeZ,writeC))return;
+    if(t&&!rotated&&all&&!linear&&custom&&thresholdPaint(d,t,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,vDepth,doTest,writeZ,writeC))return;
+#ifdef TMNX_SHADER_TABLE
+    if(t&&!rotated&&all&&!linear&&t->fmt==GPU_L8&&pal&&(custom||weight||!normal)&&
+       indexedShaderPaint(d,t,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,weight,vDepth,doTest,writeZ,writeC))return;
+#endif
+    if(t&&!rotated&&all&&alignedPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,linear,normal,custom,weight,vDepth,doTest,writeZ,writeC))return;
+    for(int y=yt;y<yb;y++)for(int x=xl;x<xr;x++){
+        unsigned off=(unsigned)(y*stride+x);
+        if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+        float dx=x+0.5f-(d->left+d->cx),dy=y+0.5f-(d->top+d->cy);
+        float u=(c*dx+q*dy+d->cx)/d->w,v=(-q*dx+c*dy+d->cy)/d->h;
+        if(rotated&&(u<0||u>=1||v<0||v>=1))continue;
+        uint32_t src=d->color;
+        if(t){
+            int tx=fixed(originX+ax*u+bx*v),ty=fixed(originY+ay*u+by*v);
+            src=linear?sampleLinear(t,tx,ty,pal,decoded):
+                sampleNearest(t,clampIndex(tx>>16,t->width),clampIndex(ty>>16,t->height),pal,decoded);
+            if(!basic){
+                unsigned w=weight;
+                uint32_t tint=all?d->tint.corners[0].color:lerpTint(&d->tint,u,v,&w);
+                src=shade(src,tint,(int)w);
+            }
+        }else if(!all) {
+            unsigned ignored;
+            src=lerpTint(&d->tint,u,v,&ignored);
+        }
+        if(s.alpha&&!testValue(src>>24,(unsigned)s.aRef,s.aFunc))continue;
+        if(writeZ)z[off]=vDepth;
+        if(writeC)color[off]=normal?blendNormal(src,color[off]):blendAdvanced(src,color[off]);
+    }
+}
+
+extern void tmnxAudioServiceDuringDraw(void);
+void C2D_Flush(void) {
+    if(!queued)return;
+    /* Upstream may have an asynchronous sheet decode. A CPU draw needs the
+       completed bytes immediately, not only before the PICA frame submits. */
+    dataDecodeFinish();
+    uint64_t begin=svcGetSystemTick();
+    for(unsigned i=0;i<queued;i++){
+        paint(&queue[i]);
+        tmnxAudioServiceDuringDraw();
+    }
+    queued=0;rasterTicks+=svcGetSystemTick()-begin;
+}
+static void submit(Draw *d){
+    if(frameOpen&&target==customProjectionTarget&&customProjectionScale>0.f){
+        d->left*=customProjectionScale;d->top*=customProjectionScale;
+        d->w*=customProjectionScale;d->h*=customProjectionScale;
+        d->cx*=customProjectionScale;d->cy*=customProjectionScale;
+    }
+    if(queued&&(queued==MAX_BATCH||queue[queued-1].texture!=d->texture))C2D_Flush();
+    queue[queued++]=*d;
+}
+static void copyPalette(const uint8_t*src,unsigned n) {
+    palette[0]=0; /* source index 0 is always clear */
+    for(unsigned i=1;i<256;i++)palette[i]=i<n?rgba(src[4*i],src[4*i+1],src[4*i+2],src[4*i+3]):0;
+}
+bool palInit(void) {return true;}
+const char *palSummary(void) {return "Xbox CPU indexed RGBA lookup; exact 8-bit palette and alpha";}
+void palEnd(void){
+    if(palKey){C2D_Flush();palKey=NULL;palSize=0;}
+    palArmed=false;palTex=NULL;
+}
+void palBegin(const uint8_t*pal,int colors,const C3D_Tex*tex) {
+    if(!pal||!tex){palEnd();return;}
+    unsigned n=tex->fmt==GPU_L4?16:(colors>0&&colors<256?(unsigned)colors:256);
+    if(palKey!=pal||palSize<n||(!palArmed&&queued&&queue[queued-1].texture!=tex)){
+        C2D_Flush();copyPalette(pal,n);palKey=pal;palSize=n;
+    }
+    palArmed=true;palTex=tex;
+}
+void palDone(void){palArmed=false;palTex=NULL;}
+void palForget(const uint8_t*pal){if(palKey==pal)palEnd();}
+
+bool C2D_DrawImageAt(C2D_Image im,float x,float y,float z,const C2D_ImageTint*t,float sx,float sy);
+static bool image(C2D_Image im,float left,float topY,float z,float a,const C2D_ImageTint*tint,float sx,float sy) {
+    if(!active||!target||!im.tex||!im.subtex||!sx||!sy||!isfinite(sx)||!isfinite(sy))return false;
+    if(!palArmed||palTex!=im.tex)palEnd();
+    const float w=im.subtex->width*fabsf(sx),h=im.subtex->height*fabsf(sy);
+    Draw d={.texture=im.tex,.uv=*im.subtex,.left=left,.top=topY,.w=w,.h=h,.angle=a,.z=z};
+    if(a){d.cx=sx*im.subtex->width*0.5f;d.cy=sy*im.subtex->height*0.5f;d.left-=d.cx;d.top-=d.cy;}
+    d.flipX=sx<0;d.flipY=sy<0;
+    if(tint)d.tint=*tint;else C2D_PlainImageTint(&d.tint,0xff000000u,0.f);
+    submit(&d);return true;
+}
+bool C2D_DrawImageAt(C2D_Image im,float x,float y,float z,const C2D_ImageTint *t,float sx,float sy){return image(im,x,y,z,0,t,sx,sy);}
+bool C2D_DrawImageAtRotated(C2D_Image im,float x,float y,float z,float a,const C2D_ImageTint *t,float sx,float sy){
+    if(!im.subtex)return false;
+    if(a==0)return image(im,x-im.subtex->width*sx*.5f,y-im.subtex->height*sy*.5f,z,0,t,sx,sy);
+    return image(im,x,y,z,a,t,sx,sy);
+}
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+bool tmnxRenderOriginalCustomProjectionLive(void){
+    return frameOpen&&customProjectionTarget&&target==customProjectionTarget&&frameTarget==target&&customProjectionScale>0.f;
+}
+bool tmnxRenderOriginalCustomVideoDraw(uint64_t id,C2D_Image im,bool(*producer)(void*),void*producer_context){
+    if(!tmnxRenderOriginalCustomProjectionLive()||!id||!sourceForcedSampler||
+       sourceSamplerContext!=id||sourceSamplerFault||sourceCustomVideoSubmitted||
+       sourceCustomVideoTexture||sourceCustomVideoProducer||!producer||!producer_context||customProjectionScale<1.f||!im.tex||!im.subtex||
+       !im.tex->data||im.tex->fmt!=GPU_ETC1||im.tex->filter!=GPU_LINEAR||
+       im.tex->width<480||im.tex->height<270||im.subtex->width!=480||im.subtex->height!=270||
+       im.subtex->left!=0.f||im.subtex->top!=1.f||
+       im.subtex->right!=480.f/im.tex->width||im.subtex->bottom!=1.f-270.f/im.tex->height)return false;
+    /* Exact existing source image and current native texture lifetime.
+     * C2D main queue flush is synchronous; scope ends before any other
+     * source pass or subsequent texture. */
+    palEnd();C2D_Flush();
+    if(queued||sourceSamplerFault)return false;
+    sourceCustomVideoTexture=im.tex;sourceCustomVideoSubmitted=true;sourceCustomVideoPainted=false;
+    sourceCustomVideoProducer=producer;sourceCustomVideoProducerContext=producer_context;
+    /* Before actual expensive ETC decode/paint, service the same actual
+     * physical video queue. No nested draw or source Tick callback. */
+    if(!serviceCustomVideoProducer()){
+        sourceCustomVideoTexture=NULL;sourceCustomVideoProducer=NULL;sourceCustomVideoProducerContext=NULL;
+        sourceSamplerFault=true;return false;
+    }
+    Draw d={.texture=im.tex,.uv=*im.subtex,.w=480.f,.h=270.f,.z=0.f,.sourceCustomVideo=true};
+    C2D_PlainImageTint(&d.tint,0xff000000u,0.f);
+    submit(&d);C2D_Flush();sourceCustomVideoTexture=NULL;sourceCustomVideoProducer=NULL;sourceCustomVideoProducerContext=NULL;
+    return !queued&&!sourceSamplerFault&&sourceCustomVideoPainted;
+}
+#endif
+bool C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 color) {
+    if(!active||!target||w<=0||h<=0)return false;
+    palEnd();
+    Draw d={.left=x,.top=y,.w=w,.h=h,.z=z,.color=color};
+    C2D_PlainImageTint(&d.tint,color,0.f);
+    submit(&d);
+    return true;
+}
+
+/* Original Paris Renderer.DrawLine #15568: round both screen endpoints
+ * using .NET Math.Round midpoint-to-even, cast Distance to int, angle
+ * from double Atan2, opaque original 1x1 pixel at source origin (0,.5).
+ * Submit the same colored native rotated quad through ordinary renderer. */
+static float originalLineRound(float x)
+{
+    float f=floorf(x),delta=x-f;
+    if(delta<.5f)return f;
+    if(delta>.5f)return f+1.f;
+    return ((int)f&1)?f+1.f:f;
+}
+bool tmnxRenderOriginalSolidLine(float ax,float ay,float bx,float by,unsigned thickness,uint32_t color,float depth)
+{
+    if(!active||!target||!isfinite(ax)||!isfinite(ay)||!isfinite(bx)||!isfinite(by)||
+       !isfinite(depth)||fabsf(ax)>32768.f||fabsf(ay)>32768.f||fabsf(bx)>32768.f||
+       fabsf(by)>32768.f||!thickness||thickness>1024)return false;
+    ax=originalLineRound(ax);ay=originalLineRound(ay);bx=originalLineRound(bx);by=originalLineRound(by);
+    const float dx=bx-ax,dy=by-ay;
+    const float width=(float)(int)(float)sqrt((double)(dx*dx+dy*dy));
+    if(width<=0)return true; /* zero-width original rectangle draws no pixels */
+    const float angle=(float)atan2((double)dy,(double)dx);
+    const float h=(float)thickness;
+    palEnd();
+    Draw d={.left=ax,.top=ay-h*.5f,.w=width,.h=h,.angle=angle,.cx=0.f,.cy=h*.5f,.z=depth,.color=color};
+    C2D_PlainImageTint(&d.tint,color,0.f);
+    submit(&d);return true;
+}
+
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+/* Actual partial source Texture2D render-target native color object,
+   followed by actual original Depth24 software depth renderbuffer. No
+   draw/clear/presentation of partial source object; exact byte accounting. */
+typedef struct {
+ uint64_t device,source;
+ C3D_RenderTarget*target;
+ bool depth_ready;
+} TmnxOriginalContextTarget;
+static TmnxOriginalContextTarget sourceContextTargets[2];
+static bool sourceContextTargetFault;
+static bool sourceContextTargetPartial(const C3D_RenderTarget*t){
+ for(unsigned i=0;i<2;i++)if(t&&sourceContextTargets[i].target==t)return !sourceContextTargets[i].depth_ready;
+ return false;
+}
+static size_t sourceContextTargetDeleteBytes(C3D_RenderTarget*t,size_t ordinary){
+ for(unsigned i=0;i<2;i++)if(sourceContextTargets[i].target==t){
+  size_t n=(size_t)t->logicalW*t->logicalH;
+  size_t bytes=sizeof(*t)+n*4+(sourceContextTargets[i].depth_ready?n*4:0);
+  sourceContextTargets[i]=(TmnxOriginalContextTarget){0};return bytes;
+ }
+ return ordinary;
+}
+static bool contextNativeDevice(uint64_t id){
+ int x,y,w,h;
+ return active&&present&&id&&!sourceContextTargetFault&&tmnxOriginalDeviceViewportRead(id,&x,&y,&w,&h)&&w>0&&h>0;
+}
+bool tmnxOriginalContextColorCreate(uint64_t device,uint64_t source,unsigned slot,int w,int h,int format,int levels,bool rt,const C3D_RenderTarget**out,const void**color){
+ if(!out||*out||!color||*color||!source||slot>=2||!contextNativeDevice(device)||frameOpen||queued||
+  w!=480||h!=270||format!=0||levels!=1||!rt||sourceContextTargets[slot].target||
+  (slot==1&&(!sourceContextTargets[0].target||!sourceContextTargets[0].depth_ready||
+    sourceContextTargets[0].device!=device||sourceContextTargets[0].source==source)))return false;
+ C3D_RenderTarget*t=malloc(sizeof *t);if(!t)return false;
+ size_t n=(size_t)w*h;void*c=calloc(n,sizeof(uint32_t));if(!c){free(t);return false;}
+ *t=(C3D_RenderTarget){.frameBuf={(uint16_t)w,(uint16_t)h,c},.logicalW=w,.logicalH=h,.depth=NULL};
+ boundInvalidate(t);framebufferBytes+=sizeof *t+n*4;
+ sourceContextTargets[slot]=(TmnxOriginalContextTarget){device,source,t,false};
+ *out=t;*color=c;return true;
+}
+bool tmnxOriginalContextNativeTargetOwns(uint64_t device,uint64_t source,unsigned slot,const C3D_RenderTarget*t,const void*color,const void*depth,bool complete){
+ if(!t||!color||slot>=2||!source||!contextNativeDevice(device))return false;
+ const TmnxOriginalContextTarget*r=sourceContextTargets+slot;
+ if(r->target!=t||r->device!=device||r->source!=source||t->logicalW!=480||t->logicalH!=270||
+  t->frameBuf.width!=480||t->frameBuf.height!=270||t->frameBuf.colorBuf!=color||r->depth_ready!=complete)return false;
+ return complete?(depth&&t->depth==depth&&depth!=color):(!depth&&!t->depth);
+}
+bool tmnxOriginalContextMSAAQuery(uint64_t device,uint64_t source,unsigned slot,const C3D_RenderTarget*t,const void*color,int format,int request,int*out){
+ if(!out||format!=0||request!=0||!tmnxOriginalContextNativeTargetOwns(device,source,slot,t,color,NULL,false))return false;
+ /* Actual software backend is single-sample. Original request and actual
+    native supported result are both 0, not guessed device features. */
+ *out=0;return true;
+}
+bool tmnxOriginalContextDepthCreate(uint64_t device,uint64_t source,unsigned slot,const C3D_RenderTarget*target,const void*color,int depth_format,int samples,int usage,const void**depth){
+ if(!depth||*depth||frameOpen||queued||depth_format!=2||samples!=0||usage!=1||
+    !tmnxOriginalContextNativeTargetOwns(device,source,slot,target,color,NULL,false))return false;
+ C3D_RenderTarget*t=sourceContextTargets[slot].target;size_t n=(size_t)t->logicalW*t->logicalH;
+ /* Existing native depthValue() is 0..0xffffff logical Depth24 in
+    uint32_t storage; no stencil, no separate MSAA color buffer. */
+ void*z=calloc(n,sizeof(uint32_t));if(!z)return false;
+ if(z==color){free(z);return false;}t->depth=z;framebufferBytes+=n*4;
+ boundInvalidate(t);sourceContextTargets[slot].depth_ready=true;*depth=z;return true;
+}
+#endif
+
+static C3D_RenderTarget *targetNew(int physicalW,int physicalH,int logicalW,int logicalH){
+    if(logicalW<=0||logicalW>1024||logicalH<=0||logicalH>1024)return NULL;
+    C3D_RenderTarget *t=malloc(sizeof(*t));
+    if(!t)return NULL;
+    size_t n=(size_t)logicalW*logicalH;
+    void *c=calloc(n,sizeof(uint32_t)),*z=calloc(n,sizeof(uint32_t));
+    if(!c||!z){free(c);free(z);free(t);return NULL;}
+    *t=(C3D_RenderTarget){.frameBuf={(uint16_t)physicalW,(uint16_t)physicalH,c},.logicalW=logicalW,.logicalH=logicalH,.depth=z};
+    framebufferBytes+=sizeof(*t)+n*8;
+    return t;
+}
+C3D_RenderTarget *C3D_RenderTargetCreate(int w,int h,int color,int depth){
+    (void)color;(void)depth;
+    return targetNew(w,h,w,h);
+}
+C3D_RenderTarget *tmnxRenderOriginalTop(unsigned width,unsigned height){
+    if(!width||!height||width>1024||height>1024)return NULL;
+    if(top)return top->logicalW==(int)width&&top->logicalH==(int)height?top:NULL;
+    top=targetNew((int)width,(int)height,(int)width,(int)height);
+    return top;
+}
+bool tmnxRenderOriginalTopPixels(const C3D_RenderTarget *t,const uint32_t **rgba,unsigned *width,unsigned *height){
+    if(!t||t!=top||!rgba||!width||!height||!t->frameBuf.colorBuf||!active||topDirty)return false;
+    C2D_Flush();
+    *rgba=(const uint32_t*)t->frameBuf.colorBuf;*width=(unsigned)t->logicalW;*height=(unsigned)t->logicalH;return true;
+}
+C3D_RenderTarget *C2D_CreateScreenTarget(int screen,int eye){
+    if(eye!=GFX_LEFT)return NULL; /* Xbox has one view, not stereo. */
+    if(screen==GFX_TOP){
+        if(!top)top=targetNew(240,400,400,240);
+        return top;
+    }
+    if(screen==GFX_BOTTOM){
+        if(!bottom)bottom=targetNew(240,320,320,240);
+        return bottom;
+    }
+    return NULL;
+}
+void C3D_RenderTargetDelete(C3D_RenderTarget *t){
+    if(!t)return;
+    if(frameTarget==t)frameTarget=NULL;
+    if(completedTarget==t)completedTarget=NULL;
+    if(customProjectionTarget==t)customProjectionTarget=NULL;
+    if(customCompletedTarget==t)customCompletedTarget=NULL;
+    if(target==t){C2D_Flush();target=NULL;}
+    boundInvalidate(t);
+    if(top==t)top=NULL;
+    if(bottom==t)bottom=NULL;
+    size_t bytes=sizeof(*t)+(size_t)t->logicalW*t->logicalH*8;
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+    bytes=sourceContextTargetDeleteBytes(t,bytes);
+#endif
+    framebufferBytes-=bytes;
+    free(t->frameBuf.colorBuf);free(t->depth);free(t);
+}
+void C2D_SceneBegin(C3D_RenderTarget *t){
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+    if(sourceContextTargetPartial(t)){sourceContextTargetFault=true;return;}
+#endif
+    C2D_Flush();target=t;if(frameOpen)frameTarget=t;
+}
+void C2D_SceneSize(float w,float h,bool tilted){
+    if(!target) return;
+    if((int)(w*h)!=(int)(target->frameBuf.width*target->frameBuf.height))return;
+    C2D_Flush();
+    target->logicalW=(int)(tilted?h:w);target->logicalH=(int)(tilted?w:h);
+}
+void C2D_TargetClear(C3D_RenderTarget *t,u32 c){
+    if(!t)return;
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+    if(sourceContextTargetPartial(t)){sourceContextTargetFault=true;return;}
+#endif
+    C2D_Flush();
+    uint32_t *p=t->frameBuf.colorBuf, *z=(uint32_t*)t->depth;
+    const size_t n=(size_t)t->logicalW*t->logicalH;
+    if(c==0||c==0xffffffffu)memset(p,(int)c,n*sizeof(*p));
+    else for(size_t i=0;i<n;i++)p[i]=c;
+    memset(z,0,n*sizeof(*z));
+    boundCleared(t);
+    if(t==top)topDirty=true;
+}
+void C2D_SetTintMode(int mode){
+    if(s.tint!=mode){C2D_Flush();s.tint=mode;memset(s.env+2,0,sizeof(s.env[2]));}
+}
+bool C2D_Init(size_t count){active=count!=0;return active;}
+void C2D_Prepare(void){
+    s=(State){.depth=true,.zFunc=GPU_GEQUAL,.zMask=GPU_WRITE_ALL,.aFunc=GPU_ALWAYS,
+        .srcRgb=GPU_SRC_ALPHA,.dstRgb=GPU_ONE_MINUS_SRC_ALPHA,.srcA=GPU_SRC_ALPHA,.dstA=GPU_ONE_MINUS_SRC_ALPHA,
+        .tint=C2D_TintSolid};
+}
+void C2D_Fini(void){C2D_Flush();active=false;frameOpen=false;frameTarget=completedTarget=NULL;}
+bool C3D_Init(size_t size){return size!=0;}
+void C3D_Fini(void){
+    C2D_Flush();C3D_RenderTargetDelete(top);C3D_RenderTargetDelete(bottom);
+    free(etc);etc=NULL;etcCapacity=0;etcKey=NULL;
+}
+bool C3D_FrameBegin(int flags){
+    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();
+    frameOpen=active;frameTarget=completedTarget=NULL;customProjectionTarget=customCompletedTarget=NULL;customProjectionScale=0.f;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    sourceCustomVideoTexture=NULL;sourceCustomVideoProducer=NULL;sourceCustomVideoProducerContext=NULL;sourceCustomVideoSubmitted=sourceCustomVideoPainted=false;
+#endif
+    return active;
+}
+void C3D_FrameEnd(int flags){__wrap_C3D_FrameEnd((uint8_t)flags);}
+static unsigned rgb565(uint32_t rgba){return ((rgba&0xf8)<<8)|((rgba&0xfc00)>>5)|((rgba&0xf80000)>>19);}
+void __real_C3D_FrameEnd(uint8_t flags){
+    (void)flags;
+    C2D_Flush();
+    rasterMs=(float)((double)rasterTicks/CPU_TICKS_PER_MSEC);
+    processMs=(float)((double)(svcGetSystemTick()-frameStart-rasterTicks)/CPU_TICKS_PER_MSEC);
+    if(topDirty&&top&&present)present(top->frameBuf.colorBuf,top->logicalW,top->logicalH,top->logicalW,presentUser);
+    topDirty=false;
+    completedTarget=frameOpen?frameTarget:NULL;
+    customCompletedTarget=(customProjectionTarget&&completedTarget==customProjectionTarget)?completedTarget:NULL;
+    customProjectionTarget=NULL;customProjectionScale=0.f;frameOpen=false;frameTarget=NULL;
+}
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+bool tmnxRenderOriginalSetForcedSampler(uint64_t id,bool value)
+{
+    if(!active||!present||!id||frameOpen||queued||sourceSamplerFault||sourceForcedSampler==value||
+       (!value&&sourceSamplerContext!=id))return false;
+    sourceSamplerContext=id;sourceForcedSampler=value;return true;
+}
+bool tmnxRenderOriginalReapplyForcedSampler(uint64_t id)
+{
+    if(!active||!present||!id||frameOpen||queued||sourceSamplerFault||
+       !sourceForcedSampler||sourceSamplerContext!=id)return false;
+    sourceSamplerContext=id;sourceForcedSampler=true;return true;
+}
+bool tmnxRenderOriginalOwnsForcedSampler(uint64_t id,bool value)
+{return active&&present&&id&&sourceSamplerContext==id&&!sourceSamplerFault&&sourceForcedSampler==value;}
+#endif
+bool tmnxRenderOriginalCustomProjection(C3D_RenderTarget*t,unsigned sw,unsigned sh,unsigned vw,unsigned vh){
+    if(!active||!present||!frameOpen||queued||!t||t!=target||t!=frameTarget||t==top||t==bottom||
+       customProjectionTarget||sw!=480||sh!=270||!vw||!vh||vw>1024||vh>1024||
+       t->logicalW!=(int)vw||t->logicalH!=(int)vh||t->frameBuf.width!=vw||t->frameBuf.height!=vh||
+       (uint64_t)sw*vh!=(uint64_t)sh*vw)return false;
+    customProjectionScale=(float)vw/sw;customProjectionTarget=t;return true;
+}
+bool tmnxRenderCompletedOriginalCustomPixels(const C3D_RenderTarget*t,const uint32_t**p,unsigned*w,unsigned*h){
+    if(!active||frameOpen||queued||topDirty||!t||t!=customCompletedTarget||t!=completedTarget||
+       t==top||t==bottom||!t->frameBuf.colorBuf||!p||!w||!h)return false;
+    *p=t->frameBuf.colorBuf;*w=t->logicalW;*h=t->logicalH;return true;
+}
+bool tmnxRenderPresentCompletedOriginalCustom(const C3D_RenderTarget*t){
+    const uint32_t*p;unsigned w,h;
+    if(!present||!tmnxRenderCompletedOriginalCustomPixels(t,&p,&w,&h))return false;
+    present(p,w,h,w,presentUser);return true;
+}
+bool tmnxRenderOriginalFrameState(bool*open,const C3D_RenderTarget**current,const C3D_RenderTarget**completed){
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+    if(sourceContextTargetFault)return false;
+#endif
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    if(sourceSamplerFault)return false;
+#endif
+    if(!open||!current||!completed||!active||!present)return false;
+    *open=frameOpen;*current=frameOpen?frameTarget:NULL;*completed=completedTarget;
+    return true;
+}
+bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*t,const uint32_t**rgba,unsigned*w,unsigned*h){
+    if(!active||frameOpen||topDirty||queued||!t||t!=completedTarget||t==top||!t->frameBuf.colorBuf||
+       t->frameBuf.width!=480||t->frameBuf.height!=270||t->logicalW!=480||t->logicalH!=270||!rgba||!w||!h)return false;
+    *rgba=(const uint32_t*)t->frameBuf.colorBuf;*w=(unsigned)t->logicalW;*h=(unsigned)t->logicalH;return true;
+}
+bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*t){
+    const uint32_t*p=NULL;unsigned w=0,h=0;
+    if(!present||!tmnxRenderCompletedOriginalTargetPixels(t,&p,&w,&h))return false;
+    present(p,w,h,w,presentUser);return true;
+}
+void C3D_FrameSync(void){C2D_Flush();}
+float C3D_GetProcessingTime(void){return processMs;}
+float C3D_GetDrawingTime(void){return rasterMs;}
+void C3D_AlphaTest(bool on,int compare,int ref){s.alpha=on;s.aFunc=compare;s.aRef=ref;}
+void C3D_DepthTest(bool on,int compare,int mask){s.depth=on;s.zFunc=compare;s.zMask=mask;}
+void C3D_BlendingColor(u32 c){s.blend=c;}
+void C3D_AlphaBlend(int eqRgb,int eqA,int srcRgb,int dstRgb,int srcA,int dstA){
+    (void)eqRgb;(void)eqA; /* UPSTREAM uses only GPU_BLEND_ADD. */
+    s.srcRgb=srcRgb;s.dstRgb=dstRgb;s.srcA=srcA;s.dstA=dstA;
+}
+C3D_TexEnv *C3D_GetTexEnv(int i){return i>=0&&i<6?s.env+i:NULL;}
+/* An untouched channel is GPU_PREVIOUS with the REPLACE operation. */
+void C3D_TexEnvInit(C3D_TexEnv *env){
+    if(!env)return;
+    memset(env,0,sizeof(*env));
+    env->rgb[0]=env->alpha[0]=GPU_PREVIOUS;
+}
+void C3D_TexEnvColor(C3D_TexEnv *e,u32 c){if(e)e->color=c;}
+void C3D_TexEnvFunc(C3D_TexEnv *e,int mask,int op){
+    if(e){if(mask&C3D_RGB)e->rgbFunc=op;if(mask&C3D_Alpha)e->alphaFunc=op;}
+}
+static void setSlots(int *dst,int a,int b,int c){dst[0]=a;dst[1]=b;dst[2]=c;}
+void C3D_TexEnvOpAlpha(C3D_TexEnv *e,int a,int b,int c){if(e)setSlots(e->alphaOp,a,b,c);}
+void C3D_TexEnvOpRgb(C3D_TexEnv *e,int a,int b,int c){if(e)setSlots(e->rgbOp,a,b,c);}
+void C3D_TexEnvSrc(C3D_TexEnv *e,int mask,int a,int b,int c){
+    if(e){if(mask&C3D_RGB)setSlots(e->rgb,a,b,c);if(mask&C3D_Alpha)setSlots(e->alpha,a,b,c);}
+}
+uint8_t *tmnxRenderFramebuffer(int screen,int eye,uint16_t *width,uint16_t *height){
+    if(eye!=GFX_LEFT)return NULL;
+    if(screen==GFX_BOTTOM){
+        if(width)*width=240;
+        if(height)*height=320;
+        return (uint8_t*)bottomReadback;
+    }
+    if(screen!=GFX_TOP || !top || top->logicalW!=400 || top->logicalH!=240)return NULL;
+    if(width)*width=240;
+        if(height)*height=400;
+    C2D_Flush();
+    const uint32_t *p=top->frameBuf.colorBuf;
+    for(unsigned x=0;x<400;x++)for(unsigned y=0;y<240;y++){
+        uint32_t c=p[y*400+x];
+        uint8_t *b=topReadback+(x*240+239-y)*3;
+        b[0]=(uint8_t)(c>>16);b[1]=(uint8_t)(c>>8);b[2]=(uint8_t)c;
+    }
+    return topReadback;
+}
+int tmnxRenderFramebufferFormat(int screen){return screen==GFX_BOTTOM?GSP_RGB565_OES:GSP_BGR8_OES;}
+void C3D_SyncDisplayTransfer(const u32*src,u32 in,u32*dest,u32 out,u32 flags){
+    /* Upstream's sole caller makes an offscreen 3DS bottom-screen RGB565
+       readback. It expects columns, starting at the screen's lower edge. */
+    if(!src||!dest||in!=out||(flags&(1u<<1|1u<<3|0xffu<<24))||
+        ((flags>>8)&15)!=GX_TRANSFER_FMT_RGBA8||((flags>>12)&15)!=GX_TRANSFER_FMT_RGB565)return;
+    unsigned h=in&65535,w=in>>16;
+    if(!w||!h||w>1024||h>1024)return;
+    uint16_t *ptr=(uint16_t*)dest;
+    for(unsigned x=0;x<w;x++)for(unsigned y=0;y<h;y++)
+        ptr[x*h+((flags&1)?y:h-1-y)]=(uint16_t)rgb565(src[y*w+x]);
+}
+
+/* Non-authored debug/fallback text only. Shipped UI and HUD still read the
+   original packed game fonts via font.c. The XboxDev public-domain system
+   font avoids bundling Nintendo's BIOS fonts. */
+static const uint8_t debugGlyph[256*16]={
+#include <hal/font_unscii_16.h>
+};
+C2D_TextBuf C2D_TextBufNew(size_t n){return calloc(n?n:1,1);}
+void C2D_TextBufClear(C2D_TextBuf b){(void)b;}
+const char *C2D_TextParse(C2D_Text*t,C2D_TextBuf b,const char*src){
+    (void)b;
+    const char *p=src;float row=0,wide=0,lines=1;
+    for(;*p;p++)if(*p=='\n'){if(row>wide)wide=row;row=0;lines++;}else row+=8;
+    *t=(C2D_Text){.text=src,.width=fmaxf(wide,row),.lines=lines};
+    return p;
+}
+void C2D_TextOptimize(C2D_Text*t){(void)t;}
+void C2D_TextGetDimensions(const C2D_Text*t,float sx,float sy,float*w,float*h){
+    if(w)*w=t->width*sx;
+    if(h)*h=t->lines*16.f*sy;
+}
+void C2D_DrawText(const C2D_Text*t,int flags,float x,float y,float z,float sx,float sy,...){
+    if(!t||!t->text||sx<=0||sy<=0)return;
+    /* Keep the C2D ABI: all callers pass seven fixed arguments, including
+       float scaleY. Clang's builtin locates varargs using the actual i386
+       stack slots. A promoted double here would break the C2D signature. */
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wvarargs"
+#endif
+    va_list args;va_start(args,sy);
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+    uint32_t color=flags&C2D_WithColor?va_arg(args,uint32_t):0xffffffffu;
+    float width=flags&C2D_WordWrap?(float)va_arg(args,double):0;
+    va_end(args);
+    const float start=x;
+    for(const unsigned char*p=(const unsigned char*)t->text;*p;p++){
+        if(*p=='\n'){x=start;y+=16*sy;continue;}
+        if(width>0&&x>start&&x-start+8*sx>width){x=start;y+=16*sy;}
+        const uint8_t *glyph=debugGlyph+16*(*p);
+        for(unsigned j=0;j<16;j++){
+            unsigned i=0;
+            while(i<8){
+                while(i<8&&!(glyph[j]&(0x80u>>i)))i++;
+                unsigned left=i;
+                while(i<8&&(glyph[j]&(0x80u>>i)))i++;
+                if(left<i)C2D_DrawRectSolid(x+left*sx,y+j*sy,z,(i-left)*sx,sy,color);
+            }
+        }
+        x+=8*sx;
+    }
+}
+
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+/* Read-only actual native camera subpass evidence. Source renderer owns the
+ * Begin, target, clear and blend/depth stores; query never changes them. */
+bool tmnxRenderOriginalCameraOpaqueState(const C3D_RenderTarget*t){
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    if(sourceSamplerFault||sourceForcedSampler)return false;
+#endif
+    return active&&present&&frameOpen&&t&&target==t&&frameTarget==t&&
+           t->depth&&t->frameBuf.colorBuf&&t->logicalW==t->frameBuf.width&&t->logicalH==t->frameBuf.height&&
+           t!=top&&t!=bottom&&!customProjectionTarget&&!palArmed&&!palKey&&
+           s.depth&&!s.alpha&&s.zFunc==GPU_GEQUAL&&s.zMask==GPU_WRITE_ALL&&
+           s.srcRgb==GPU_ONE&&s.dstRgb==GPU_ONE_MINUS_SRC_ALPHA&&
+           s.srcA==GPU_ONE&&s.dstA==GPU_ONE_MINUS_SRC_ALPHA&&s.tint==C2D_TintSolid&&
+           !s.env[4].rgbFunc&&!s.env[4].alphaFunc&&!s.env[5].rgbFunc&&!s.env[5].alphaFunc;
+}
+#endif
+
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+/* Actual camera target as source texture, full-image 1:1 PointClamp,
+ * original #13228/#15563/#15564, premultiplied AlphaBlend and no depth.
+ * No padded upload, no FrameEnd/present. Distinct actual native targets. */
+bool tmnxRenderOriginalCameraCompositeState(const C3D_RenderTarget*t){
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    if(sourceSamplerFault||sourceForcedSampler)return false;
+#endif
+    return active&&present&&frameOpen&&t&&target==t&&frameTarget==t&&
+           t->depth&&t->frameBuf.colorBuf&&t->logicalW>0&&t->logicalH>0&&
+           t->logicalW==t->frameBuf.width&&t->logicalH==t->frameBuf.height&&
+           t!=top&&t!=bottom&&!customProjectionTarget&&!palArmed&&!palKey&&
+           !s.depth&&!s.alpha&&s.zMask==GPU_WRITE_COLOR&&
+           s.srcRgb==GPU_ONE&&s.dstRgb==GPU_ONE_MINUS_SRC_ALPHA&&
+           s.srcA==GPU_ONE&&s.dstA==GPU_ONE_MINUS_SRC_ALPHA&&s.tint==C2D_TintSolid&&
+           !s.env[4].rgbFunc&&!s.env[4].alphaFunc&&!s.env[5].rgbFunc&&!s.env[5].alphaFunc;
+}
+bool tmnxRenderOriginalCameraComposite(const C3D_RenderTarget*src,
+        C3D_RenderTarget*dst,int x,int y,unsigned w,unsigned h){
+    if(!tmnxRenderOriginalCameraCompositeState(dst)||!src||src==dst||src==top||src==bottom||
+       !src->depth||!src->frameBuf.colorBuf||src->frameBuf.colorBuf==dst->frameBuf.colorBuf||
+       !w||!h||w>1024||h>1024||src->logicalW!=(int)w||src->logicalH!=(int)h||
+       src->frameBuf.width!=w||src->frameBuf.height!=h||
+       x< -16777216||y< -16777216||x>16777216||y>16777216)return false;
+    C2D_Flush();
+    if(queued||!tmnxRenderOriginalCameraCompositeState(dst))return false;
+    const int xl=x<0?0:x,yt=y<0?0:y;
+    const int xe=x+(int)w,ye=y+(int)h;
+    const int xr=xe>dst->logicalW?dst->logicalW:xe,yb=ye>dst->logicalH?dst->logicalH:ye;
+    if(xl>=xr||yt>=yb)return true; /* actual native clipping, no visible pixels */
+    const uint32_t*from=src->frameBuf.colorBuf;
+    uint32_t*to=dst->frameBuf.colorBuf;
+    const uint64_t begin=svcGetSystemTick();
+    for(int dy=yt;dy<yb;++dy){
+        const uint32_t*a=from+(size_t)(dy-y)*w+(xl-x);
+        uint32_t*b=to+(size_t)dy*dst->logicalW+xl;
+        for(int dx=xl;dx<xr;++dx,++a,++b)
+            *b=blendAdvanced(*a,*b); /* ONE/INV_SRC_ALPHA, including alpha, same backend */
+        tmnxAudioServiceDuringDraw();
+    }
+    rasterTicks+=svcGetSystemTick()-begin;
+    return !queued&&tmnxRenderOriginalCameraCompositeState(dst);
+}
+#endif
+
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+/* Exact reached FNA SpriteBatch physical source V/I buffer objects in
+   the native synchronous CPU renderer. Actual bytes allocated once,
+   distinct from source managed arrays and static indexData. No arbitrary
+   buffer shape or fake GPU/no-overwrite capability. */
+typedef struct TmnxOriginalSpriteNativeBuffer {
+ uint64_t device,source;
+ unsigned kind,count,stride;
+ size_t extent;
+ void*bytes;
+ bool indices_uploaded;
+} TmnxOriginalSpriteNativeBuffer;
+static TmnxOriginalSpriteNativeBuffer*originalSpriteBuffer[2];
+static bool sprite_native_device(uint64_t id){
+ int x,y,w,h;
+ return active&&present&&id&&tmnxOriginalDeviceViewportRead(id,&x,&y,&w,&h)&&w>0&&h>0;
+}
+bool tmnxOriginalSpriteBufferCreate(uint64_t device,uint64_t source,unsigned kind,unsigned count,unsigned stride,
+    const int32_t*elements,unsigned element_count,const void**out){
+ if(!out||*out||!source||!sprite_native_device(device)||frameOpen||queued||kind<1||kind>2||originalSpriteBuffer[kind-1])return false;
+ if(kind==1){
+   static const int32_t expected[12]={0,2,0,0,12,4,1,0,16,1,2,0};
+   if(count!=8192||stride!=24||!elements||element_count!=3||memcmp(elements,expected,sizeof expected))return false;
+ }else if(count!=12288||stride!=2||elements||element_count)return false;
+ if(originalSpriteBuffer[0]&&(!originalSpriteBuffer[0]->bytes||originalSpriteBuffer[0]->device!=device||originalSpriteBuffer[0]->source==source))return false;
+ if(kind==2&&!originalSpriteBuffer[0])return false;
+ TmnxOriginalSpriteNativeBuffer*b=malloc(sizeof *b);if(!b)return false;
+ size_t n=(size_t)count*stride;void*data=malloc(n);if(!data){free(b);return false;}
+ /* Original native dynamic VB/IB do not supply initial vertex data. */
+ *b=(TmnxOriginalSpriteNativeBuffer){device,source,kind,count,stride,n,data,false};
+ originalSpriteBuffer[kind-1]=b;*out=b;return true;
+}
+bool tmnxOriginalSpriteBufferOwns(uint64_t device,uint64_t source,unsigned kind,unsigned count,unsigned stride,const void*object){
+ if(!object||kind<1||kind>2||!sprite_native_device(device)||object!=originalSpriteBuffer[kind-1])return false;
+ const TmnxOriginalSpriteNativeBuffer*b=object;
+ return b->device==device&&b->source==source&&b->kind==kind&&b->count==count&&b->stride==stride&&b->extent==(size_t)count*stride&&b->bytes;
+}
+static bool sprite_source_indices(const uint16_t*v,size_t n){
+ if(!v||n!=12288)return false;
+ for(unsigned i=0;i<2048;i++){
+  unsigned j=6*i,k=4*i;unsigned expected[]={k,k+1,k+2,k+3,k+2,k+1};
+  for(unsigned p=0;p<6;p++)if(v[j+p]!=expected[p])return false;
+ }return true;
+}
+bool tmnxOriginalSpriteIndexUpload(uint64_t device,uint64_t source,const void*object,const uint16_t*data,size_t count){
+ if(frameOpen||queued||!tmnxOriginalSpriteBufferOwns(device,source,2,12288,2,object)||!sprite_source_indices(data,count))return false;
+ TmnxOriginalSpriteNativeBuffer*b=originalSpriteBuffer[1];
+ if(b->indices_uploaded||b->extent!=count*sizeof *data||b->bytes==(const void*)data)return false;
+ memcpy(b->bytes,data,b->extent);
+ b->indices_uploaded=!memcmp(b->bytes,data,b->extent);return b->indices_uploaded;
+}
+#ifdef TMNX_MARVEL_SAVING_COLD_AUDIO_SOURCE
+extern volatile uint32_t marvel_smoke_record[];
+static bool tracing_sprite_index_compare(const void*a,const void*b,size_t n){
+ static uint32_t started,finished;
+ bool trace=marvel_smoke_record[3]==15;
+ if(trace){++started;if(started==1||!(started&31)){marvel_smoke_record[748]=started;marvel_smoke_record[750]=(uint32_t)n;}}
+ bool result=!memcmp(a,b,n);
+ if(trace){++finished;if(finished==1||!(finished&31))marvel_smoke_record[749]=finished;}
+ return result;
+}
+#else
+#define tracing_sprite_index_compare(a,b,n) (!memcmp((a),(b),(n)))
+#endif
+bool tmnxOriginalSpriteIndexOwns(uint64_t device,uint64_t source,const void*object,const uint16_t*data,size_t count){
+ return tmnxOriginalSpriteBufferOwns(device,source,2,12288,2,object)&&sprite_source_indices(data,count)&&
+ originalSpriteBuffer[1]->indices_uploaded&&originalSpriteBuffer[1]->extent==count*sizeof *data&&
+ tracing_sprite_index_compare(originalSpriteBuffer[1]->bytes,data,originalSpriteBuffer[1]->extent);
+}
+bool tmnxOriginalSpriteSupportsNoOverwrite(uint64_t device,const void*vertex,const void*index,bool*out){
+ if(!out||!originalSpriteBuffer[0]||!originalSpriteBuffer[1]||vertex!=originalSpriteBuffer[0]||index!=originalSpriteBuffer[1]||
+    !tmnxOriginalSpriteBufferOwns(device,originalSpriteBuffer[0]->source,1,8192,24,vertex)||
+    !tmnxOriginalSpriteBufferOwns(device,originalSpriteBuffer[1]->source,2,12288,2,index)||
+    !originalSpriteBuffer[1]->indices_uploaded)return false;
+ /* Current actual native CPU backend has no asynchronous/no-overwrite
+    dynamic update path. Source queries native capability, not guessed PC
+    hardware. The original fallback branch remains to be implemented. */
+ *out=false;return true;
+}
+#endif
+
+
+===== SOURCE xbox/render/render.h BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include <citro2d.h>
+#include <stdint.h>
+typedef void (*TmnxPresent)(const uint32_t *, unsigned, unsigned, unsigned, void *);
+/* Top-screen RGBA8, row-major, 0xAABBGGRR on little endian. Borrowed until return. */
+void tmnxRenderSetPresenter(TmnxPresent, void *);
+uint8_t *tmnxRenderFramebuffer(int, int, uint16_t *, uint16_t *);
+int tmnxRenderFramebufferFormat(int);
+size_t tmnxRenderAllocated(void);
+/* Source-owned original game viewport; choose only before any stock top
+ * target is created. Full native source logical resolution is rendered
+ * and presented through the existing real Xbox scanout fit. */
+C3D_RenderTarget *tmnxRenderOriginalTop(unsigned width,unsigned height);
+/* Borrow actual completed native target RGBA8, not generated image. */
+bool tmnxRenderOriginalTopPixels(const C3D_RenderTarget *,const uint32_t **rgba,unsigned *width,unsigned *height);
+/* Explicit original 480x270 offscreen completed source world target.
+ * Physical presentation uses the existing real native scanout callback;
+ * no replacement stock top target or fabricated pixels. */
+bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*,const uint32_t**,unsigned*,unsigned*);
+bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*);
+#define TMNX_MARVEL_COMPLETED_SOURCE_TARGET 1
+/* Actual native backend resource/frame and physical scanout owner query. */
+/* Exact original source VideoContext ForcedSamplerState scope. Native
+ * one-level texture at unit texel-center placement is sampler-equivalent;
+ * any unsupported transformed texture while forced is a sticky fault. */
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+bool tmnxRenderOriginalSetForcedSampler(uint64_t source_context,bool anisotropic_clamp);
+/* Actual same registered VideoContext.RegainFocus re-applies AnisotropicClamp. */
+bool tmnxRenderOriginalReapplyForcedSampler(uint64_t source_context);
+bool tmnxRenderOriginalOwnsForcedSampler(uint64_t source_context,bool anisotropic_clamp);
+#endif
+bool tmnxRenderOriginalFrameState(bool*,const C3D_RenderTarget**,const C3D_RenderTarget**);
+bool tmnxRenderOriginalCustomProjection(C3D_RenderTarget*,unsigned,unsigned,unsigned,unsigned);
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+/* Narrow source VideoContext full-image draw in genuine custom output.
+ * The actual native retained source video level is 480x270. No mip,
+ * minification, rotation, or arbitrary forced sampler fallback. */
+bool tmnxRenderOriginalCustomProjectionLive(void);
+bool tmnxRenderOriginalCustomVideoDraw(uint64_t source_context,C2D_Image,
+    bool (*service_native_source_pcm)(void*),void*actual_video);
+#endif
+bool tmnxRenderCompletedOriginalCustomPixels(const C3D_RenderTarget*,const uint32_t**,unsigned*,unsigned*);
+bool tmnxRenderPresentCompletedOriginalCustom(const C3D_RenderTarget*);
+bool tmnxOriginalScanoutGeometry(unsigned,unsigned,unsigned*,unsigned*,unsigned*,unsigned*);
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+bool tmnxOriginalDeviceViewportBind(uint64_t,unsigned,unsigned);
+bool tmnxOriginalDeviceViewportSet(uint64_t,unsigned,unsigned,int,int,int,int);
+bool tmnxOriginalDeviceViewportRead(uint64_t,int*,int*,int*,int*);
+bool tmnxOriginalContextColorCreate(uint64_t,uint64_t,unsigned,int,int,int,int,bool,const C3D_RenderTarget**,const void**);
+bool tmnxOriginalContextNativeTargetOwns(uint64_t,uint64_t,unsigned,const C3D_RenderTarget*,const void*,const void*,bool);
+bool tmnxOriginalContextMSAAQuery(uint64_t,uint64_t,unsigned,const C3D_RenderTarget*,const void*,int,int,int*);
+bool tmnxOriginalContextDepthCreate(uint64_t,uint64_t,unsigned,const C3D_RenderTarget*,const void*,int,int,int,const void**);
+bool tmnxOriginalSpriteBufferCreate(uint64_t,uint64_t,unsigned,unsigned,unsigned,const int32_t*,unsigned,const void**);
+bool tmnxOriginalSpriteBufferOwns(uint64_t,uint64_t,unsigned,unsigned,unsigned,const void*);
+bool tmnxOriginalSpriteIndexUpload(uint64_t,uint64_t,const void*,const uint16_t*,size_t);
+bool tmnxOriginalSpriteIndexOwns(uint64_t,uint64_t,const void*,const uint16_t*,size_t);
+bool tmnxOriginalSpriteSupportsNoOverwrite(uint64_t,const void*,const void*,bool*);
+#endif
+
+uint32_t tmnxTextureEpoch(void);
+void tmnxTextureCacheFlush(const void *,size_t);
+
+/* Original Paris Renderer.DrawLine #15568 endpoints after source Offset. */
+bool tmnxRenderOriginalSolidLine(float,float,float,float,unsigned,uint32_t,float);
+
+
+===== SOURCE xbox/render/scanline.inl BYTE 0 =====
+/*
+ * Exact axis-aligned sampler: transform each independent screen axis once.
+ * Keep the baseline's fixed-point conversion and horizontal-then-vertical
+ * interpolation order (including rounding). No substitutions to texture,
+ * image, gameplay state, alpha, depth/blend state, or draw order.
+ */
+typedef struct {unsigned a,b,f;} TmnxCoord;
+typedef struct {
+    const C3D_Tex *tex;
+    const uint32_t *decoded;
+    const uint32_t *pal;
+} TmnxSampler;
+static inline TmnxCoord coordAt(float d,unsigned lim,bool linear) {
+    int f=fixed(d);
+    if(!linear)return (TmnxCoord){.a=clampIndex(f>>16,lim),.b=0,.f=0};
+    f-=32768;
+    int i=f>>16;
+    return (TmnxCoord){.a=clampIndex(i,lim),.b=clampIndex(i+1,lim),.f=(unsigned)(f>>8)&255u};
+}
+static inline unsigned colAt(const TmnxSampler *samp,unsigned x) {
+    return samp->decoded?x:tiledX(x);
+}
+static inline unsigned rowAt(const TmnxSampler *samp,unsigned y) {
+    return samp->decoded?y*samp->tex->width:tiledY(y,samp->tex->width);
+}
+static inline uint32_t getAt(const TmnxSampler *samp,unsigned at) {
+    return samp->decoded?samp->decoded[at]:td_color(samp->tex->data,samp->tex->fmt,at,samp->pal);
+}
+static inline uint32_t sourceModAlpha(uint32_t src,unsigned a) {
+    return (src&0xffffffu)|(mul8(src>>24,a)<<24);
+}
+static inline uint32_t lerpIf(uint32_t a,uint32_t b,unsigned f) {
+    return (f && a!=b)?interpolate(a,b,f):a;
+}
+static inline uint32_t rowInterpolate(const TmnxSampler *samp,unsigned y,const TmnxCoord *c){
+    uint32_t a=getAt(samp,y+c->a);
+    return (c->a==c->b||!c->f)?a:interpolate(a,getAt(samp,y+c->b),c->f);
+}
+typedef struct {int row;uint32_t p[1024];} TmnxCached;
+static void fillCache(TmnxCached *dst,const TmnxSampler *sam,unsigned row,int n,const TmnxCoord *map){
+    dst->row=(int)row;
+    if(sam->decoded) {
+        const uint32_t *p=sam->decoded+row;
+        for(int i=0;i<n;i++){
+            TmnxCoord c=map[i];uint32_t a=p[c.a];
+            dst->p[i]=(c.a==c.b||!c.f)?a:interpolate(a,p[c.b],c.f);
+        }
+    } else if(sam->pal&&sam->tex->fmt==GPU_L8){
+        const uint8_t*p=td_l8_row(sam->tex,false,row);
+        for(int i=0;i<n;i++){
+            TmnxCoord c=map[i];uint32_t a=sam->pal[td_i8(p,row,c.a)];
+            dst->p[i]=(c.a==c.b||!c.f)?a:interpolate(a,sam->pal[td_i8(p,row,c.b)],c.f);
+        }
+    } else if(sam->tex->fmt==GPU_RGBA8) {
+        const uint8_t *p=(const uint8_t*)sam->tex->data+row*4;
+        for(int i=0;i<n;i++){
+            TmnxCoord c=map[i];const uint8_t *a=p+c.a*4,*b=p+c.b*4;
+            uint32_t k=rgba(a[3],a[2],a[1],a[0]);
+            dst->p[i]=(c.a==c.b||!c.f)?k:interpolate(k,rgba(b[3],b[2],b[1],b[0]),c.f);
+        }
+    } else for(int i=0;i<n;i++)dst->p[i]=rowInterpolate(sam,row,map+i);
+}
+static bool alignedPaint(const Draw*d,const C3D_Tex*t,const uint32_t*decoded,const uint32_t*pal,uint32_t *color,uint32_t *z,int stride,
+                  int xl,int xr,int yt,int yb,float originX,float originY,float ax,float bx,float ay,float by,
+                  bool linear,bool normal,bool custom,unsigned weight,uint32_t vDepth,bool doTest,bool writeZ,bool writeC) {
+    int n=xr-xl;
+    if(n<1||n>1024||n*(yb-yt)<128)return false;
+    bool flippedAtlas=(bx!=0||ay!=0);
+    if(flippedAtlas&&(ax!=0||by!=0))return false;
+    /* Original Clamp addresses the actual visible source video texture.
+     * The accepted native ETC1 level may have power-of-two padding;
+     * never blend padding into the image at the right/bottom edge. */
+    unsigned xlim=d->sourceCustomVideo?d->uv.width:t->width;
+    unsigned ylim=d->sourceCustomVideo?d->uv.height:t->height;
+    if(!xlim||!ylim||xlim>t->width||ylim>t->height)return false;
+    TmnxSampler sam={.tex=t,.decoded=decoded,.pal=pal};
+    const uint32_t tint=d->tint.corners[0].color;
+    const unsigned tintAlpha=tint>>24,alphaRef=(unsigned)s.aRef;
+    const bool alpha=s.alpha;
+    TmnxCoord xmap[1024];
+    for(int x=xl;x<xr;x++){
+        const float dx=x+0.5f-(d->left+d->cx);
+        float u=(dx+d->cx)/d->w;
+        TmnxCoord v=flippedAtlas?coordAt(originY+ay*u,ylim,linear):coordAt(originX+ax*u,xlim,linear);
+        v.a=flippedAtlas?rowAt(&sam,v.a):colAt(&sam,v.a);
+        v.b=flippedAtlas?rowAt(&sam,v.b):colAt(&sam,v.b);
+        xmap[x-xl]=v;
+    }
+    TmnxCached cache[2]={{.row=-1},{.row=-1}};
+    for(int y=yt;y<yb;y++){
+        if(d->sourceCustomVideo&&((unsigned)(y-yt)%16u)==0u&&!serviceCustomVideoProducer())return false;
+        const float dy=y+0.5f-(d->top+d->cy);
+        float v=(dy+d->cy)/d->h;
+        TmnxCoord k=flippedAtlas?coordAt(originX+bx*v,xlim,linear):coordAt(originY+by*v,ylim,linear);
+        k.a=flippedAtlas?colAt(&sam,k.a):rowAt(&sam,k.a);
+        k.b=flippedAtlas?colAt(&sam,k.b):rowAt(&sam,k.b);
+        const uint32_t *cachedA=NULL,*cachedB=NULL;
+        if(!flippedAtlas&&linear) {
+            TmnxCached *a=cache[0].row==(int)k.a?&cache[0]:&cache[1],*b=a==cache?cache+1:cache;
+            if(a->row!=(int)k.a)fillCache(a,&sam,k.a,n,xmap);
+            cachedA=a->p;
+            if(!k.f||k.a==k.b)cachedB=cachedA;
+            else {
+                if(b->row!=(int)k.b)fillCache(b,&sam,k.b,n,xmap);
+                cachedB=b->p;
+            }
+        }
+        unsigned off=(unsigned)(y*stride+xl);
+        for(int x=0;x<n;x++,off++){
+            if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+            uint32_t src;
+            if(cachedA){
+                uint32_t a=cachedA[x];
+                src=(cachedA==cachedB)?a:lerpIf(a,cachedB[x],k.f);
+            }else{
+                const TmnxCoord q=xmap[x];
+                if(!linear)src=getAt(&sam,q.a+k.a);
+                else {
+                    uint32_t a=rowInterpolate(&sam,q.a,&k);
+                    src=(q.a==q.b||!q.f)?a:lerpIf(a,rowInterpolate(&sam,q.b,&k),q.f);
+                }
+            }
+            if(custom||weight)src=shade(src,tint,(int)weight);
+            else if(tintAlpha!=255)src=sourceModAlpha(src,tintAlpha);
+            unsigned a=src>>24;
+            if(alpha&&!testValue(a,alphaRef,s.aFunc))continue;
+            if(writeZ)z[off]=vDepth;
+            if(writeC){
+                if(normal){if(a)color[off]=a==255?src:blendNormal(src,color[off]);}
+                else color[off]=blendAdvanced(src,color[off]);
+            }
+        }
+    }
+    return true;
+}
+
+#ifdef TMNX_BINARY_PALETTE_EXPERIMENT
+static inline bool isBinaryPalette(const uint32_t *pal){
+    for(unsigned i=0;i<256;i++){
+        unsigned a=pal[i]>>24;
+        if(a&&a!=255)return false;
+    }
+    return true;
+}
+#endif
+
+/* The normal nearest path pays coordinate clamping, format selection and
+ * render-state dispatch per pixel in the reference. For larger rectangles,
+ * resolve map and state once; use a format-specific inner loop. Same source
+ * order and the exact old 16.16 increment, including its accumulated error. */
+static inline uint32_t nearestRGBA8(const uint8_t*p){
+    uint32_t x;memcpy(&x,p,4);
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    x=__builtin_bswap32(x);
+#endif
+    return x;
+}
+#include "lane-kernels.inl"
+#ifdef TMNX_A8_DEPTH_EXPERIMENT
+typedef struct {uint16_t end,src;} A8Run;
+typedef struct {uint16_t first,end;} A8Span;
+static inline unsigned a8Row(const Draw*d,const C3D_Tex*t,int y,float originY,float by){
+    unsigned sy=clampIndex((int)floorf(originY+((float)y+0.5f-d->top)*by/d->h),t->height);
+    return tiledY(sy,t->width);
+}
+/* Collapse repeated samples of one depth-only image. This does NOT combine
+ * two draws: any comparisons still see the exact current depth, and later
+ * draws see the exact earlier writes. Do not infer coverage from an image
+ * role, alpha being binary, neighboring masks, or its draw order. */
+static bool a8DepthRows(const Draw*d,const C3D_Tex*t,uint32_t *z,int stride,int xl,int xr,int yt,int yb,
+                        float originX,float originY,float ax,float by,unsigned va,unsigned alphaReq,
+                        uint32_t vDepth,uint32_t zMax,bool useZ) {
+    int n=xr-xl;
+    if(n>1024||n<1||n*(yb-yt)<512||(fabsf(ax/d->w)>.75f&&fabsf(by/d->h)>.75f))return false;
+    if(alphaReq>va)return true; /* max possible mul8(255,va) is va */
+    unsigned lo=0,hi=255;
+    if(va==255)lo=alphaReq;
+    else while(lo<hi){
+        unsigned mid=(lo+hi)/2;
+        if(mul8(mid,va)>=alphaReq)hi=mid;else lo=mid+1;
+    }
+    A8Run runs[1024];
+    int step=fixed(ax/d->w),tx=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
+    unsigned nr=0;
+    for(int x=0;x<n;x++,tx+=step){
+        unsigned src=tiledX(clampIndex(tx>>16,t->width));
+        if(!nr||runs[nr-1].src!=src)runs[nr++]=(A8Run){.end=(uint16_t)(x+1),.src=(uint16_t)src};
+        else runs[nr-1].end=(uint16_t)(x+1);
+    }
+    const uint8_t *data=t->data;
+    A8Span spans[1024];
+    for(int y=yt;y<yb;){
+        unsigned row=a8Row(d,t,y,originY,by);
+        int next=y+1;
+        while(next<yb&&a8Row(d,t,next,originY,by)==row)next++;
+        const uint8_t *src=data+row;
+        unsigned nsp=0,start=0;
+        for(unsigned run=0;run<nr;run++){
+            unsigned end=runs[run].end;
+            if(src[runs[run].src]>=lo){
+                if(nsp&&spans[nsp-1].end==start)spans[nsp-1].end=(uint16_t)end;
+                else spans[nsp++]=(A8Span){(uint16_t)start,(uint16_t)end};
+            }
+            start=end;
+        }
+        if(nsp){
+#if defined(TMNX_DEPTH_LANES) && defined(TMNX_RASTER_LANES) && defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+            for(int gy=y;gy<next;gy++){
+                uint32_t *out=z+gy*stride+xl;
+                for(unsigned k=0;k<nsp;k++)laneDepthSpan(out+spans[k].first,spans[k].end-spans[k].first,zMax,vDepth,useZ);
+            }
+#else
+            if(useZ)for(int gy=y;gy<next;gy++){
+                uint32_t *out=z+gy*stride+xl;
+                for(unsigned k=0;k<nsp;k++)for(unsigned x=spans[k].first;x<spans[k].end;x++)
+                    if(out[x]<=zMax)out[x]=vDepth;
+            }else for(int gy=y;gy<next;gy++){
+                uint32_t *out=z+gy*stride+xl;
+                for(unsigned k=0;k<nsp;k++)for(unsigned x=spans[k].first;x<spans[k].end;x++)out[x]=vDepth;
+            }
+#endif
+        }
+        y=next;
+    }
+    return true;
+}
+#endif
+static bool nearestPaint(const Draw*d,const C3D_Tex*t,const uint32_t*decoded,const uint32_t*pal,uint32_t *color,uint32_t *z,int stride,
+                         int xl,int xr,int yt,int yb,float originX,float originY,float ax,float by,float bx,float ay,
+                         unsigned va,uint32_t vDepth,bool doTest,bool writeZ,bool writeC) {
+    unsigned width=(unsigned)(xr-xl);
+    if(width>1024||width*(unsigned)(yb-yt)<512||!writeZ)return false;
+#ifdef TMNX_A8_DEPTH_EXPERIMENT
+    const bool alphaDepth=t->fmt==GPU_A8&&!writeC;
+#else
+    const bool alphaDepth=false;
+#endif
+    if(!decoded&&!alphaDepth&&t->fmt!=GPU_RGBA8&&!(pal&&(t->fmt==GPU_L4||t->fmt==GPU_L8))&&t->fmt!=GPU_RGBA5551&&t->fmt!=GPU_RGB565)
+        return false;
+    if(s.alpha&&(s.aRef<0||s.aRef>255))return false;
+    const unsigned alphaReq=s.alpha&&s.aFunc==GPU_GREATER?(unsigned)s.aRef+1:
+        s.alpha&&s.aFunc==GPU_GEQUAL?(unsigned)s.aRef:0;
+    if(alphaReq>255)return true;
+    if(doTest&&s.zFunc==GPU_GREATER&&!vDepth)return true;
+    const unsigned zMax=vDepth-(doTest&&s.zFunc==GPU_GREATER?1u:0u);
+    const bool useZ=doTest&&(s.zFunc==GPU_GEQUAL||s.zFunc==GPU_GREATER);
+    if(!writeC&&!alphaReq){
+        for(int y=yt;y<yb;y++){
+            uint32_t *row=z+y*stride+xl;
+            if(!useZ)for(unsigned x=0;x<width;x++)row[x]=vDepth;
+            else for(unsigned x=0;x<width;x++)if(row[x]<=zMax)row[x]=vDepth;
+        }
+        return true;
+    }
+    bool packed=bx!=0||ay!=0;
+    if(packed&&(ax!=0||by!=0))return false;
+#ifdef TMNX_A8_DEPTH_EXPERIMENT
+    if(alphaDepth&&!packed&&a8DepthRows(d,t,z,stride,xl,xr,yt,yb,originX,originY,ax,by,va,alphaReq,vDepth,zMax,useZ))return true;
+#endif
+    unsigned xOff[1024];
+    if(packed){
+        for(unsigned i=0;i<width;i++){
+            const float dx=(int)(i+xl)+0.5f-(d->left+d->cx);
+            float u=(dx+d->cx)/d->w;
+            unsigned sy=clampIndex(fixed(originY+ay*u)>>16,t->height);
+            xOff[i]=decoded?sy*t->width:tiledY(sy,t->width);
+        }
+    }else{
+        int step=fixed(ax/d->w),tx=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
+        for(unsigned i=0;i<width;i++,tx+=step) {
+            unsigned sx=clampIndex(tx>>16,t->width);
+            xOff[i]=decoded?sx:tiledX(sx);
+        }
+    }
+#if defined(TMNX_RASTER_LANES) && defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+    if(!decoded&&t->fmt==GPU_L8&&pal&&va==255&&laneIndex(d,t,pal,color,z,stride,xl,yt,yb,width,xOff,packed,originX,originY,bx,by,vDepth,zMax,alphaReq,useZ,writeC))return true;
+#endif
+#ifdef TMNX_BINARY_PALETTE_EXPERIMENT
+    /* This palette class allows a strictly bit-exact cutout instead of
+       attempting the ordinary source-alpha blend for every visible pixel. */
+    if(!decoded&&t->fmt==GPU_L8&&pal&&va==255&&width*(unsigned)(yb-yt)>=2048&&isBinaryPalette(pal)){
+        const uint8_t *tile=t->data;
+#define TMNX_CUTOUT(DOZ,REQ,WC) do { \
+    for(int y=yt;y<yb;y++){ \
+        unsigned row; \
+        if(packed){ \
+            const float dy=y+0.5f-(d->top+d->cy); \
+            float v=(dy+d->cy)/d->h; \
+            row=tiledX(clampIndex(fixed(originX+bx*v)>>16,t->width)); \
+        }else { \
+            float ty=originY+((float)y+0.5f-d->top)*by/d->h; \
+            row=tiledY(ty<=0?0:ty>=t->height-1?t->height-1:(unsigned)ty,t->width); \
+        } \
+        const uint8_t *p=tile+row; \
+        unsigned off=(unsigned)(y*stride+xl); \
+        for(unsigned x=0;x<width;x++,off++){ \
+            if(DOZ&&z[off]>zMax)continue; \
+            uint32_t src=pal[p[xOff[x]]]; \
+            bool opaque=(src&0x80000000u)!=0; \
+            if(REQ&&!opaque)continue; \
+            z[off]=vDepth; \
+            if(WC&&opaque)color[off]=src; \
+        } \
+    } \
+}while(0)
+#define TMNX_CUT_MASK(DOZ,WC) do {if(alphaReq){TMNX_CUTOUT(DOZ,1,WC);}else{TMNX_CUTOUT(DOZ,0,WC);}}while(0)
+        if(writeC){
+            if(useZ){TMNX_CUT_MASK(1,1);}else{TMNX_CUT_MASK(0,1);}
+        }else{
+            if(useZ){TMNX_CUT_MASK(1,0);}else{TMNX_CUT_MASK(0,0);}
+        }
+#undef TMNX_CUT_MASK
+#undef TMNX_CUTOUT
+        return true;
+    }
+#endif
+    uint32_t mod[256];
+    if(pal&&va!=255){
+        unsigned cols=t->fmt==GPU_L4?16u:256u;
+        for(unsigned i=0;i<cols;i++)mod[i]=sourceModAlpha(pal[i],va);
+        pal=mod;
+    }
+    const uint8_t *data=t->data;
+#define TMNX_ROW(TYO,PIXEL,DOZ,MODA,WC) do { \
+    for(int y=yt;y<yb;y++){ \
+        unsigned row; \
+        if(packed){ \
+            const float dy=y+0.5f-(d->top+d->cy); \
+            float v=(dy+d->cy)/d->h; \
+            unsigned sx=clampIndex(fixed(originX+bx*v)>>16,t->width); \
+            row=decoded?sx:tiledX(sx); \
+        }else{ \
+            unsigned sy=clampIndex((int)floorf(originY+((float)y+0.5f-d->top)*by/d->h),t->height); \
+            row=(TYO); \
+        } \
+        const uint8_t *td_l8=(t->fmt==GPU_L8?td_l8_row(t,packed,row):NULL); \
+        unsigned off=(unsigned)(y*stride+xl); \
+        for(unsigned x=0;x<width;x++,off++){ \
+            if(DOZ&&z[off]>zMax)continue; \
+            unsigned at=row+xOff[x]; \
+            uint32_t src=(PIXEL); \
+            if(MODA)src=sourceModAlpha(src,va); \
+            const unsigned a=src>>24; \
+            if(a<alphaReq)continue; \
+            z[off]=vDepth; \
+            if(WC&&a)color[off]=a==255?src:blendNormal(src,color[off]); \
+        } \
+    } \
+}while(0)
+#define TMNX_STATES(TYO,PIXEL,CANMOD,WC) do { \
+    if(useZ){ \
+        if(CANMOD&&va!=255){TMNX_ROW(TYO,PIXEL,1,1,WC);}else {TMNX_ROW(TYO,PIXEL,1,0,WC);} \
+    }else { \
+        if(CANMOD&&va!=255){TMNX_ROW(TYO,PIXEL,0,1,WC);}else {TMNX_ROW(TYO,PIXEL,0,0,WC);} \
+    } \
+}while(0)
+#define TMNX_FORMAT(TYO,PIXEL,CANMOD) do { \
+    if(writeC){TMNX_STATES(TYO,PIXEL,CANMOD,1);}else {TMNX_STATES(TYO,PIXEL,CANMOD,0);} \
+}while(0)
+    if(decoded){TMNX_FORMAT(sy*t->width,decoded[at],1);}
+    else if(t->fmt==GPU_RGBA8){TMNX_FORMAT(tiledY(sy,t->width),nearestRGBA8(data+at*4),1);}
+    else if(alphaDepth){TMNX_FORMAT(tiledY(sy,t->width),(uint32_t)data[at]<<24,1);}
+    else if(t->fmt==GPU_L8){TMNX_FORMAT(tiledY(sy,t->width),pal[td_i8(td_l8,row,xOff[x])],0);}
+    else if(t->fmt==GPU_L4){TMNX_FORMAT(tiledY(sy,t->width),pal[(data[at>>1]>>((at&1u)*4))&15u],0);}
+    else if(t->fmt==GPU_RGBA5551){TMNX_FORMAT(tiledY(sy,t->width),textureColor(data,GPU_RGBA5551,at,NULL),1);}
+    else {TMNX_FORMAT(tiledY(sy,t->width),textureColor(data,GPU_RGB565,at,NULL),1);}
+#undef TMNX_FORMAT
+#undef TMNX_STATES
+#undef TMNX_ROW
+    return true;
+}
+
+/* Compile this combinator pattern, not an asset or a menu. RGB is a fixed
+ * operand, A is saturating subtraction of primary A from sampled A. Every
+ * condition below is part of the baseline combiner semantics. */
+static inline bool thresholdProgram(void){
+    const C3D_TexEnv *e=s.env+4,*last=e+1;
+    return e->rgbFunc==GPU_REPLACE&&e->alphaFunc==GPU_SUBTRACT&&
+           e->rgb[0]==GPU_CONSTANT&&e->rgbOp[0]!=GPU_TEVOP_RGB_SRC_ALPHA&&
+           e->alpha[0]==GPU_TEXTURE0&&e->alpha[1]==GPU_PRIMARY_COLOR&&
+           !last->rgbFunc&&!last->alphaFunc;
+}
+static inline uint32_t blendFixedConstant(uint32_t src,uint32_t dst,unsigned a){
+    if(!a)return dst;
+    if(a==255)return src;
+    uint32_t lo=(src&0x00ff00ffu)*a+(dst&0x00ff00ffu)*(255-a)+0x00800080u;
+    uint32_t hi=((src>>8)&0x00ff00ffu)*a+((dst>>8)&0x00ff00ffu)*(255-a)+0x00800080u;
+    lo+=(lo>>8)&0x00ff00ffu;
+    hi+=(hi>>8)&0x00ff00ffu;
+    return ((lo>>8)&0x00ff00ffu)|(hi&0xff00ff00u);
+}
+static bool thresholdPaint(const Draw*d,const C3D_Tex*t,uint32_t *color,uint32_t *z,int stride,int xl,int xr,int yt,int yb,
+                           float originX,float originY,float ax,float bx,float ay,float by,uint32_t vDepth,bool doTest,bool writeZ,bool writeC){
+    const bool a8=t->fmt==GPU_A8;
+    bool packed=bx!=0||ay!=0;
+    if((!a8&&t->fmt!=GPU_RGBA4)||(packed&&(ax!=0||by!=0)))return false;
+    if(s.alpha&&(s.aRef<0||s.aRef>255))return false;
+    bool normal=stateDefault()!=0;
+    const bool constant=s.srcRgb==GPU_CONSTANT_ALPHA&&s.dstRgb==GPU_ONE_MINUS_CONSTANT_ALPHA&&
+                        s.srcA==GPU_CONSTANT_ALPHA&&s.dstA==GPU_ONE_MINUS_CONSTANT_ALPHA;
+    unsigned width=(unsigned)(xr-xl);
+    if(width>1024||!(normal||constant)||!thresholdProgram())return false;
+    const unsigned alphaReq=s.alpha&&s.aFunc==GPU_GREATER?(unsigned)s.aRef+1:
+        s.alpha&&s.aFunc==GPU_GEQUAL?(unsigned)s.aRef:0;
+    if(alphaReq>255)return true;
+    if(doTest&&s.zFunc==GPU_GREATER&&!vDepth)return true;
+    const unsigned zMax=vDepth-(doTest&&s.zFunc==GPU_GREATER?1u:0u);
+    const bool useZ=doTest&&(s.zFunc==GPU_GEQUAL||s.zFunc==GPU_GREATER);
+    unsigned threshold=d->tint.corners[0].color>>24,minRaw=alphaReq?threshold+alphaReq:0;
+    if(minRaw>255)return true;
+    unsigned xOff[1024];
+    for(unsigned i=0;i<width;i++){
+        const float dx=(int)(i+(unsigned)xl)+0.5f-(d->left+d->cx);
+        float u=(dx+d->cx)/d->w;
+        unsigned first=packed?tiledY(clampIndex(fixed(originY+ay*u)>>16,t->height),t->width):
+            tiledX(clampIndex(fixed(originX+ax*u)>>16,t->width));
+        xOff[i]=a8?first:first*2;
+    }
+    uint32_t rgb=s.env[4].color&0xffffffu;
+    const unsigned bf=s.blend>>24;
+    const uint8_t *p=t->data;
+#define TMNX_THRES(DOZ,AS_A8,USE_FIXED) do { \
+    for(int y=yt;y<yb;y++){ \
+        const float dy=y+0.5f-(d->top+d->cy); \
+        float v=(dy+d->cy)/d->h; \
+        unsigned row=packed?tiledX(clampIndex(fixed(originX+bx*v)>>16,t->width)): \
+            tiledY(clampIndex(fixed(originY+by*v)>>16,t->height),t->width); \
+        const uint8_t *data=p+(AS_A8?row:row*2); \
+        const unsigned off=(unsigned)(y*stride+xl); \
+        for(unsigned x=0;x<width;x++){ \
+            if(DOZ&&z[off+x]>zMax)continue; \
+            const unsigned px=data[xOff[x]]; \
+            const unsigned raw=AS_A8?px:expand4(px&15u); \
+            if(raw<minRaw)continue; \
+            uint32_t src=rgb|(combine(GPU_SUBTRACT,raw,threshold)<<24); \
+            if(writeZ)z[off+x]=vDepth; \
+            if(writeC){ \
+               if(USE_FIXED){if(bf)color[off+x]=blendFixedConstant(src,color[off+x],bf);} \
+               else if(src>>24)color[off+x]=(src>>24)==255?src:blendNormal(src,color[off+x]); \
+            } \
+        } \
+    } \
+}while(0)
+#define TMNX_THRES_FMT(AS_A8,FIXED) do { \
+    if(useZ){TMNX_THRES(1,AS_A8,FIXED);}else{TMNX_THRES(0,AS_A8,FIXED);} \
+}while(0)
+    if(a8){if(constant){TMNX_THRES_FMT(1,1);}else{TMNX_THRES_FMT(1,0);}}
+    else{if(constant){TMNX_THRES_FMT(0,1);}else{TMNX_THRES_FMT(0,0);}}
+#undef TMNX_THRES_FMT
+#undef TMNX_THRES
+    return true;
+}
+
+/* Two identical solid pixels per Pentium III MMX register. The quotient uses
+ * the renderer's exact byte rounding, not the GPU/destination's approximate
+ * blending. Never change rectangle coverage or any side/depth effect. */
+#if defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+#include <mmintrin.h>
+static inline __m64 read2(const uint32_t *p){
+    __m64 v;memcpy(&v,p,sizeof v);return v;
+}
+static inline void write2(uint32_t *dst,__m64 v){memcpy(dst,&v,sizeof v);}
+static inline __m64 div255Words(__m64 v){return _mm_srli_pi16(_mm_add_pi16(v,_mm_srli_pi16(v,8)),8);}
+static inline __m64 blend2(__m64 dst,__m64 pre,__m64 factor,__m64 zero){
+    __m64 lo=_mm_add_pi16(pre,_mm_mullo_pi16(_mm_unpacklo_pi8(dst,zero),factor));
+    __m64 hi=_mm_add_pi16(pre,_mm_mullo_pi16(_mm_unpackhi_pi8(dst,zero),factor));
+    return _mm_packs_pu16(div255Words(lo),div255Words(hi));
+}
+#endif
+static bool solidPaint(uint32_t *color,uint32_t *z,int stride,int xl,int xr,int yt,int yb,
+                        uint32_t vDepth,uint32_t rgba,bool doTest,bool writeZ,bool writeC){
+#if defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+    const int n=xr-xl;
+    if(n*(yb-yt)<192||!writeC)return false;
+    if(doTest&&s.zFunc==GPU_GREATER&&!vDepth)return true;
+    const unsigned zMax=vDepth-(doTest&&s.zFunc==GPU_GREATER?1u:0u);
+    const bool useZ=doTest&&(s.zFunc==GPU_GEQUAL||s.zFunc==GPU_GREATER);
+    const unsigned a=rgba>>24;
+    if(!a&&!writeZ)return true;
+    __m64 zz=_mm_set1_pi32((int)vDepth),lim=_mm_set1_pi32((int)zMax);
+    __m64 fill=_mm_set1_pi32((int)rgba);
+    __m64 zero=_mm_setzero_si64(), factor=_mm_set1_pi16((short)(255-a));
+    __m64 pre=_mm_add_pi16(_mm_mullo_pi16(_mm_unpacklo_pi8(fill,zero),_mm_set1_pi16((short)a)),_mm_set1_pi16(128));
+    for(int y=yt;y<yb;y++){
+        uint32_t *c=color+y*stride+xl,*dp=writeZ||useZ?z+y*stride+xl:NULL;
+        int x=0;
+        if(!useZ){
+            if(writeZ)for(;x+1<n;x+=2)write2(dp+x,zz);
+            if(writeZ&&x<n)dp[x]=vDepth;
+            x=0;
+            if(a==255){for(;x+1<n;x+=2)write2(c+x,fill);}
+            else if(a){for(;x+1<n;x+=2)write2(c+x,blend2(read2(c+x),pre,factor,zero));}
+            else continue;
+            for(;x<n;x++)c[x]=blendNormal(rgba,c[x]);
+        }else {
+            for(;x+1<n;x+=2){
+                __m64 fail=_mm_cmpgt_pi32(read2(dp+x),lim);
+                uint32_t fail2[2];memcpy(fail2,&fail,8);
+                if(!fail2[0]&&!fail2[1]){
+                    if(writeZ)write2(dp+x,zz);
+                    if(a)write2(c+x,a==255?fill:blend2(read2(c+x),pre,factor,zero));
+                }else{
+                    if(!fail2[0]){
+                        if(writeZ)dp[x]=vDepth;
+                        if(a)c[x]=blendNormal(rgba,c[x]);
+                    }
+                    if(!fail2[1]){
+                        if(writeZ)dp[x+1]=vDepth;
+                        if(a)c[x+1]=blendNormal(rgba,c[x+1]);
+                    }
+                }
+            }
+            if(x<n&&dp[x]<=zMax){
+                if(writeZ)dp[x]=vDepth;
+                if(a)c[x]=blendNormal(rgba,c[x]);
+            }
+        }
+    }
+    _mm_empty(); /* On stock Xbox this restores x87/MMX shared register state. */
+    return true;
+#else
+    (void)color;(void)z;(void)stride;(void)xl;(void)xr;(void)yt;(void)yb;
+    (void)vDepth;(void)rgba;(void)doTest;(void)writeZ;(void)writeC;
+    return false;
+#endif
+}
+
+
+===== SOURCE xbox/sound/ndsp_xbox.c BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Keep the game's definitions, pitch, loops, reader and volume logic in upstream audio.c.
+ * This is the Nintendo DSP-to-48kHz stereo output adapter, not a new sound engine. */
+#include <3ds.h>
+#include <stdio.h>
+#include <stdatomic.h>
+#include <string.h>
+#include "ndsp_xbox.h"
+#ifndef TMNX_NDSP_TEST
+#include <SDL.h>
+#endif
+
+#define CHANNELS 24
+#define OUT_HZ 48000
+#define QSIZE 8
+#define ONE (1u << 24)
+#define GAIN_ONE 4096
+#define FIR_TAPS 8
+#define FIR_GUARD (FIR_TAPS - 1)
+#include "fir.inc"
+
+typedef struct {
+    ndspWaveBuf *owner;
+    const uint8_t *bytes;
+    uint32_t samples;
+    ndspAdpcmData state;
+    bool set_state, loop;
+    unsigned pcm_channels; // zero=existing DSP-ADPCM; 1/2=original PCM16
+} Buffer;
+typedef struct {
+    Buffer queue[QSIZE];
+    int read, count;
+    uint32_t pos, phase, step;
+    int16_t coefs[16], newest, previous;
+    int16_t tap[FIR_TAPS * 2], tap_r[FIR_TAPS * 2];
+    unsigned pcm_channels;
+    uint8_t tail, next, filter;
+    bool began, paused, poly, primed;
+    int mix_l, mix_r;
+    uint64_t unit_pcm_output_frames;
+    TmnxSourcePCMRelease source_release;
+} Voice;
+
+static Voice voice[CHANNELS];
+static Buffer music_pending[2];
+static int master = GAIN_ONE;
+static TmnxAudioStats stats;
+/* A scene owns the DSP voices, not the console AC97 endpoint. SDL serializes
+ * its callback with this device lock. Neither old buffers nor statistics
+ * survive a logical scene close/reopen. */
+static bool logical_live;
+/* Product-only exclusive logical source AudioManager ownership. */
+static atomic_uintptr_t product_owner;
+#ifndef TMNX_NDSP_TEST
+static SDL_AudioDeviceID dev;
+static bool own_audio;
+static Uint16 endpoint_frames;
+static unsigned physical_opens;
+static void audio_lock(void) { if (dev) SDL_LockAudioDevice(dev); }
+static void audio_unlock(void) { if (dev) SDL_UnlockAudioDevice(dev); }
+#else
+static void audio_lock(void) {}
+static void audio_unlock(void) {}
+#endif
+
+static int16_t clamp16(int32_t sample)
+{
+    if (sample > INT16_MAX) return INT16_MAX;
+    if (sample < INT16_MIN) return INT16_MIN;
+    return (int16_t)sample;
+}
+
+static int fixed_gain(float x)
+{
+    /* Upstream gain is normally <= 1, but content may have boosts. Also reject NaNs. */
+    if (!(x >= -8.f && x <= 8.f)) {
+        if (x > 8.f) x = 8.f;
+        else if (x < -8.f) x = -8.f;
+        else x = 0.f;
+    }
+    return (int)(x * GAIN_ONE);
+}
+
+/* The frame layout and rounding agree with upstream tools/dspadpcm/dspadpcm.c.
+ * Each buffer restarts at a frame boundary, including every upstream music block.
+ * Context is supplied on a loop/intro boundary, omitted for continued streams. */
+static int16_t decode_sample(const uint8_t *data, uint32_t at, unsigned header,
+                             const int16_t coef[16], int16_t h0, int16_t h1)
+{
+    unsigned within = at % 14u;
+    int nibble = (data[within / 2 + 1] >> (within % 2 ? 0 : 4)) & 15;
+    nibble -= (nibble & 8) * 2;
+    unsigned pred = (header >> 4) & 7;
+    int64_t fixed = ((int64_t)nibble * (1 << ((header & 15) + 11))) + 1024
+        + (int64_t)coef[pred * 2] * h0 + (int64_t)coef[pred * 2 + 1] * h1;
+    int32_t scaled = (int32_t)(fixed >> 11);
+    return clamp16(scaled);
+}
+
+static void complete(Voice *v, const Buffer *b)
+{
+    /* Finish all reads from the caller-owned bytes before publishing DONE. */
+    ndspWaveBuf *owner = b->owner;
+    v->read = (v->read + 1) % QSIZE;
+    --v->count;
+    v->began = false;
+    v->pos = 0;
+    atomic_store_explicit(&owner->status, NDSP_WBUF_DONE, memory_order_release);
+}
+
+static bool fetch_sample(Voice *v, int16_t *out,int16_t *right)
+{
+    if (!v->count) return false;
+    Buffer *b = &v->queue[v->read];
+    if (!v->began) {
+        if (b->set_state) {
+            v->newest = b->state.history0;
+            v->previous = b->state.history1;
+        }
+        v->began = true;
+        atomic_store_explicit(&b->owner->status, NDSP_WBUF_PLAYING, memory_order_release);
+    }
+
+    uint32_t at = v->pos++;
+    if(b->pcm_channels){
+        const uint8_t *p=b->bytes+(size_t)at*b->pcm_channels*2u;
+        *out=(int16_t)((uint16_t)p[0]|((uint16_t)p[1]<<8));
+        *right=b->pcm_channels==2?(int16_t)((uint16_t)p[2]|((uint16_t)p[3]<<8)):*out;
+    }else{
+        const uint8_t *frame = b->bytes + (at / 14u) * 8u;
+        unsigned header = (!at && b->set_state) ? b->state.index : frame[0];
+        *out = decode_sample(frame, at, header, v->coefs, v->newest, v->previous);
+        v->previous = v->newest;
+        v->newest = *out;
+        *right=*out;
+    }
+    if (v->pos == b->samples) {
+        if (b->loop) {
+            v->pos = 0;
+            v->began = false; /* reapply the optional encoder-provided loop context */
+        } else {
+            complete(v, b);
+        }
+    }
+    return true;
+}
+
+static void push(Voice *v, int16_t s,int16_t r)
+{
+    v->tap[v->next + FIR_TAPS] = v->tap[v->next] = s;
+    v->tap_r[v->next + FIR_TAPS] = v->tap_r[v->next] = r;
+    v->next = (v->next + 1) & (FIR_TAPS - 1);
+}
+
+static int interpolate(const Voice *v,bool right)
+{
+    const int16_t *tap = (right?v->tap_r:v->tap) + v->next;
+    if (!v->poly) return tap[FIR_TAPS - 1];
+    const int16_t *w = fir[v->filter][v->phase >> 19];
+    int32_t value = 0;
+    for (int i = 0; i < FIR_TAPS; i++) value += (int)tap[i] * w[i];
+    return (value + 8192) >> 14;
+}
+
+static int render_voice(Voice *v,int *right)
+{
+    if (!v->primed) {
+        int16_t sample,r;
+        if (!fetch_sample(v, &sample,&r)) {*right=0;return 0;}
+        v->primed = true;
+        v->tail = FIR_GUARD;
+        push(v, sample,r);
+    }
+    int sample = interpolate(v,false);
+    *right=v->pcm_channels==2?interpolate(v,true):sample;
+    v->phase += v->step;
+    while (v->phase >= ONE) {
+        int16_t next,next_r;
+        v->phase -= ONE;
+        if (fetch_sample(v, &next,&next_r)) {
+            v->tail = FIR_GUARD;
+        } else {
+            next = next_r = 0;
+            if (!v->poly || !v->tail || --v->tail == 0) {
+                memset(v->tap, 0, sizeof(v->tap));
+                memset(v->tap_r,0,sizeof(v->tap_r));
+                v->phase = 0;
+                v->primed = false;
+                break;
+            }
+        }
+        push(v, next,next_r);
+    }
+    return sample;
+}
+
+static bool available(const Voice *v) { return !v->source_release.released && (v->count || v->primed); }
+
+static void render_stereo(int16_t *samples, unsigned frames)
+{
+    /* Music sends L and R on dedicated channels in sequential API calls. Do not
+     * start one side alone if the audio thread wakes between queueing them. */
+    unsigned active[CHANNELS], used = 0;
+    if (available(&voice[0]) && available(&voice[1]) && !voice[0].paused && !voice[1].paused) {
+        active[used++] = 0;
+        active[used++] = 1;
+    }
+    for (unsigned ch = 2; ch < CHANNELS; ++ch)
+        if (available(&voice[ch]) && !voice[ch].paused) active[used++] = ch;
+
+    unsigned audible = 0, clipped = 0;
+    for (unsigned i = 0; i < frames; i++) {
+        int l = 0, r = 0;
+        for (unsigned a = 0; a < used; a++) {
+            Voice *v = &voice[active[a]];
+            uint64_t clock=stats.frames+i;
+            TmnxSourcePCMRelease *release=&v->source_release;
+            if(release->scheduled && clock>=release->target){
+                release->released=true;
+                release->rendered_source_frames=v->unit_pcm_output_frames;
+                continue; /* unread buffers remain owned, never report false DONE */
+            }
+            if(release->released)continue;
+            /* Unit-rate nonpoly PCM emits exactly one source sample per
+             * render_voice when available. A callback active-list can
+             * outlive its final buffer; never count subsequent silence. */
+            bool unit_pcm = v->pcm_channels && v->step==ONE && !v->poly && available(v);
+            int sr;int s = render_voice(v,&sr);
+            if(unit_pcm && v->unit_pcm_output_frames!=UINT64_MAX)++v->unit_pcm_output_frames;
+            if(release->sch

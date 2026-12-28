@@ -1,0 +1,4166 @@
+
+
+===== SOURCE egr-stage/source/game.c BYTE 218772 =====
+))
+				stageSwitchToContext(END_STAGE_FADE);
+		}
+		if (!gContextSwitched) // (the switch's last update: its audio tick after the next context's load)
+			audioTick(FRAME_TIME);
+		frameBegin2D();
+		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+		C2D_SceneBegin(top);
+		endingDraw(e);
+		if (!gContextLoading && !gContextSwitching) // (RenderOverDrapes: not while ContextManager's loading)
+			holdToSkipDraw(&skip, endingSkipPrompt(e));
+		drawContextFade();
+		C3D_FrameEnd(0);
+		bottomPictureFade(frontendBottomShown()); // (its card's picture on the bottom screen, if it has one: with the fade)
+		if (gContextSwitched)
+			break;
+	}
+	gameContextEnd();
+	endingDestroy(e);
+	bottomPictureDone();
+}
+
+// CharacterSelect.StartLevel: the story intro (its sounds' bank loaded for it), then the stage.
+static void playStoryIntro(C3D_RenderTarget* top)
+{
+	audioLoadBank(STORY_BANK);
+	// (its pictures all loaded before it starts: with the menus if there was room, else now, behind the black)
+	Ending* e = frontendTakeIntro();
+	if (!e) {
+		e = endingCreate("StoryIntro");
+		endingPreload(e);
+	}
+	if (e) {
+		bottomPictureCard(1, NULL); // (the bottom screen: the first stage's card's picture, the stage it leads to)
+		playCutscene(top, e);
+	}
+}
+
+// CreditsMenu in story mode, every side mission completed: the statue ending (its pictures in first, behind the
+// black; only music, no sounds), then the context the credits would have gone to.
+static void playStatueEnding(C3D_RenderTarget* top)
+{
+	Ending* e = endingCreate("StatueEnding");
+	if (!e)
+		return;
+	endingPreload(e);
+	bottomPictureCard(16, NULL); // (the bottom screen: the last stage's card's picture, as its endings had)
+	playCutscene(top, e);
+}
+
+static void waitForStart(void)
+{
+	while (aptMainLoop()) {
+		hidScanInput();
+		if (hidKeysDown() & KEY_START)
+			return;
+		gspWaitForVBlank();
+	}
+}
+
+// The rooms' scenes and everything in them (large, so not on the stack), each with its camera, stage and playfield.
+static Scene        gScenes[LEVEL_MAX_ROOMS];
+static StageCamera  gCams[LEVEL_MAX_ROOMS];
+static Stage        gStages[LEVEL_MAX_ROOMS]; // (every room's data; only the current room's graphics)
+static CollisionMap gMaps[LEVEL_MAX_ROOMS];
+static StageRooms   gStageRooms;
+static Player     gPlayer;
+static Level      gLevel;
+#define STAGE_MAX_ACTORS 512 // (what's drawn at once: the scene's active objects, not its whole list)
+static StageActor gActors[STAGE_MAX_ACTORS];
+
+// The playtest log's memory report, the rest of graphics memory: the stages' sheets, the stages' own animated pieces'
+// sets, the sound banks
+static void playlogOtherMemory(void)
+{
+	size_t sheets = 0, decor = 0;
+	for (int r = 0; r < LEVEL_MAX_ROOMS; r++) {
+		const Stage* st = &gStages[r];
+		if (!st->hdr)
+			continue;
+		for (int k = 0; st->sheets && k < st->hdr->sheetCount; k++)
+			if (st->sheets[k].data)
+				sheets += st->sheets[k].size;
+		for (int i = 0; st->animSets && i < st->hdr->animSetCount; i++) {
+			const AnimSet* a = &st->animSets[i];
+			for (int k = 0; a->blob && !a->sharesSheets && a->sheets && k < a->hdr->sheetCount; k++) // (borrowed: counted)
+				if (((const C3D_Tex*)a->sheets)[k].data)
+					decor += ((const C3D_Tex*)a->sheets)[k].size;
+		}
+	}
+	playlogNote("memory: also stage sheets %.1f MB, stage pieces' sets %.1f MB, sound banks %.1f MB",
+	            sheets / 1048576.0f, decor / 1048576.0f, audioBankBytes() / 1048576.0f);
+	// (the heap: what's in use now, the most it's held (main.c: never trimmed in a playtest build), its size)
+	struct mallinfo mi = mallinfo();
+	playlogNote("memory: heap %.1f MB in use, %.1f MB at most, of %.1f MB (%s)", mi.uordblks / 1048576.0f,
+	            mi.arena / 1048576.0f, envGetHeapSize() / 1048576.0f, dataIsNew3DS() ? "New 3DS" : "Old 3DS");
+}
+static bool       gPlayerIn; // the player has joined the scene (the intro brings it in)
+
+static int gRoomsLoaded; // the rooms with their stage's data loaded and their scene set up
+
+#include <tmnx-coop-game.inl>
+
+// ---- PuddleRendererObject (Stages 1, 4, 5; drawing only) and the Statue's shadow mask (Stage 16) ----
+
+#define MAX_PUDDLES 30
+// (gPuddleMask, gStatueMask: declared with the actors' globals)
+static const AnimSet* gWaterData;    // (FX\Water: its Walkripple)
+static float gPuddleDuration, gPuddleCheckTimer;
+static struct { Vec3 pos; float time; } gPuddles[MAX_PUDDLES];
+static int gPuddleCount;
+
+// Ripples drawn in the flat pass through the puddle map: each at its frame for its age (GetFrameIDAtTime)
+static void puddlesDraw(void* ctx, float viewX, float viewY)
+{
+	(void)ctx;
+	const AnimSet* set = gWaterData && gPuddleCount ? sheetSet(gWaterData, FX_PALETTE) : NULL;
+	if (!set)
+		return;
+	int a = animFind(gWaterData, "Walkripple");
+	if (a < 0)
+		return;
+	const TanmAnim* an = &gWaterData->anims[a];
+	stageMaskBegin(&gPuddleMask, viewX, viewY);
+	for (int i = 0; i < gPuddleCount; i++) {
+		float t = gPuddles[i].time;
+		uint32_t f = an->firstFrame + (an->frameCount ? an->frameCount - 1 : 0);
+		for (uint32_t k = 0; k < an->frameCount; k++) {
+			t -= gWaterData->frames[an->firstFrame + k].duration;
+			if (t < 0) {
+				f = an->firstFrame + k;
+				break;
+			}
+		}
+		animDrawFrame(set, 0, f, floorf(gPuddles[i].pos.x - viewX), floorf(gPuddles[i].pos.y - gPuddles[i].pos.z - viewY), 0.5f,
+		              false);
+	}
+	stageMaskEnd(&gPuddleMask, viewX, viewY);
+}
+
+// Its Init (a stage with a puddle map), and the Statue's mask
+static void puddlesStart(int stageNumber, const Stage* st)
+{
+	stageMaskFree(&gPuddleMask);
+	stageMaskFree(&gStatueMask);
+	gPuddleCount = 0;
+	gPuddleCheckTimer = 2;
+	char base[48];
+	snprintf(base, sizeof(base), "level/Stage_%02d_puddles", stageNumber);
+	if (stageMaskLoad(&gPuddleMask, base, (float)st->hdr->playfieldW)) {
+		gWaterData = dataSet("anim/FX/Water/Water.anm");
+		int a = gWaterData ? animFind(gWaterData, "Walkripple") : -1;
+		gPuddleDuration = 0;
+		if (a >= 0) {
+			preloadSheets(gWaterData, FX_PALETTE, (const char* const[]){ "Walkripple" }, 1);
+			for (uint32_t k = 0; k < gWaterData->anims[a].frameCount; k++)
+				gPuddleDuration += gWaterData->frames[gWaterData->anims[a].firstFrame + k].duration;
+		}
+		stageSetFlatHook(puddlesDraw, NULL);
+	} else {
+		stageSetFlatHook(NULL, NULL);
+	}
+	snprintf(base, sizeof(base), "level/Stage_%02d_statuemask", stageNumber);
+	stageMaskLoad(&gStatueMask, base, (float)st->hdr->playfieldW);
+}
+
+static void puddlesFree(void)
+{
+	stageMaskFree(&gPuddleMask);
+	stageMaskFree(&gStatueMask);
+	stageSetFlatHook(NULL, NULL);
+	gPuddleCount = 0;
+}
+
+// UpdatePuddles: the old ones gone once played; every character on the ground just landed (or, each second, moving)
+// on screen leaves one where it is, 30 at most
+static void puddlesTick(const Scene* s, float dt)
+{
+	if (!gPuddleMask.ok)
+		return;
+	for (int i = gPuddleCount - 1; i >= 0; i--) {
+		gPuddles[i].time += dt;
+		if (gPuddles[i].time > gPuddleDuration) {
+			memmove(&gPuddles[i], &gPuddles[i + 1], (size_t)(gPuddleCount - i - 1) * sizeof(gPuddles[0]));
+			gPuddleCount--;
+		}
+	}
+	gPuddleCheckTimer -= dt;
+	if (gPuddleCount >= MAX_PUDDLES)
+		return;
+	for (int i = 0; i < s->objectCount; i++) {
+		const SceneObject* o = s->objects[i];
+		if (o->kind != OBJ_PLAYER && o->kind != OBJ_ENEMY && o->kind != OBJ_BREAKABLE)
+			continue;
+		const Character* c = (const Character*)o;
+		bool landed = charOnGround(c) && !c->previouslyOnGround; // (JustLanded)
+		if (!charOnGround(c) || !o->active)
+			continue;
+		if (!landed && gPuddleCheckTimer < 0)
+			landed = c->speed.x * c->speed.x + c->speed.y * c->speed.y > 0;
+		if (landed && o->visibleOnScreen && gPuddleCount < MAX_PUDDLES) {
+			gPuddles[gPuddleCount].pos = o->pos;
+			gPuddles[gPuddleCount++].time = 0;
+		}
+	}
+	if (gPuddleCheckTimer < 0)
+		gPuddleCheckTimer = 1;
+}
+
+static void freeRooms(void)
+{
+	puddlesFree();
+	for (int r = 0; r < gRoomsLoaded; r++) {
+		sceneFree(&gScenes[r]);
+		stageFree(&gStages[r]);
+	}
+	gRoomsLoaded = 0;
+	dataPrefetchDrop(); // (a later room's sheets read ahead, never asked for)
+}
+
+static void onRoomExit(Scene* s, const LvlRoomExit* exit, void* ctx)
+{
+	(void)ctx;
+	stageRoomsOnRoomExit(&gStageRooms, s, exit);
+}
+
+// Scene2d.SpawnPlayer for the intro cutscene: the player (set up with the level) joins the scene there, and the
+// camera starts following it.
+static bool gameSpawnPlayer(Scene* s, int id, Vec3 pos, bool forced, void* ctx)
+{
+	(void)ctx;
+	if (coopActive()) return coopSpawn(s, id, pos, forced);
+	if (id != 0 || gPlayerIn)
+		return false;
+	sceneAdd(s, &gPlayer.c.obj);
+	playerLinkMessages(&gPlayer);
+	playerSpawn(&gPlayer, pos.x, pos.y, pos.z, forced);
+	cameraAddTarget(s->camera, gPlayer.c.obj.pos.x, gPlayer.c.obj.pos.y, gPlayer.c.floorHeight);
+	gPlayerIn = true;
+	return true;
+}
+
+// Whether the level starts with a cutscene that brings the player in: one that spawns it, or one that holds the
+// spawner off (ApplyLockIfLevelStartCutscene) until it's over (the spawner then drops it in at its spawn point).
+static bool levelIntroSpawnsPlayer(const Level* L)
+{
+	for (uint32_t i = 0; i < L->lh->cutscenePlayerCount; i++) {
+		const CutscenePlayer* cp = &L->cutscenePlayers[i];
+		if (!cp->proxy.obj.startActive || cp->scene != &gScenes[0]) // (the first room's)
+			continue;
+		if (cp->data->canSendCutsceneLock)
+			return true;
+		for (int k = 0; k < cp->cs->actionCount; k++)
+			if (cp->actionData[k].kind == CS_SPAWN_PLAYER)
+				return true;
+	}
+	return false;
+}
+
+#ifdef BOSS_TEST
+// Test build (make BOSS_TEST=<stage number>): that stage starts just before its boss's camera block (the one whose
+// zone holds the boss). The intro cutscenes that bring the player in are off, and the camera blocks before the
+// boss's are dropped (the camera would lock onto them).
+static bool bossTestSetup(Level* L, Scene* s, float* x, float* y)
+{
+	const SceneObject* bossEnemy = NULL;
+	for (int i = 0; i < s->objectCount && !bossEnemy; i++)
+		if (s->objects[i]->kind == OBJ_ENEMY && enemyIsBoss((const Enemy*)s->objects[i]))
+			bossEnemy = s->objects[i];
+	CamBlock* boss = NULL;
+	for (int i = 0; i < s->objectCount && bossEnemy; i++) {
+		if (s->objects[i]->kind != OBJ_CAMBLOCK)
+			continue;
+		CamBlock* b = (CamBlock*)s->objects[i];
+		Rect z = rectOffset(b->data->zone, (int)b->obj.pos.x, (int)b->obj.pos.y);
+		if (rectContainsPoint(z, bossEnemy->initialPos.x, bossEnemy->initialPos.y))
+			boss = b;
+	}
+	if (!boss)
+		return false;
+	for (uint32_t i = 0; i < L->lh->cutscenePlayerCount; i++) {
+		CutscenePlayer* cp = &L->cutscenePlayers[i];
+		if (!cp->proxy.obj.startActive)
+			continue;
+		for (int k = 0; k < cp->cs->actionCount; k++)
+			if (cp->actionData[k].kind == CS_SPAWN_PLAYER)
+				cp->proxy.obj.startActive = false;
+	}
+	sceneReset(s);
+	cameraObjectCollectBlocks(&L->camObjs[0], s);
+	CameraObject* c = &L->camObjs[0];
+	int n = 0;
+	for (int i = 0; i < c->blockCount; i++)
+		if (c->blocks[i]->data->pathPosRatio >= boss->data->pathPosRatio)
+			c->blocks[n++] = c->blocks[i];
+	c->blockCount = n;
+	// (a little left of the block's zone, on the floor)
+	*x = boss->obj.pos.x + boss->data->zone.x - 120;
+	*y = boss->obj.pos.y + boss->data->zone.y + boss->data->zone.h - 30;
+	return true;
+}
+#endif
+
+// Each BasicAnim with its stage anim (same place, where the stage file has it, and animation): the scene object draws
+// it from then on, on the anim's layer and palette.
+static void linkStageAnims(Level* L, Stage* st, int room)
+{
+	const LvlObject* objs = (const LvlObject*)((const uint8_t*)L->blob + L->lh->objectsOffset);
+	for (int k = L->roomFirst[room]; k < L->roomFirst[room] + L->roomObjects[room]; k++) {
+		if (objs[k].kind != LVL_OBJ_BASICANIM)
+			continue;
+		uint32_t b = (uint32_t)objs[k].data;
+		const BasicAnim* ba = &L->basicAnims[b];
+		if (!ba->data)
+			continue;
+		for (uint32_t i = 0; i < st->hdr->animCount; i++) {
+			const TstgAnim* a = &st->anims[i];
+			if (st->animLive[i] || a->parallaxX != 0 || a->parallaxY != 0 || a->x != ba->data->decorPos[0] ||
+			    a->y != ba->data->decorPos[1] || a->z != ba->data->decorPos[2] ||
+			    strcasecmp(stageString(st, a->anim), ba->data->currentAnimation) != 0)
+				continue;
+			st->animLive[i] = true;
+			L->basicLayers[b] = stageString(st, st->priorities[a->priority].name);
+			L->basicRows[b] = a->palette;
+			L->basicVariants[b] = a->variant;
+			break;
+		}
+	}
+	// The triggered fades: a texture's (its static image: the stage sprite the packer found for it) and a fading
+	// BasicAnim's that the stage still draws (its anim, wherever the stage file has it, parallax and all) are drawn
+	// with the object's alpha.
+	memset(st->spriteAlpha, 0, st->hdr->spriteCount * sizeof(*st->spriteAlpha));
+	memset(st->animAlpha, 0, st->hdr->animCount * sizeof(*st->animAlpha));
+	for (int k = L->roomFirst[room]; k < L->roomFirst[room] + L->roomObjects[room]; k++) {
+		if (objs[k].kind == LVL_OBJ_TEXTURE) {
+			const TextureObject* t = &L->textures[objs[k].data];
+			int i = t->data->stageSprite;
+			if (i >= 0 && (uint32_t)i < st->hdr->spriteCount && !st->spriteAlpha[i])
+				st->spriteAlpha[i] = &t->alpha;
+		} else if (objs[k].kind == LVL_OBJ_BASICANIM) {
+			const BasicAnim* ba = &L->basicAnims[objs[k].data];
+			if (!ba->data || ba->fade.own == ba->fade.triggered)
+				continue;
+			for (uint32_t i = 0; i < st->hdr->animCount; i++) {
+				const TstgAnim* a = &st->anims[i];
+				if (!st->animLive[i] && !st->animAlpha[i] && a->x == ba->data->decorPos[0] && a->y == ba->data->decorPos[1] &&
+				    a->z == ba->data->decorPos[2] && strcasecmp(stageString(st, a->anim), ba->data->currentAnimation) == 0) {
+					st->animAlpha[i] = &ba->alpha;
+					break;
+				}
+			}
+		}
+	}
+}
+
+// ---- The title card (GameContextManager, while a stage loads) ----
+
+#define TITLE_CARD_FADE 0.5f  // (ColorFadeFX, in and out)
+#define TITLE_CARD_SONG 6.0f  // (_songPlayingTimer: the card stays at least this long once in)
+
+static void drawTitleCardFrame(C3D_RenderTarget* top, const TitleCard* tc, float fade)
+{
+	animNextFrame();
+	frameBegin2D();
+	C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+	C2D_SceneBegin(top);
+	titleCardDraw(tc, fade);
+	C3D_FrameEnd(0);
+}
+
+// SwitchToContext to a stage and the card's ticks: the card fades in from black; once in, the title card jingle
+// plays, its voice line a second later, and it stays until its song's 6 seconds are up. (The game loads the stage
+// meanwhile. Here all of it is loaded first, the card's pictures before the stage's (they'd find no room after:
+// its corners take 12 MB), then the card plays, and titleCardOut fades it out.) The card back (NULL: none). ticked: the
+// switch's last update (the load's, the card's first tick) drawn already, black, by the context before.
+static TitleCard* titleCardIn(C3D_RenderTarget* top, TitleCard* tc, bool ticked)
+{
+	if (!tc)
+		return NULL;
+	float fade = TITLE_CARD_FADE, song = TITLE_CARD_SONG, delayVO = 1;
+	bool fadedIn = false, playedJingle = false;
+	if (ticked) {
+		fade -= FRAME_TIME;
+		titleCardTick(tc, FRAME_TIME);
+	}
+	while (aptMainLoop()) {
+		hidScanInput();
+		if (!fadedIn) {
+			fade -= FRAME_TIME;
+			if (fade <= 0)
+				fadedIn = true;
+		}
+		titleCardTick(tc, FRAME_TIME);
+		if (fadedIn) {
+			if (!playedJingle) {
+				playedJingle = true;
+				audioPlayMusic("MISC_Title_Card", "", false, false, 1);
+			}
+			if (delayVO > 0) {
+				delayVO -= FRAME_TIME;
+				if (delayVO <= 0)
+					audioPlayName(titleCardVO(tc));
+			}
+			if (song > 0)
+				song -= FRAME_TIME;
+		}
+		audioTick(FRAME_TIME);
+		titleCardBottomFade(fadedIn ? 1 : 1 - fade / TITLE_CARD_FADE); // (the bottom screen's picture with it)
+		drawTitleCardFrame(top, tc, fadedIn ? 0 : fade / TITLE_CARD_FADE);
+		if (fadedIn && song <= 0)
+			break;
+	}
+	return tc;
+}
+
+// _titleCardFade.StartFade(0.5)'s update: the card ticks and is still drawn whole (its fade's intensity 1 - Progress,
+// 0 as it starts); the fade out from the next update on.
+static void titleCardStartFade(C3D_RenderTarget* top, TitleCard* tc)
+{
+	if (!aptMainLoop())
+		return;
+	hidScanInput();
+	titleCardTick(tc, FRAME_TIME);
+	audioTick(FRAME_TIME);
+	drawTitleCardFrame(top, tc, 0);
+}
+
+// The stage loaded: the card fades out to black (then the stage shows), and goes.
+static void titleCardOut(C3D_RenderTarget* top, TitleCard* tc)
+{
+	if (!tc)
+		return;
+	titleCardStartFade(top, tc);
+	for (float t = TITLE_CARD_FADE; t > 0 && aptMainLoop();) {
+		hidScanInput();
+		t -= FRAME_TIME;
+		titleCardTick(tc, FRAME_TIME);
+		audioTick(FRAME_TIME);
+		drawTitleCardFrame(top, tc, 1 - (t > 0 ? t : 0) / TITLE_CARD_FADE);
+	}
+	titleCardDestroy(tc);
+}
+
+// ---- The debug menu's memory sweep: every stage entry loaded in turn and played a few seconds, then a table of each
+// one's graphics memory free and heap (in use, the most it's held: main.c's playtest builds never trim it), on the
+// bottom screen and in the playtest log. For the Old 3DS's heap size (main.c's SMALL_HEAP_SIZE). ----
+
+#define SWEEP_SECONDS 3.0f
+#define SWEEP_MAX     32
+
+typedef struct {
+	char  name[16];
+	float freeMB, heapMB, heapPeakMB; // (freeMB < 0: it didn't load)
+} SweepRow;
+
+// "Stage/Stage_07/Level_07_part2_complete.stg" -> "Level_07_part2"
+static void sweepName(const char* path, char* out, size_t max)
+{
+	const char* base = strrchr(path, '/');
+	base = base ? base + 1 : path;
+	size_t n = strcspn(base, ".");
+	const char* c = strstr(base, "_complete");
+	if (c && (size_t)(c - base) < n)
+		n = (size_t)(c - base);
+	snprintf(out, max, "%.*s", (int)n, base);
+}
+
+static void sweepRecord(SweepRow* row, const char* path, bool loaded)
+{
+	struct mallinfo mi = mallinfo();
+	sweepName(path, row->name, sizeof(row->name));
+	row->freeMB = loaded ? linearSpaceFree() / 1048576.0f : -1;
+	row->heapMB = mi.uordblks / 1048576.0f;
+	row->heapPeakMB = mi.arena / 1048576.0f;
+	playlogNote("sweep: %s %s, graphics free %.1f MB, heap %.1f MB in use, %.1f MB at most, of %.1f MB", row->name,
+	            loaded ? "loaded" : "FAILED to load", loaded ? row->freeMB : 0.0f, row->heapMB, row->heapPeakMB,
+	            envGetHeapSize() / 1048576.0f);
+}
+
+static void sweepPrint(const SweepRow* rows, int count)
+{
+	consoleClear();
+	// (the graphics memory there is in all: what a stage's free memory is out of)
+	printf("%s: heap %.0f MB, graphics %.1f MB\n", dataIsNew3DS() ? "New 3DS" : "Old 3DS",
+	       envGetHeapSize() / 1048576.0f, envGetLinearHeapSize() / 1048576.0f);
+	playlogNote("sweep: %s, heap %.1f MB, graphics %.1f MB in all", dataIsNew3DS() ? "New 3DS" : "Old 3DS",
+	            envGetHeapSize() / 1048576.0f, envGetLinearHeapSize() / 1048576.0f);
+	printf("%-15s %6s %6s %6s\n", "stage", "free", "heap", "peak");
+	float peak = 0, leastFree = 1e9f;
+	for (int i = 0; i < count; i++) {
+		if (rows[i].freeMB < 0)
+			printf("%-15s \x1b[31mfailed\x1b[0m %6.1f %6.1f\n", rows[i].name, rows[i].heapMB, rows[i].heapPeakMB);
+		else
+			printf("%-15s %6.1f %6.1f %6.1f\n", rows[i].name, rows[i].freeMB, rows[i].heapMB, rows[i].heapPeakMB);
+		peak = rows[i].heapPeakMB > peak ? rows[i].heapPeakMB : peak;
+		if (rows[i].freeMB >= 0 && rows[i].freeMB < leastFree)
+			leastFree = rows[i].freeMB;
+	}
+	printf("heap peak %.1f MB, least free %.1f MB\nSTART: the menu", peak, leastFree);
+	playlogNote("sweep: done, heap peak %.1f MB, least graphics free %.1f MB", peak, leastFree);
+	playlogFlush();
+}
+
+// What the pause menu shows: the stage's time (arcade: the session's before it too) and the difficulty; story mode's
+// challenges, the stage's secrets found (the save's record of it) of its total, the player's character and power level
+static PauseInfo pauseInfo(const Scene* scene, const Player* pl, const GameStory* story)
+{
+	PauseInfo info = { (gStory ? 0 : gArcadeSessionTime) + scene->timeInStage, gDifficulty, gStory };
+	if (gStory) {
+		const SaveLevelInfo* l = saveLevelInfo(saveGet(), gStoryStage);
+		info.challenges = &gChallenges;
+		info.secretsFound = l ? l->cameoCount + l->collectibleCount : 0;
+		info.secretsTotal = story ? story->secrets : 0;
+		info.character = pl->pf ? pl->pf->internalName : "";
+		info.palette = gPlayerPalette;
+		info.powerLevel = pl->powerLevel;
+	}
+	return info;
+}
+
+// Scene2d.Tick's last part: the cameras (followed, their shake: the camera object's PostTick), then the spawner. A
+// frame's, after the objects and the HUD; a pause's resume's, held back from the frame that paused.
+static void stageCameraTick(Scene* scene, StageCamera* cam, Stage* st, Player* pl)
+{
+	if (coopActive()) {
+		float x, y;
+		if (coopCameraTarget(scene, &x, &y)) cameraUpdate(cam, x, y, 0, FRAME_TIME);
+		else if (!gCoop.inScene) cameraUpdateNoPlayer(cam);
+		else cameraUpdateNoTarget(cam, FRAME_TIME);
+	} else if (!gPlayerIn)
+		cameraUpdateNoPlayer(cam); // (no one to follow yet: the camera holds)
+	else if (playerShouldCameraTarget(pl))
+		cameraUpdate(cam, pl->c.obj.pos.x, pl->c.obj.pos.y, pl->c.floorHeight, FRAME_TIME);
+	else
+		cameraUpdateNoTarget(cam, FRAME_TIME);
+	stageUpdate(st, FRAME_TIME); // (the camera's shake: the camera object's PostTick)
+	sceneTickSpawner(scene, FRAME_TIME); // (the player in, once the spawner's on)
+}
+
+static bool gPauseResumePending; // (the frame that paused: its PostTick and cameras still to come, at the resume)
+
+// MainHUD.Paused = true: the pause menu open
+static bool openPause(const Scene* scene, const Player* pl, const GameStory* story,
+                      const GameFont* (*fonts)(const char* name), int* logWriteIn)
+{
+	PauseInfo info = pauseInfo(scene, pl, story);
+	// (without the preload, its sheets load as it opens: not late loads)
+	bool logging = animSetLateLogging(false);
+	const char* last;
+	int late = animLateLoads(&last);
+	char saved[96];
+	snprintf(saved, sizeof(saved), "%s", last);
+	bool open = pauseOpen(fonts, &info);
+	animSetLateLoads(late, saved);
+	animSetLateLogging(logging);
+	// (the log written out a few frames later, the menu already shown: an SD card write can take long)
+	*logWriteIn = PAUSE_LOG_WRITE_FRAMES;
+#ifdef INPUT_RECORDER
+	if (open) // (the recording's end)
+		recEndRecording(true);
+#endif
+	return open;
+}
+
+/* Product gate borrows exact decoded bytes; it is not an enrollment hook
+ * and cannot retain a rejected allocation. Stock calls pass no validator. */
+typedef struct {
+	const GameRunProductLevelHooks* lifecycle;
+	void* context;
+	const void* level;
+	size_t levelBytes;
+	unsigned room;
+} ProductStageRead;
+
+static bool productRoomTableBoundedVersion(const void* blob, size_t size,uint32_t version)
+{
+	if (!blob || size < sizeof(LvlHeader) ||
+	    (uintptr_t)blob % _Alignof(LvlHeader))
+		return false;
+	const LvlHeader* h = blob;
+	const size_t offset = h->roomsOffset;
+	const size_t count = h->roomCount;
+	if (h->magic != LVL_MAGIC || h->version != version ||
+	    !count || count > LEVEL_MAX_ROOMS || offset < sizeof(*h) ||
+	    offset > size || (uintptr_t)blob % _Alignof(LvlRoom) || offset % _Alignof(LvlRoom) ||
+	    count > (size - offset) / sizeof(LvlRoom))
+		return false;
+	const LvlRoom* rooms = (const LvlRoom*)((const uint8_t*)blob + offset);
+	for (size_t i = 0; i < count; ++i)
+		if (!rooms[i].stagePath[0] || !memchr(rooms[i].stagePath, 0, sizeof(rooms[i].stagePath)) ||
+		    !rooms[i].scenePath[0] || !memchr(rooms[i].scenePath, 0, sizeof(rooms[i].scenePath)))
+			return false;
+	return true;
+}
+
+static bool productRoomTableBounded(const void* blob,size_t size)
+{
+    return productRoomTableBoundedVersion(blob,size,LVL_VERSION);
+}
+
+bool gameProductReadLevelCandidate(const char* key,GameProductLevelCandidateVisit visit,void* ctx)
+{
+    if (!key || !key[0] || !visit) return false;
+    void* bytes=readLevelVersion(key,NULL,LVL_VERSION_MARVEL);
+    const size_t extent=bytes?gReadLevelSize:0;
+    const bool ok=bytes && productRoomTableBoundedVersion(bytes,extent,LVL_VERSION_MARVEL) &&
+        visit(ctx,key,bytes,extent);
+    if (bytes) linearFree(bytes);
+    return ok;
+}
+
+/* The immutable product wire is source metadata only. Parse it without
+ * modifying metadata_only. Actual complete runtime qualification belongs
+ * to the reached original owner's separate disposition/actor leases. */
+static bool productRuntimeMetadata(const void* bytes,size_t extent,MarvelProductLevelView* profile)
+{
+    return productRoomTableBoundedVersion(bytes,extent,LVL_VERSION_MARVEL) &&
+        marvel_product_level_profile_parse(bytes,extent,profile) &&
+        profile->trailer->metadata_only==1;
+}
+
+static bool productAdmitStage(void* opaque, const char* path, const uint8_t* data, size_t size)
+{
+	const ProductStageRead* room = opaque;
+	return room->lifecycle->admit_stage_room(
+	    room->context, room->level, room->levelBytes, room->room, path, data, size);
+}
+
+/* The actual product Stage.Load path shares the existing native readers,
+ * extent admission, scene/level constructors and typed lifecycle. Unlike
+ * the legacy game loop, it never consults TMNT CharacterInfo/AttackList
+ * files, default hero, fixed fonts/HUD/audio or story intro. It cannot run
+ * without the original live source session and room owner. */
+/* Sole current published original product session; source owner retains launch/context.
+ * These pointers exist only during the actual retained source Stage mount. */
+static const GameRunProductLaunchView* gProductDrawLaunch;
+static const GameRunProductSessionOps* gProductDrawSession;
+static C3D_RenderTarget* gProductDrawTarget;
+static const GameRunProductLaunchView* gProductResourceLaunch;
+static const GameRunProductSessionOps* gProductResourceSession;
+static Scene* gProductResourceScene;
+
+bool gameProductAcquireOriginalAnimationView(void* nativeLevel,Scene* scene,
+    const GameRunProductOriginalAnimationRequest* r,GameRunProductOriginalAnimationView* out)
+{
+    if(!r||!out||!gOriginalProductResourceScope||!gProductResourceLaunch||!gProductResourceSession||
+       nativeLevel!=&gLevel||scene!=gProductResourceScene||scene!=&gScenes[0]||gRoomsLoaded!=1||
+       !gProductResourceSession->still_owns_launch(gProductResourceSession->ctx,gProductResourceLaunch)||
+       !originalCanonicalAnimationKey(r->canonical_key)||!r->qualify_original_request||
+       !r->verify_actual_native_art||!r->qualify_original_request(r->ctx,r->canonical_key,r->palette_row,
+            r->clip,r->variant))return false;
+    const AnimSet* data=dataSet(r->canonical_key);
+    if(!data||!data->hdr||r->clip>=data->hdr->animCount||r->variant>=data->hdr->variantCount||
+       r->palette_row<0||(data->hdr->paletteRows?(r->palette_row>=data->hdr->paletteRows):r->palette_row!=0))
+        return false;
+    const DataSet* retained=NULL;
+    for(int i=0;i<gDataSetCount;i++)if(gDataSets[i].ok&&data==&gDataSets[i].set){
+        if(retained)return false;retained=&gDataSets[i];
+    }
+    if(!retained||!retained->bytes||strcmp(retained->path,r->canonical_key)||
+       strcmp(retained->file,r->canonical_key))return false;
+    AnimSet* view=(AnimSet*)sheetSet(data,r->palette_row);
+    if(!view||view->blob!=data->blob||view->hdr!=data->hdr||
+       (data->hdr->paletteRows&&view->paletteRow!=r->palette_row)||
+       !animLoadRequiredVariantClip(view,r->clip,r->variant)||
+       !animRequiredVariantClipReady(view,r->clip,r->variant)||
+       !r->verify_actual_native_art(r->ctx,r->canonical_key,data->blob,retained->bytes,data,view))
+        return false;
+    *out=(GameRunProductOriginalAnimationView){data,view,data->blob,retained->bytes};
+    return true;
+}
+
+
+static bool productOriginalDrawContext(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
+    void* nativeLevel,Scene* scene)
+{
+    return launch&&launch==gProductDrawLaunch&&gProductDrawSession&&top==gProductDrawTarget&&
+        nativeLevel==&gLevel&&scene==&gScenes[0]&&gRoomsLoaded==1&&gLevel.blob&&
+        scene->camera==&gCams[0]&&scene->map==&gMaps[0]&&
+        gProductDrawSession->still_owns_launch(gProductDrawSession->ctx,launch)&&
+        gStages[0].hdr&&scene->marvelOriginalSourceCount&&
+        scene->marvelOriginalSourceCount==gStages[0].marvelOriginalSourceCount;
+}
+
+bool gameProductSetOriginalContextLoading(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
+    void* nativeLevel,Scene* scene,bool sourceLoading)
+{
+    if(!productOriginalDrawContext(top,launch,nativeLevel,scene))return false;
+    /* Called only by the real source session at its actual loading transition. */
+    gContextLoading=sourceLoading;
+    return true;
+}
+
+/* Real original Basic draw projection, deliberately separate from stock
+ * sceneActors (whose Enemy/Pickup/Spawner casts are not product-safe). */
+static bool productOriginalBasicDraw(const SceneObject* o,StageActor* a,bool* draw)
+{
+    const BasicAnim* b=(const BasicAnim*)o;
+    if(!b||!a||!draw||!b->marvelVisualBound||b->marvelVisualFault||
+       !b->data||!b->marvelLayerName||!b->anim.set||!b->marvelBodyView||
+       b->marvelBodyView->blob!=b->anim.set->blob||b->anim.anim<0||
+       animatorMarvelMessageFault(&b->anim)||!isfinite(b->alpha))return false;
+    *draw=false;
+    if(!b->anim.visible||(b->alpha<=0&&!b->data->hasShadow))return true;
+    if(!animLoadRequiredVariantClip(b->marvelBodyView,(unsigned)b->anim.anim,b->marvelVariant)||
+       !animRequiredVariantClipReady(b->marvelBodyView,(unsigned)b->anim.anim,b->marvelVariant))return false;
+    const float floor=b->marvelShadowFloor;
+    *a=(StageActor){.set=b->marvelBodyView,.frame=animatorFrame(&b->anim),.x=o->pos.x,.y=o->pos.y,.z=o->pos.z,
+        .flipX=o->flipped,.layer=b->marvelLayerName,.scale=b->scale,.colorFade=true,.variant=b->marvelVariant,
+        .marvelOriginalFlat=b->marvelFlatDraw,.marvelOriginalBasicColor=true,
+        .marvelDrawOffsetX=b->marvelAnimationOffset.x,.marvelDrawOffsetY=b->marvelAnimationOffset.y,
+        .marvelDrawOffsetZ=b->marvelAnimationOffset.z};
+    unsigned srcA=(unsigned)(fminf(fmaxf(b->alpha,0),1)*255.f+.5f);
+    float factor=(float)srcA/255.f;
+    a->marvelComposedColor=C2D_Color32((uint8_t)(b->marvelAnimRGBA[0]*factor),
+        (uint8_t)(b->marvelAnimRGBA[1]*factor),(uint8_t)(b->marvelAnimRGBA[2]*factor),(uint8_t)(srcA*factor));
+    a->hidden=srcA==0;
+    if(b->data->hasShadow){
+        if(!b->marvelShadowCurrent||!b->marvelBlobSet||
+           !animLoadRequiredVariantClip((AnimSet*)b->marvelBlobSet,b->marvelBlobClip,0))return false;
+        a->shadow=true;a->floorHeight=floor;
+        const float air=fmaxf(o->pos.z-fmaxf(floor,0),0);
+        a->shadowDX=b->marvelShadowPosition.x-o->pos.x;a->shadowDY=b->marvelShadowPosition.y-o->pos.y;
+        a->shadowBlobSet=b->marvelBlobSet;a->shadowBlobFrame=b->marvelBlobFrame;
+        a->shadowBlobScale=.75f+.25f*(1.f-fminf(air/80.f,1.f));
+    }
+    *draw=true;return true;
+}
+/* Scoped actual class proof can use the exact same native original
+ * Basic projection as the product frame, without inventing a gLevel
+ * or published RoomOwner. Caller must independently verify real source
+ * actor membership, Init/Reset/PostTick and current visual lease. */
+bool gameCollectOriginalBasicDrawActor(const SceneObject* o,void* nativeActor,bool* drawn)
+{
+    return o&&o->kind==OBJ_BASICANIM&&o->initialized&&o->active&&
+        productOriginalBasicDraw(o,(StageActor*)nativeActor,drawn);
+}
+static bool productOriginalGather(const GameRunProductLaunchView*launch,const Scene*s,
+    const GameRunProductOriginalDrawFrame*f,StageActor*out,size_t max,size_t*count)
+{
+    size_t n=0;
+    for(int i=0;i<s->objectCount;i++){
+        const SceneObject*o=s->objects[i];
+        if(!o||o->index!=i)return false;
+        if(!o->active)continue;
+        if(n>=max)return false;
+        size_t written=0;
+        if(o->kind==OBJ_BASICANIM){
+            bool draw=false;
+            if(!productOriginalBasicDraw(o,out+n,&draw))return false;
+            written=draw?1u:0u;
+        }else if(!f->collect_original_other_actor(f->ctx,launch,s,o,out+n,max-n,&written)||
+            written>max-n||written>32767u)return false;
+        for(size_t k=0;k<written;k++){
+            StageActor*d=out+n+k;
+            if(!d->set||!d->set->hdr||d->frame>=d->set->hdr->frameCount||
+               d->variant>=d->set->hdr->variantCount)return false;
+            d->marvelActualObject=o;
+            d->marvelSourceOrdinalPlusOne=o->marvelSourceOrdinalPlusOne;
+            d->marvelSourceDrawSuborder=(uint16_t)(2*k+(d->marvelOriginalFlat?0:1));
+        }
+        n+=written;
+    }
+    *count=n;return true;
+}
+
+bool gameProductDrawOriginalStageFrame(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
+    void* nativeLevel,Scene* scene,const GameRunProductOriginalDrawFrame* f)
+{
+    if(!f||!productOriginalDrawContext(top,launch,nativeLevel,scene)||
+       !isfinite(f->viewX)||!isfinite(f->viewY)||!isfinite(f->centerX)||!isfinite(f->centerY)||
+       !isfinite(scene->shakeOffsetX)||!isfinite(scene->shakeOffsetY)||
+       f->source_width!=480||f->source_height!=270||f->source_zoom!=1.f||
+       f->viewX!=scene->camera->x||f->viewY!=scene->camera->y||
+       f->centerX!=scene->camera->x+240.f||f->centerY!=scene->camera->y+135.f||
+       !f->verify_original_camera_frame||
+       !f->verify_original_camera_frame(f->ctx,launch,scene,top,f->viewX,f->viewY,f->centerX,f->centerY,
+          f->source_width,f->source_height,f->source_zoom)||
+       !f->collect_original_other_actor||!f->verify_original_draw_actors||!f->draw_original_overlays)
+        return false;
+#ifdef TMNX_XBOX
+    if(!top->frameBuf.colorBuf||!top->depth||top->frameBuf.width!=480||top->frameBuf.height!=270||
+       top->logicalW!=480||top->logicalH!=270)return false;
+#else
+    return false; /* no stock viewport or unverified target substitution */
+#endif
+    Stage* st=&gStages[0];
+    /* No stock frontend/input/session loop here. Actual source provider has
+     * already ticked, projected the view, and retained original draw owners. */
+    animSetSheetEvictor(evictEffectSheet);
+    animNextFrame();
+    gViewX=f->viewX;
+    gPriorityDY=2.f*(float)st->hdr->playfieldH*(float)st->hdr->priorityCount;
+    size_t count=0;
+    if(!productOriginalGather(launch,scene,f,gActors,STAGE_MAX_ACTORS,&count)||
+       !f->verify_original_draw_actors(f->ctx,launch,scene,st,gActors,count))
+        return false;
+    for(int i=0;i<scene->objectCount;i++)if(scene->objects[i]->kind==OBJ_BASICANIM){
+        const BasicAnim* b=(const BasicAnim*)scene->objects[i];
+        if(!b->marvelVisualBound||b->marvelVisualFault||animatorMarvelMessageFault(&b->anim))
+            return false;
+    }
+    frameBegin2D();
+    stageSetStereo(0);
+    const uint8_t* bg=st->hdr->bgColor;
+    C2D_TargetClear(top,C2D_Color32(bg[0],bg[1],bg[2],bg[3]));
+    C2D_SceneBegin(top);
+    float drawX=f->viewX-scene->shakeOffsetX,drawY=f->viewY-scene->shakeOffsetY;
+    memcpy(st->backgroundColor,scene->backgroundOverlay.output,4);
+    memcpy(st->foregroundColor,scene->foregroundOverlay.output,4);
+    bool world=stageDrawOriginalViewportCentered(st,drawX,drawY,f->centerX,f->centerY,
+        f->source_width,f->source_height,gActors,(int)count);
+    bool overlays=world&&f->draw_original_overlays(f->ctx,launch,scene,drawX,drawY);
+    C3D_FrameEnd(0);
+    return overlays&&productOriginalDrawContext(top,launch,nativeLevel,scene);
+}
+
+/* Retained native original Stage ownership across actual outer
+ * ContextManager Tick/Draw. No stage mount, source selection or consent is
+ * inferred from this storage. Legacy synchronous owner is a wrapper. */
+typedef struct ProductMountedState {
+    C3D_RenderTarget *top;
+    GameStory *story;
+    const GameRunProductLevelHooks *lifecycle;
+    const GameRunProductSessionOps *session;
+    void *admit_ctx,*blob;
+    size_t bytes,stageBytes;
+    GameRunProductLaunchView launch;
+    LvlSettings oldSettings;
+    bool oldStory,oldLoading,decode,stageRead,selectionAttempted,copiesChanged,globalsChanged;
+    int oldDifficulty;
+    __typeof__(gContextSkips) oldSkips;
+    __typeof__(gPickupStoryFound) oldFound;
+    __typeof__(gPickupStoryFind) oldFind;
+    bool mounting,mounted,retiring;
+} ProductMountedState;
+static ProductMountedState gProductMounted;
+static void productRetireMounted(ProductMountedState*m)
+{
+    if(!m||m!=&gProductMounted||m->retiring||(!m->mounted&&!m->mounting))return;
+    m->retiring=true;
+    gProductDrawLaunch=NULL;gProductDrawSession=NULL;gProductDrawTarget=NULL;
+    gOriginalProductResourceScope=false;
+    gProductResourceLaunch=NULL;gProductResourceSession=NULL;gProductResourceScene=NULL;
+    if(m->decode)dataDecodeEnd();
+    if(m->selectionAttempted)m->lifecycle->revoke(m->admit_ctx);
+    if(gRoomsLoaded)freeRooms();
+    else if(m->stageRead)stageFree(&gStages[0]);
+    if(gLevel.blob){
+        const bool adopted=gLevel.blob==m->blob;
+        levelFree(&gLevel);
+        freeSets(NULL,0,NULL);
+        if(adopted)m->blob=NULL;
+        memset(&gLevel,0,sizeof gLevel);
+    }
+    if(m->blob)linearFree(m->blob);
+    if(m->copiesChanged)setLevelCopies("");
+    if(m->globalsChanged){
+        gSettings=m->oldSettings;gContextLoading=m->oldLoading;gContextSkips=m->oldSkips;
+        gStory=m->oldStory;gDifficulty=m->oldDifficulty;
+        gPickupStoryFound=m->oldFound;gPickupStoryFind=m->oldFind;
+    }
+    m->session->release_original_launch(m->session->ctx,&m->launch);
+    memset(m,0,sizeof *m);
+}
+
+bool gameProductMountOriginalWithLevelAdmission(C3D_RenderTarget* top, GameStory* story,
+    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
+    const GameRunProductLevelHooks* lifecycle,const GameRunProductSessionOps* session)
+{
+    ProductMountedState*m=&gProductMounted;
+    if (m->mounting||m->mounted||m->retiring|| gRoomsLoaded || gLevel.blob || !top || !story || story->intro ||
+        !admitLevel || !lifecycle || !lifecycle->revoke ||
+        !lifecycle->require_stage_room || !lifecycle->select_stage_path ||
+        !lifecycle->select_level_keys || !lifecycle->admit_stage_room ||
+        !lifecycle->prepare_adopted_room || !lifecycle->prepare_product_resources ||
+        !lifecycle->admit_camera_actor || !lifecycle->admit_factory_actor ||
+        !lifecycle->construct_original_actor || !lifecycle->prepare_level_actors ||
+        !lifecycle->run_original_room_lifecycle || !lifecycle->publish_adopted ||
+        !session || !session->acquire_original_launch || !session->still_owns_launch ||
+        !session->qualify_room_selection || !session->prepare_original_session ||
+        !session->read_original_common_settings || !session->qualify_runtime_metadata || !session->read_original_camera_seed ||
+        !session->bind_original_participants || !session->run_original_session ||
+        !session->release_original_launch)
+        return false;
+    *m=(ProductMountedState){.top=top,.story=story,.lifecycle=lifecycle,.session=session,.admit_ctx=admitCtx,
+       .oldStory=gStory,.oldLoading=gContextLoading,.oldSettings=gSettings,.oldDifficulty=gDifficulty,
+       .oldSkips=gContextSkips,.oldFound=gPickupStoryFound,.oldFind=gPickupStoryFind,.mounting=true};
+    const LvlSettings* sourceSettings=NULL;
+    MarvelProductLevelView sourceProfile={0};
+    const char* stagePath=NULL;
+    const char* failure=NULL;
+    char baseKey[96]="",selectedKey[104]="";
+    Stage* stage=&gStages[0];
+    Scene* scene=&gScenes[0];
+    if (!session->acquire_original_launch(session->ctx,story,&m->launch) ||
+        !m->launch.stage_data || !m->launch.catalog_generation || !m->launch.context || !m->launch.ticket ||
+        !m->launch.participant || !m->launch.attack_generation || !m->launch.settings_generation || !m->launch.attacks.attacks ||
+        m->launch.attacks.count<=0 || m->launch.difficulty<0 || m->launch.difficulty>2 ||
+        m->launch.authored_stage_index<=0 || story->stage!=m->launch.authored_stage_index ||
+        !session->still_owns_launch(session->ctx,&m->launch))
+        goto retire;
+    m->selectionAttempted=true;
+    if (!lifecycle->select_stage_path(admitCtx,story,&stagePath) || !stagePath || !stagePath[0] ||
+        !session->qualify_room_selection(session->ctx,admitCtx,&m->launch) ||
+        !lifecycle->select_level_keys(admitCtx,stagePath,true,baseKey,sizeof baseKey,
+            selectedKey,sizeof selectedKey) ||
+        !baseKey[0] || !memchr(baseKey,0,sizeof baseKey) ||
+        !selectedKey[0] || !memchr(selectedKey,0,sizeof selectedKey) ||
+        !session->still_owns_launch(session->ctx,&m->launch) ||
+        !session->prepare_original_session(session->ctx,top,&m->launch) ||
+        !session->still_owns_launch(session->ctx,&m->launch))
+        goto retire;
+
+    /* Exact source package selection: no directory/name inference and no
+     * settings-only fallback. The genuine package owner verifies both reads. */
+    setLevelCopies("");
+    m->copiesChanged=true;
+    m->blob=readLevelVersion(selectedKey,NULL,LVL_VERSION_MARVEL);
+    m->bytes=m->blob?gReadLevelSize:0;
+    if (!m->blob || !productRuntimeMetadata(m->blob,m->bytes,&sourceProfile) ||
+        ((const LvlHeader*)m->blob)->roomCount!=1 ||
+        ((const LvlHeader*)m->blob)->settingsOffset ||
+        ((const LvlHeader*)m->blob)->playerClassCount ||
+        ((const LvlHeader*)m->blob)->stringsOffset<sizeof(LvlHeader) ||
+        ((const LvlHeader*)m->blob)->stringsOffset>=m->bytes ||
+        !admitLevel(admitCtx,selectedKey,m->blob,m->bytes) ||
+        !session->qualify_runtime_metadata(session->ctx,&m->launch,m->blob,m->bytes,&sourceProfile) ||
+        !session->still_owns_launch(session->ctx,&m->launch) ||
+        !session->read_original_common_settings(session->ctx,&m->launch,m->blob,m->bytes,&sourceSettings) ||
+        !sourceSettings || !session->still_owns_launch(session->ctx,&m->launch))
+        goto retire;
+    const LvlHeader* lh=m->blob;
+    const LvlRoom* room=(const LvlRoom*)((const uint8_t*)m->blob+lh->roomsOffset);
+    if (strcmp(room->stagePath,stagePath)!=0 || !session->still_owns_launch(session->ctx,&m->launch))
+        goto retire;
+    /* Canonical product assets are exact source keys, never stock copies. */
+    m->globalsChanged=true;
+    gStory=true;
+    gDifficulty=m->launch.difficulty;
+    story->ended=STORY_END_QUIT;
+    gPickupStoryFound=NULL;
+    gPickupStoryFind=NULL;
+    gContextLoading=true;
+    gContextSkips=0;
+    dataDecodeBegin();
+    m->decode=true;
+    ProductStageRead read={lifecycle,admitCtx,m->blob,m->bytes,0};
+    if (!stageLoadAdmittedWithExtent(stage,room->stagePath,productAdmitStage,&read,&m->stageBytes))
+        goto retire;
+    m->stageRead=true;
+    float x,y;
+    if (!m->stageBytes || !session->read_original_camera_seed(session->ctx,&m->launch,stage,m->stageBytes,&x,&y) ||
+        !isfinite(x) || !isfinite(y) || !session->still_owns_launch(session->ctx,&m->launch))
+        goto retire;
+    gMaps[0]=stageCollisionMap(stage);
+    cameraInit(&gCams[0],stage->path,stage->hdr->pathCount,
+        (float)(stage->hdr->hmWidth*stage->hdr->hmTileSize),
+        (float)(stage->hdr->hmHeight*stage->hdr->hmTileSize),x,y);
+    sceneInit(scene,&gCams[0],&gMaps[0],&m->launch.attacks);
+    gRoomsLoaded=1;
+    scene->difficulty=m->launch.difficulty;
+    scene->story=true;
+    /* Source owner supplies real room exits/pool binding. Never enable
+     * legacy gameSpawnPlayer or inferred TMNT party membership. */
+    gOriginalProductResourceScope=true;
+    gProductResourceLaunch=&m->launch;gProductResourceSession=session;gProductResourceScene=scene;
+    if (!lifecycle->prepare_adopted_room(admitCtx,m->blob,m->bytes,0,room->stagePath,stage,m->stageBytes,scene) ||
+        !session->still_owns_launch(session->ctx,&m->launch) ||
+        !levelLoadWithSettings(&gLevel,m->blob,true,gScenes,&m->launch.attacks,&failure,lifecycle,admitCtx,sourceSettings) ||
+        gLevel.blob!=m->blob || (const void*)gLevel.lh!=m->blob || gLevel.roomCount!=1 ||
+        !session->still_owns_launch(session->ctx,&m->launch) ||
+        !session->bind_original_participants(session->ctx,&m->launch,&gLevel,scene) ||
+        !session->still_owns_launch(session->ctx,&m->launch))
+        goto retire;
+    dataDecodeEnd();
+    m->decode=false;
+    if (!lifecycle->publish_adopted(admitCtx,&gLevel,scene,m->blob,m->bytes) ||
+        !session->still_owns_launch(session->ctx,&m->launch))
+        goto retire;
+    /* Only the actual retained source session may now expose frame data
+       or change Loading through the real ContextManager source callback. */
+    m->mounting=false;m->mounted=true;
+    gProductDrawLaunch=&m->launch;gProductDrawSession=session;gProductDrawTarget=top;
+    return true;
+retire:
+    productRetireMounted(m);return false;
+}
+
+bool gameProductReadOriginalMount(const GameRunProductSessionOps*owner,GameRunProductMountedView*out)
+{
+    ProductMountedState*m=&gProductMounted;
+    if(!owner||!out||m->session!=owner||!m->mounted||m->mounting||m->retiring||
+       !productOriginalDrawContext(m->top,&m->launch,&gLevel,&gScenes[0]))return false;
+    *out=(GameRunProductMountedView){m->top,&m->launch,&gLevel,&gScenes[0],m->story};
+    return true;
+}
+bool gameProductRetireOriginalMount(const GameRunProductSessionOps*owner)
+{
+    ProductMountedState*m=&gProductMounted;
+    if(!owner||m->session!=owner||!m->mounted||m->mounting||m->retiring)return false;
+    productRetireMounted(m);return !m->mounted&&!m->mounting&&!m->retiring;
+}
+
+bool gameRunProductWithLevelAdmission(C3D_RenderTarget*top,GameStory*story,
+    bool(*admitLevel)(void*,const char*,const void*,size_t),void*admitCtx,
+    const GameRunProductLevelHooks*lifecycle,const GameRunProductSessionOps*session)
+{
+    if(!gameProductMountOriginalWithLevelAdmission(top,story,admitLevel,admitCtx,lifecycle,session))return false;
+    GameRunProductMountedView v={0};
+    bool success=gameProductReadOriginalMount(session,&v)&&
+       session->run_original_session(session->ctx,v.target,v.launch,v.native_level,v.scene,v.story);
+    return gameProductRetireOriginalMount(session)&&success;
+}
+
+bool gameRunPartyWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
+                                    int palette, int difficulty, GameStory* story,
+                                    const TmnxLocalParty* party,
+                                    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
+                                    const GameRunProductLevelHooks* lifecycle)
+{
+	if (lifecycle && (!admitLevel || (!lifecycle->publish && !lifecycle->publish_adopted) ||
+	                  !lifecycle->revoke))
+		return false;
+	if (lifecycle && lifecycle->require_stage_room && !lifecycle->admit_stage_room)
+		return false;
+	if (lifecycle && lifecycle->require_stage_room &&
+	    (!lifecycle->select_level_keys || !lifecycle->publish_adopted))
+		return false;
+	if (lifecycle && lifecycle->prepare_adopted_room &&
+	    (!lifecycle->require_stage_room || !lifecycle->admit_stage_room))
+		return false;
+	const bool productActors = lifecycle && (lifecycle->admit_camera_actor ||
+	    lifecycle->prepare_product_resources || lifecycle->admit_factory_actor ||
+	    lifecycle->construct_original_actor || lifecycle->prepare_level_actors ||
+	    lifecycle->run_original_room_lifecycle);
+	/* Product actors require the separate original source session owner.
+	 * Never allow the legacy caller to read stock characters.bin/attacks.bin. */
+	if (productActors)
+		return false;
+	if (productActors && (!lifecycle->prepare_adopted_room || !lifecycle->prepare_product_resources ||
+	    !lifecycle->admit_camera_actor ||
+	    !lifecycle->admit_factory_actor || !lifecycle->construct_original_actor ||
+	    !lifecycle->prepare_level_actors || !lifecycle->run_original_room_lifecycle ||
+	    !lifecycle->select_stage_path))
+		return false;
+	/* The original typed StageData/intro transition is already reached
+	 * by the product. This branch never picks Stage_01 or plays the
+	 * legacy TMNT Story intro to make the desired path fit. */
+	char* const* productStagePaths = NULL;
+	int productStageCount = 0, productStageIndex = -1;
+	if (productActors) {
+		const char* selectedStagePath = NULL;
+		if (!story || story->intro ||
+		    !lifecycle->select_stage_path(admitCtx, story, &selectedStagePath) ||
+		    !selectedStagePath || !selectedStagePath[0])
+			return false;
+		productStageCount = stageFindAll(&productStagePaths);
+		for (int i = 0; i < productStageCount; ++i)
+			if (!strcmp(productStagePaths[i], selectedStagePath)) {
+				if (productStageIndex >= 0)
+					return false;
+				productStageIndex = i;
+			}
+		if (productStageIndex < 0)
+			return false;
+	}
+	gStory = story != NULL;
+	if (story)
+		story->ended = STORY_END_QUIT;
+	gPickupStoryFound = story && !productActors ? storyPickupFound : NULL;
+	gPickupStoryFind = story && !productActors ? storyPickupFind : NULL;
+	if (story && !productActors)
+		worldMapReadPickups(); // (now, not at the first pickup: no SD card read during play)
+	consoleClear();
+	if (STEREO_3D_ON) // (else none: never in 3D)
+		gTopRight = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
+	Characters chars;
+	void* attackBlob;
+	AttackList attacks;
+	if (!loadCharacters(&chars) || !loadAttacks(&attackBlob, &attacks)) {
+		printf("\x1b[31mCan't read " TMN_DATA_ROOT "characters.bin or attacks.bin.\x1b[0m\nSTART for menu.\n");
+		free(chars.blob);
+		waitForStart();
+		return false;
+	}
+	for (unsigned i = 0; i < sizeof(gFonts) / sizeof(gFonts[0]); i++)
+		if (gStory || strcmp(kFontNames[i], "NutshellNewsEmboss"))
+			fontLoad(&gFonts[i], kFontNames[i]);
+	static CompletionHUD completionHUD;
+	completionLoad(&completionHUD);
+	loadButtonGlyphs();
+	loadSpeechBubbles();
+	const HudEnv hudEnv = { dataSet, sheetSet, fontNamed, preloadAllSheets, gStory };
+	Hud* hud = hudCreate(&hudEnv);
+	audioInit(); // (without the DSP firmware the sounds' logic still runs, silently)
+	gPlaySoundHook = playSoundHook;
+	gPlayerSetLoader = dataSet; // (radical mode's flash)
+	gAudioHooks = &kAudioHooks;
+	char* const* stagePaths = productActors ? productStagePaths : NULL;
+	int stageCount = productActors ? productStageCount : stageFindAll(&stagePaths);
+	int stageIndex;
+	if (productActors) {
+		stageIndex = productStageIndex;
+	} else {
+#ifdef BOSS_TEST
+	char bossTestStage[16];
+	snprintf(bossTestStage, sizeof(bossTestStage), "Stage_%02d/", BOSS_TEST);
+	stageIndex = findStageIndex(stagePaths, stageCount, bossTestStage);
+#else
+	if (story) { // (the world map's stage; a new story's first one after the story intro, CharacterSelect.StartLevel)
+		char want[16];
+		snprintf(want, sizeof(want), "Stage_%02d/", story->stage);
+		stageIndex = findStageIndex(stagePaths, stageCount, want);
+		if (story->intro)
+			playStoryIntro(top);
+	} else {
+		stageIndex = findStageIndex(stagePaths, stageCount, "Stage_01/");
+		playStoryIntro(top); // (a new arcade game: the story intro first)
+	}
+#endif
+	}
+	// The character picked (its animation folder, anim/Players/<animProject>/), in its palette
+	int character = 0;
+	char folder[40];
+	snprintf(folder, sizeof(folder), "/%s/", animProject ? animProject : "");
+	for (int i = 0; animProject && i < chars.hdr->count; i++)
+		if (strstr(chars.chars[i].animSet, folder))
+			character = i;
+	gPlayerPalette = palette > 0 ? palette : DEFAULT_PALETTE;
+	gDifficulty = difficulty < 0 ? 0 : difficulty > 2 ? 2 : difficulty;
+	gContinuesLeft = -1;
+	gArcadeInfo.carry = false;
+	gArcadeSessionTime = 0;
+	gDisableCameraShake = !frontendShakingEnabled();
+	gCharShakingEnabled = frontendShakingEnabled();
+	const bool partyOk = coopSetup(party, &chars, character, hud, &hudEnv);
+	bool toTitle = !partyOk; // (the game over or the credits: back to the title screen)
+	if (!partyOk && story) story->ended = STORY_END_MAIN_MENU;
+
+	Stage* st = &gStages[0]; // (the current room's)
+	Player* pl = &gPlayer;
+	Scene* scene = &gScenes[0];
+	StageCamera* cam = &gCams[0];
+	bool stageLoaded = false, loaded = false, overlay = false, needLoad = true, quit = !partyOk, hasLevel = false;
+	bool stats = false; // (the bottom screen's numbers: shown only when the debug menu turns them on)
+	int sweep = -1;           // (the memory sweep: the stage entry it's on; -1: none)
+	float sweepTime = 0;
+	bool sweepShown = false;  // (its table on the bottom screen, kept there)
+	static SweepRow sweepRows[SWEEP_MAX];
+	ScreenView view = { 0 };
+	PauseMenu menu = { 0 }; // (the debug menu: from the pause menu's Debug item, or START with no stage loaded)
+	bool paused = false;    // (MainHUD.Paused: the pause menu open, the game not ticking)
+	float quitFade = -1;    // (the pause menu's return to the main menu: SwitchToContext's second of black)
+	bool quitToMap = false; // (story mode: to the world map instead, the pause menu's Return to Map)
+	bool lateLogStage = false; // (the playtest log takes late sheet loads: a stage playing, from its title card's end)
+	float oldStickX = 0, oldStickY = 0;
+	float tickMs = 0, tickMsMax = 0, cpuMs = 0, gpuMs = 0, cpuMsMax = 0, gpuMsMax = 0;
+	int maxParticles = 0, maxFX = 0, frames = 0, slowFrames = 0;
+	float frameTickMs = 0; // (this frame's update time, for the playtest log)
+	u64 lastFrameEnd = svcGetSystemTick();
+	int statusTimer = 0;
+	// (the bottom screen's console, for its cursor: a clear leaves it at 1,1, anything printed moves it)
+	PrintConsole* console = consoleSelect(consoleGetDefault());
+	consoleSelect(console);
+	// MainHUD's states for the level's end: 0 playing, 4 the completion screen, 5 the post-credit cutscene, 6 the
+	// stage ending (fading out), 7 ended, 8 the stage's ending cutscenes, 9 switching to the next stage, 10 loading it,
+	// 11 the credits, 14-15 the game over.
+	int hudState = 0;
+	bool postCreditStarted = false;
+	int logWriteIn = 0; // (paused frames until the playtest log's written out)
+
+	while (!quit && aptMainLoop()) {
+		if (needLoad) {
+			needLoad = false;
+			// (the switch to this stage's last update: its load. GameContextManager ticks the title card in it, so an owed
+			// one (a game loop's) is the card's first frame; one drawn already (black: a front end's, a cutscene's) had
+			// the card's first tick, a front end's audio tick still to do; none (the app's start, a replay's reload): a
+			// black frame while it loads)
+			int switchFrame = frontendTakeSwitch();
+			if (switchFrame == 1)
+				frontendFinishSwitch();
+#ifdef INPUT_RECORDER
+			recLoadStart(&stageIndex, &character); // (a replay's: its stage, character and the rest as they were)
+#endif
+			// (the playtest log: the last stage's entries out while the screen's black, none from the loading)
+			lateLogStage = false;
+			animSetLateLogging(false);
+			playlogFlush();
+			hudState = 0;
+			gCalledGameOver = false;
+			gDelayGameOver = 0;
+			gContextSwitching = gContextSwitched = false;
+			postCreditStarted = false;
+			gEndStageFade = 0;
+			endingDestroy(gEnding);
+			gEnding = NULL;
+			memset(gGo, 0, sizeof(gGo)); // (their set is freed with the others: set up again once the level is in)
+			completionReset(&completionHUD);
+			consoleClear();
+			if (lifecycle) lifecycle->revoke(admitCtx);
+			freeRooms(); // (also those of a level that failed to load partway)
+			if (loaded || stageLoaded)
+				levelFree(&gLevel);
+			// The next level's file first: the sets it names too are kept as the others go, not read again (story
+			// mode: the level's story mode export, Stage_NN_story.lvl; its banks and copies the stage's own)
+			char levelPath[96] = "";
+			bool levelThere = false;
+			bool rejectedLevel = false;
+			void* blob = NULL;
+			size_t blobSize = 0;
+			if (stageCount) {
+				char storyPath[104] = "";
+				const char* selectedPath = gStory ? storyPath : levelPath;
+				const bool productChoice = lifecycle && lifecycle->select_level_keys;
+				if (productChoice) {
+					setLevelCopies(""); // clear old mappings, no file read
+					rejectedLevel = !lifecycle->select_level_keys(admitCtx,
+					    stagePaths[stageIndex], gStory, levelPath, sizeof(levelPath),
+					    storyPath, sizeof(storyPath)) ||
+					    !levelPath[0] || !memchr(levelPath, 0, sizeof(levelPath)) ||
+					    !storyPath[0] || !memchr(storyPath, 0, sizeof(storyPath)) ||
+					    (!gStory && strcmp(storyPath, levelPath));
+					selectedPath = storyPath;
+				} else {
+					levelPathFor(stagePaths[stageIndex], levelPath, sizeof(levelPath));
+					setLevelCopies(levelPath); // (before any of its sets is read)
+					if (gStory)
+						snprintf(storyPath, sizeof(storyPath), "%.*s_story.lvl",
+						    (int)(strrchr(levelPath, '.') - levelPath), levelPath);
+				}
+				if (!rejectedLevel)
+					blob = readLevel(selectedPath, &levelThere);
+				blobSize = blob ? gReadLevelSize : 0;
+				if (admitLevel && (!blob ||
+				    (lifecycle && lifecycle->admit_stage_room &&
+				     !productRoomTableBounded(blob, blobSize)) ||
+				    !admitLevel(admitCtx, selectedPath, blob, blobSize))) {
+					if (lifecycle) lifecycle->revoke(admitCtx);
+					if (blob)
+						linearFree(blob);
+					blob = NULL;
+					blobSize = 0;
+					rejectedLevel = true;
+				}
+				if (productChoice && !rejectedLevel && blob)
+					setLevelCopies(levelPath); // readLevel does not need copy mappings
+			}
+			if (loaded || stageLoaded)
+				freeSets(blob, blobSize, chars.chars[character].animSet);
+			st = &gStages[0];
+			scene = &gScenes[0];
+			cam = &gCams[0];
+			stageLoaded = loaded = false;
+			if (!stageCount) {
+				printf("\x1b[31mNo stages found.\x1b[0m START for the menu.\n");
+			} else {
+				const TchrCharacter* chr = &chars.chars[character];
+				// (black while it loads: the title card comes after. After a switch the screen's black already)
+				if (switchFrame == 0) {
+					frameBegin2D();
+					C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+					C2D_SceneBegin(top);
+					C3D_FrameEnd(0);
+				}
+				printf("Loading...\n");
+				dataDecodeBegin(); // (its textures decoded as the next ones are read; all done before the card's in)
+				audioFreePreloadedMusic(); // (the menus' and the story intro's songs: not the stage's)
+				if (!rejectedLevel && !productActors)
+					loadLevelBanks(levelPath, chr->animSet);
+				// The stock title card is not a product illustration/context.
+				TitleCard* card = NULL;
+				if (!rejectedLevel && !productActors) {
+					const char* n = strstr(stagePaths[stageIndex], "Stage_");
+					dataUseVideoMemory(false); // (the card's pictures go when it does)
+					card = titleCardCreate(n ? atoi(n + 6) : 0, fontNamed);
+					dataUseVideoMemory(true); // (the stage's, from here on)
+					titleCardShowOnBottom(card); // (its grey picture on the bottom screen for the stage)
+				}
+				int pausePreloaded = 0; // (for the log: 1 loaded now, -1 failed, 0 kept from before)
+				size_t pauseBytes = 0;
+				hasLevel = blob != NULL;
+				if (!blob && !levelThere && !rejectedLevel) // (stock settings-only fallback)
+					blob = readLevel(SETTINGS_LEVEL, NULL);
+				const AnimSet* playerSet = rejectedLevel || productActors ? NULL : dataSet(chr->animSet);
+				const char* failed = rejectedLevel ? "(unqualified product Level)" : NULL;
+				bool partyAssets = true;
+				for (unsigned id = 1; !rejectedLevel && !productActors && id < gCoop.party.count && partyAssets; id++)
+					partyAssets = coopLoadVoice(chars.chars[gCoop.character[id]].animSet);
+				// The level's rooms' stages (most levels have one: the stage picked): the first room's whole, the
+				// others' data until they're the current room
+				const LvlHeader* blh = blob;
+				const LvlRoom* rooms = hasLevel ? (const LvlRoom*)((const uint8_t*)blob + blh->roomsOffset) : NULL;
+				int roomCount = hasLevel && blh->roomCount ? (int)blh->roomCount : 1;
+				if (roomCount > LEVEL_MAX_ROOMS)
+					roomCount = LEVEL_MAX_ROOMS;
+				// (a level that's there but couldn't be read fails the stage: it won't play without it)
+				stageLoaded = blob != NULL;
+				if (!blob && !rejectedLevel)
+					failed = levelThere ? levelPath : SETTINGS_LEVEL;
+				for (int r = 0; r < roomCount && stageLoaded; r++) {
+					const char* path = hasLevel && blh->roomCount ? rooms[r].stagePath : stagePaths[stageIndex];
+					const bool productStage = lifecycle && lifecycle->admit_stage_room;
+					size_t ownedStageBytes = 0;
+					if (productStage) {
+						ProductStageRead room = {lifecycle, admitCtx, blob, blobSize, (unsigned)r};
+						if (lifecycle->prepare_adopted_room)
+							stageLoaded = r == 0
+							    ? stageLoadAdmittedWithExtent(&gStages[r], path, productAdmitStage,
+							          &room, &ownedStageBytes)
+							    : stageLoadDataAdmittedWithExtent(&gStages[r], path, productAdmitStage,
+							          &room, &ownedStageBytes);
+						else stageLoaded = r == 0
+						    ? stageLoadAdmitted(&gStages[r], path, productAdmitStage, &room)
+						    : stageLoadDataAdmitted(&gStages[r], path, productAdmitStage, &room);
+					} else {
+						stageLoaded = r == 0 ? stageLoad(&gStages[r], path) : stageLoadData(&gStages[r], path);
+					}
+					if (!stageLoaded) {
+						// Product paths can borrow the unadopted Level allocation.
+						failed = productStage ? "(unqualified product room Stage)" : path;
+						break;
+					}
+					// The game places each room's camera before its first frame: from its stage's camera object.
+					const Stage* rs = &gStages[r];
+					gMaps[r] = stageCollisionMap(rs);
+					const TstgObject* stored = stageFindObject(rs, "BeatEmUpCamera");
+					cameraInit(&gCams[r], rs->path, rs->hdr->pathCount, (float)(rs->hdr->hmWidth * rs->hdr->hmTileSize),
+					           (float)(rs->hdr->hmHeight * rs->hdr->hmTileSize), stored ? stored->x : 0,
+					           stored ? stored->y : 0);
+					sceneInit(&gScenes[r], &gCams[r], &gMaps[r], &attacks);
+					if (coopActive()) coopBindScene(&gScenes[r], &chars); // before levelLoad's first wave reset
+					gScenes[r].difficulty = gDifficulty;
+					gScenes[r].story = gStory;
+					gScenes[r].roomExit = onRoomExit;
+					gScenes[r].growPool = growPool;
+					gScenes[r].growPoolCtx = &gLevel;
+					gRoomsLoaded = r + 1;
+					if (productStage && lifecycle->prepare_adopted_room &&
+					    (!ownedStageBytes || !lifecycle->prepare_adopted_room(
+					        admitCtx, blob, blobSize, (unsigned)r, path,
+					        &gStages[r], ownedStageBytes, &gScenes[r]))) {
+						stageLoaded = false;
+						failed = "(unqualified product room preparation)";
+						lifecycle->revoke(admitCtx);
+						break;
+					}
+				}
+				// The later rooms' stage sheets, a small room's (two sheets at most: Stage 16's boss room, the middle rooms
+				// of Stages 7 and 13, 15-50 KB), read now: its switch then reads them from memory, not the SD card
+				dataPrefetchDrop();
+				for (int r = 1; stageLoaded && r < gRoomsLoaded; r++)
+					if (gStages[r].hdr->sheetCount <= 2)
+						for (int i = 0; i < gStages[r].hdr->sheetCount; i++)
+							dataPrefetch(stageString(&gStages[r], gStages[r].sheetNames[i]));
+				stageRoomsReset(&gStageRooms);
+				contextFadeReset();
+				gContextLoading = true; // (ContextManager.Loading while the stage loads: the animations' sounds off)
+				gContextSkips = 0;
+				if (!stageLoaded) {
+					// (failed: the level, or the room's stage, that didn't load)
+				} else if (!productActors && (!playerSet || !partyAssets)) {
+					failed = playerSet ? "local party voice data or memory reserve" : chr->animSet;
+				} else {
+					if (!productActors)
+						enemyResetWanderSpots();
+					bool levelReady = levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed,
+					                                lifecycle, admitCtx);
+					/* Separate proof: even a complete product room lifecycle
+					 * does not authorize stock playerInit or gameSpawnPlayer.
+					 * Lift this explicit barrier only with the actual Marvel
+					 * participant/hero owner and authentic Intro spawn path. */
+					if (levelReady && lifecycle && lifecycle->admit_camera_actor) {
+						failed = "(original product participant launch owner not installed)";
+						levelReady = false;
+					}
+					if (levelReady) {
+						playerInit(pl, chr, &chars.hdr->settings, playerSet, &attacks, scene, NULL, NULL);
+						if (!strcmp(chr->name, "Casey")) // (Player.LoadPlayerInfo)
+							achievementUnlock(ACH_BEWARE_LAWBREAKERS);
+						const LvlPlayerClass* cls = levelPlayerClass(&gLevel, chr->name);
+						if (cls)
+							playerSetClass(pl, cls);
+						// (PlayerManager's player, for every room: its character, in the scene yet or not)
+						for (int r = 0; r < gRoomsLoaded; r++) {
+							gScenes[r].sessionCharacters[0] = pl->pf ? pl->pf->internalName : NULL;
+							gScenes[r].sessionCharacterCount = 1;
+						}
+						if (gStory) { // (the hero's power level and score: the save's)
+							SaveHero* h = saveHero(saveGet(), chr->name);
+							playerSetStoryProgress(pl, h ? h->powerLevel : 0, h ? h->score : 0);
+							gStoryHero = h;
+						}
+						if (gArcadeInfo.carry) {
+							pl->score = gArcadeInfo.score;
+							pl->lifeCount = gArcadeInfo.lives;
+						}
+						gArcadeInfo.carry = false;
+						if (gContinuesLeft < 0)
+							gContinuesLeft = gSettings.arcadeStartingContinueCount[gDifficulty];
+#ifdef BOSS_TEST
+						float bossX = 0, bossY = 0;
+						bool bossTest = hasLevel && bossTestSetup(&gLevel, scene, &bossX, &bossY);
+#endif
+						const bool scriptedEnter = hasLevel && levelIntroSpawnsPlayer(&gLevel);
+						gPlayerIn = !scriptedEnter;
+						if (coopActive()) {
+							gCoop.inScene = 0;
+							for (unsigned id = 1; id < gCoop.party.count && partyAssets; id++)
+								partyAssets = coopInitActor(id, scene, &chars, &attacks, NULL, true);
+							gCoop.carry = false;
+							gPlayerIn &= pl->lifeCount > 0;
+							if (!gPlayerIn) coopDetach(scene, pl);
+							scene->spawnPlayer = gameSpawnPlayer;
+						} else if (!gPlayerIn) {
+							// The original single-player intro brings it in.
+							scene->objectCount--;
+							scene->playerCount--;
+							if (!scene->started)
+								scene->levelCount--;
+							scene->spawnPlayer = gameSpawnPlayer;
+						}
+						for (int r = 0; hasLevel && r < gLevel.roomCount; r++)
+							linkStageAnims(&gLevel, &gStages[r], r);
+						for (uint32_t b = 0; hasLevel && b < gLevel.lh->basicAnimCount; b++)
+							if (gLevel.basicLayers[b])
+								preloadBasicAnim(&gLevel, b);
+						// Most stages start with an intro cutscene that brings the players in; cutscenes aren't
+						// ported yet, so start where it leaves the first player. Other stages use the spawn
+						// point.
+						if (gPlayerIn) {
+							const TstgObject* spawn = stageFindObject(st, "IntroPlayerStart");
+							if (!spawn)
+								spawn = stageFindObject(st, "PlayerSpawnPoint");
+							playerSpawn(pl, spawn ? spawn->x : 120, spawn ? spawn->y : st->hdr->playfieldH / 2.0f,
+							            spawn ? spawn->z : 0, false);
+#ifdef BOSS_TEST
+							if (bossTest)
+								playerSpawn(pl, bossX, bossY, 0, false);
+#endif
+							cameraStart(cam, pl->c.obj.pos.x, pl->c.obj.pos.y, pl->c.floorHeight);
+							if (coopActive()) { playerLinkMessages(pl); gCoop.inScene |= 1u; }
+						}
+						if (coopActive() && !scriptedEnter && partyAssets) {
+							for (unsigned id = 1; id < gCoop.party.count; id++) {
+								Vec3 pos = pl->c.obj.pos;
+								scenePartySpawnPosition(scene, (int)id, true, &pos);
+								if (coopSpawn(scene, (int)id, pos, false))
+									sceneBroadcast(scene, NULL, MSG_PLAYER_SPAWNED, coopPlayer(id));
+							}
+						}
+						coopView(&view, scene, cam, st, gPlayerIn ? pl : NULL, true);
+						preloadPlayer(&gLevel, scene, pl, playerSet, coopActive());
+						if (coopActive() && partyAssets) {
+							preloadFX(&gLevel, scene, gSettings.reviveFXPath);
+							preloadFX(&gLevel, scene, gSettings.cheerUpFXPath);
+						}
+						// The stage's animated scenery.
+						stageLoadAnimSets(st);
+						startLevelAudio(scene, levelPath, chr->animSet);
+						audioSetWakeVoice(chr->name); // (the lid opened: the player's character select line)
+						goArrowReset(gScenes, gRoomsLoaded);
+						{
+							// (StageData.Index: the stage's number)
+							const char* n = strstr(stagePaths[stageIndex], "Stage_");
+							for (int r = 0; r < gRoomsLoaded; r++)
+								gScenes[r].stageNumber = n ? atoi(n + 6) : 0;
+							puddlesStart(n ? atoi(n + 6) : 0, st); // (its PuddleRendererObject, the Statue's mask)
+							// (story mode: GameInfo.StartStage's challenges, the save's completed ones completed)
+							if (gStory) {
+								snprintf(gStoryStage, sizeof(gStoryStage), "Stage%02d", n ? atoi(n + 6) : 0);
+								challengesStart(&gChallenges, &gSettings, gDifficulty, storyChallengeSaved);
+								gChallenges.onUpdate = storyChallengeUpdate;
+								gStoryHud = hud;
+								for (int r = 0; r < gRoomsLoaded; r++)
+									gScenes[r].challenges = &gChallenges;
+							}
+						}
+						hudStart(hud, scene, pl);
+						if (coopActive() && partyAssets) coopHudStart();
+						if (pl && pl->pf)
+							hudPreloadPowerLevelUp(hud, pl->pf->internalName, gPlayerPalette);
+						// The pause menu, its move list's too, so pausing loads nothing (in the linear heap: the
+						// video memory left to the stage's sheets). Every stage's is the same: kept from the one
+						// before, freed only for the game over's and the credits' menus and as the game ends.
+						dataUseVideoMemory(false);
+						{
+							size_t before = linearSpaceFree();
+							PauseInfo info = pauseInfo(scene, pl, story);
+							if (!pausePreload(fontNamed, &info))
+								pausePreloaded = -1;
+							else if (linearSpaceFree() < before) {
+								pausePreloaded = 1;
+								pauseBytes = before - linearSpaceFree();
+							}
+						}
+						dataUseVideoMemory(true);
+						if (gStory && pl->unlockedRadicalMode) // (radical mode's flash, with the level)
+							preloadAllSheets(dataSet("anim/FX/RadicalMode/RadicalMode.anm"), OBJECT_PALETTE);
+						animResetLateLoads(); // (from here on, a sheet loading is one the preload missed)
+						loaded = partyAssets;
+						if (!partyAssets) failed = "local party assets or memory reserve";
+						if (!titleCardBottomShown()) // (the bottom screen's picture stays)
+							consoleClear();
+					}
+				}
+				const void* adoptedProductBytes = NULL;
+				size_t adoptedProductSize = 0;
+				if (loaded && lifecycle && lifecycle->publish_adopted) {
+					if (!hasLevel || !blob || blobSize < sizeof(LvlHeader) ||
+					    gLevel.blob != blob || (const void*)gLevel.lh != blob ||
+					    scene != &gScenes[0] || gLevel.roomCount <= 0 ||
+					    gLevel.roomCount != gRoomsLoaded ||
+					    (uint32_t)gLevel.roomCount != gLevel.lh->roomCount) {
+						loaded = false;
+						failed = "(unqualified native Level adoption)";
+					} else {
+						adoptedProductBytes = blob;
+						adoptedProductSize = blobSize;
+					}
+				}
+				if (!loaded && lifecycle) lifecycle->revoke(admitCtx);
+				if (blob && gLevel.blob != blob)
+					linearFree(blob);
+				dataDecodeEnd();
+				if (!loaded) // (the playtest log too)
+					playlogNote("failed to load %s: graphics memory free %.1f MB", failed ? failed : "the stage",
+					            linearSpaceFree() / 1048576.0f);
+				if (loaded) {
+					// The stage's title card, then its music
+					titleCardOut(top, titleCardIn(top, card, switchFrame == 1));
+					card = NULL;
+					// (the preload's sheets that didn't fit beside the card's, loaded now it's gone: behind the
+					// black, not as the stage plays)
+					int retried = 0;
+					for (int i = 0; i < gSheetSetCount; i++)
+						if (gSheetSets[i].ok)
+							retried += animRetryFailedSheets(&gSheetSets[i].view);
+					dataUseVideoMemory(false);
+					retried += pauseRetrySheets();
+					dataUseVideoMemory(true);
+					animResetLateLoads(); // (the card's own sheets aren't the level's)
+					if (gArcadeSaveAfterLoad) { // (the stage before's Stage.Uninit save, its load over)
+						gArcadeSaveAfterLoad = false;
+						saveWriteLater();
+					}
+					{
+						char context[32];
+						const char* n = strstr(stagePaths[stageIndex], "Stage_");
+						snprintf(context, sizeof(context), "Stage_%02d", n ? atoi(n + 6) : 0);
+						playlogSetContext(context);
+						playlogNewStage();
+						playlogNote("start: %s, difficulty %d, %d lives, %d sheets loaded after the title card",
+						            chars.chars[character].name, gDifficulty, pl->lifeCount, retried);
+						if (pausePreloaded > 0)
+							playlogNote("pause menu: preloaded, %.1f MB", pauseBytes / 1048576.0f);
+						else if (pausePreloaded < 0)
+							playlogNote("pause menu: the preload failed (it loads as it opens)");
+						lateLogStage = true;
+						playlogMemoryReport();
+						playlogOtherMemory();
+						// (the stage's start written out now, behind the black: not as the first pause opens, an
+						// SD card write of up to half a second on an Old 3DS)
+						playlogFlush();
+					}
+					if (coopActive() && !coopReserve(0)) {
+						loaded = false;
+						failed = "local party's memory reserve after preload";
+						if (lifecycle) lifecycle->revoke(admitCtx);
+					} else if (lifecycle && !(lifecycle->publish_adopted
+					           ? lifecycle->publish_adopted(admitCtx, &gLevel, scene,
+					                 adoptedProductBytes, adoptedProductSize)
+					           : lifecycle->publish(admitCtx, &gLevel, scene))) {
+						loaded = false;
+						failed = "(unqualified product Level enrollment)";
+						lifecycle->revoke(admitCtx);
+					} else {
+						stageContextDoneLoading(scene); // (its music, and its fade-in)
+					}
+					if (!titleCardBottomShown()) // (the bottom screen's picture stays)
+						consoleClear();
+				}
+				if (!loaded && productActors) {
+					if (card)
+						titleCardDestroy(card);
+					playlogNote("original product room refused: %s", failed ? failed : "stage load failed");
+					printf("\x1b[31mOriginal product room refused: %s.\x1b[0m\n", failed ? failed : "stage load failed");
+					quit = toTitle = true;
+					if (story) story->ended = STORY_END_MAIN_MENU;
+				} else if (!loaded && sweep >= 0) { // (the sweep: noted, on to the next)
+					if (card)
+						titleCardDestroy(card);
+					sweepRecord(&sweepRows[sweep], stagePaths[stageIndex], false);
+				} else if (!loaded) {
+					if (card)
+						titleCardDestroy(card);
+					if (coopActive()) {
+						playlogNote("local party refused: %s; returning without substituting a solo run", failed ? failed : "stage load failed");
+						quit = toTitle = true;
+						if (story) story->ended = STORY_END_MAIN_MENU;
+					}
+					printf("\x1b[31mFailed to load %s.\x1b[0m\n", failed ? failed : "the stage");
+					printf("Graphics memory free: %.1f MB\n", linearSpaceFree() / 1048576.0f);
+					printf("START for the menu.\n");
+				}
+			}
+#ifdef INPUT_RECORDER
+			recLoadDone(loaded);
+#endif
+			statusTimer = 0;
+		}
+
+		hidScanInput();
+		u32 down = hidKeysDown();
+		if (coopActive() && !menu.open) {
+			if (paused && gCoop.pauseOwner) {
+				const TmnxPadSample owner = tmnxPadRead(gCoop.party.member[gCoop.pauseOwner].seat);
+				if (owner.attached && !(down & KEY_START)) down = owner.down;
+			} else if (!paused) {
+				gCoop.pauseOwner = 0;
+				if (!(down & KEY_START)) for (unsigned id = 1; id < gCoop.party.count; id++)
+					if (tmnxPadRead(gCoop.party.member[id].seat).down & KEY_START) {
+						gCoop.pauseOwner = id;
+						down |= KEY_START;
+						break;
+					}
+			}
+		}
+#ifdef INPUT_RECORDER
+		down = recLoopDown(down); // (a replay's: the player's START only, which stops it)
+#endif
+		// (ContextManager.Tick: the stage start's updates that don't tick the stage, and its fade; not with the debug
+		// menu open, the port's own, which halts everything)
+		bool contextSkip = loaded && !menu.open && stageContextTick();
+		bool pausedAtStart = paused; // (MainHUD paused as the frame began: its resume's frame doesn't tick the objects)
+		if (menu.open) {
+			// The game is paused while the menu is open.
+			bool changed = true;
+			if (down & KEY_B) {
+				menu.open = false; // (back to the pause menu, if it was opened from it)
+			} else if (down & KEY_START) {
+				menu.open = false;
+				if (paused) {
+					pauseClose();
+					paused = false;
+				}
+			} else if (down & KEY_DUP) {
+				menu.item = (menu.item + MENU_COUNT - 1) % MENU_COUNT;
+			} else if (down & KEY_DDOWN) {
+				menu.item = (menu.item + 1) % MENU_COUNT;
+			} else if (down & (KEY_DLEFT | KEY_DRIGHT)) {
+				int step = (down & KEY_DRIGHT) ? 1 : -1;
+				if (menu.item == MENU_STAGE && stageCount)
+					menu.stage = (menu.stage + step + stageCount) % stageCount;
+				else if (menu.item == MENU_CHARACTER)
+					menu.character = (menu.character + step + chars.hdr->count) % chars.hdr->count;
+				else if (menu.item == MENU_DIFFICULTY)
+					menu.difficulty = (menu.difficulty + step + 3) % 3;
+				else if (menu.item == MENU_OVERLAY)
+					overlay = !overlay;
+				else if (menu.item == MENU_STATS)
+					stats = !stats;
+				else
+					changed = false;
+			} else if (down & KEY_A) {
+				switch (menu.item) {
+				case MENU_RESUME:
+					menu.open = false;
+					if (paused) {
+						pauseClose();
+						paused = false;
+					}
+					break;
+#ifdef INPUT_RECORDER
+				case MENU_RECORD: // (the game on again from here, recorded until the next pause)
+					if (!loaded) {
+						changed = false;
+						break;
+					}
+					menu.open = false;
+					if (paused) {
+						pauseClose();
+						paused = false;
+					}
+					if (gRec.live.full || !gRec.live.start) {
+						recMessage("Out of memory: can't record");
+					} else {
+						gRec.recordFrom = gRec.frame;
+						gRec.state = REC_RECORDING;
+					}
+					break;
+				case MENU_PLAY: // (the take's stage loaded again: recLoadStart)
+					if (!gRec.take.start) {
+						changed = false;
+						break;
+					}
+					gRec.playLoad = true;
+					needLoad = true;
+					menu.open = false;
+					break;
+#endif
+				case MENU_STAGE:
+				case MENU_CHARACTER:
+				case MENU_DIFFICULTY:
+					if (gDifficulty != menu.difficulty) {
+						gDifficulty = menu.difficulty;
+						gContinuesLeft = -1; // (a new arcade game's: ArcadeStartingContinueCount for it, set at the load)
+					}
+					stageIndex = menu.stage;
+					if (character != menu.character)
+						gPlayerPalette = DEFAULT_PALETTE;
+					character = menu.character;
+					needLoad = true;
+					menu.open = false;
+					break;
+				case MENU_OVERLAY:
+					overlay = !overlay;
+					break;
+				case MENU_STATS:
+					stats = !stats;
+					break;
+				case MENU_SWEEP: // (from the first stage entry on)
+					if (stageCount > 0) {
+						sweep = 0;
+						sweepTime = 0;
+						stageIndex = 0;
+						needLoad = true;
+						menu.open = false;
+					}
+					break;
+				case MENU_QUIT:
+					quit = true;
+					break;
+				}
+			} else {
+				changed = false;
+			}
+			if (!menu.open) {
+				consoleClear();
+				statusTimer = 0;
+			} else if (changed) {
+				printPauseMenu(&menu, stagePaths, stageCount, &chars, overlay, stats);
+			}
+			if (needLoad || quit) {
+				if (paused) {
+					pauseClose();
+					paused = false;
+				}
+				continue;
+			}
+		} else if (quitFade >= 0) {
+			// SwitchToContext(main menu or world map, 1 s, black): faded out, the switch (Stage.Uninit's StopMusic(1.5),
+			// the next context's load: its audio tick and frame that context's)
+			if (gContextSwitched) {
+				gContextSwitching = gContextSwitched = false;
+				audioStopMusic(1.5f);
+				frontendGameSwitched();
+				quitFade = -1;
+				quit = true;
+				toTitle = true;
+				if (story) { // (the main menu, or the pause menu's Return to Map)
+					storyKeepHero(pl);
+					saveWrite();
+					story->ended = quitToMap ? STORY_END_MAP : STORY_END_MAIN_MENU;
+				} else {
+					saveWriteLater(); // (Stage.Uninit's)
+				}
+				saveAchievements();
+				continue;
+			}
+		} else if (paused && contextSkip) {
+			// (ContextManager returned before the stage's tick: MainHUD's not ticked either)
+		} else if (paused) {
+			// MainHUD's pause states (the music and the sounds playing on: the game's not ticked)
+			if (logWriteIn > 0 && --logWriteIn == 0)
+				playlogFlush(); // (a quiet moment, the menu on screen: the log out)
+			PauseInfo info = pauseInfo(scene, pl, story);
+			int r = pauseUpdate(down, &info);
+			hudPausedTick(hud, pauseInPausedState(), FRAME_TIME);
+			// (ShakingChanged: the active scene's DisableCameraShake, and every scene's at its reset)
+			gDisableCameraShake = !frontendShakingEnabled();
+			gCharShakingEnabled = frontendShakingEnabled();
+			scene->disableCameraShake = gDisableCameraShake;
+			if (r == PAUSE_RESUME) {
+				pauseClose();
+				paused = false;
+				if (coopActive()) coopNeutralAfterPause();
+			} else if (r == PAUSE_QUIT || r == PAUSE_MAP) {
+				// (SwitchToContext(the main menu or the world map, 1 s, black, the music faded): the stage no longer
+				// ticked, the pause menu under the fade)
+				quitFade = 0;
+				quitToMap = r == PAUSE_MAP;
+				stageSwitchToContext(1);
+			} else if (r == PAUSE_DEBUG) {
+				menu = (PauseMenu){ .open = true, .item = MENU_RESUME, .stage = stageIndex, .character = character,
+				                    .difficulty = gDifficulty };
+				printPauseMenu(&menu, stagePaths, stageCount, &chars, overlay, stats);
+			}
+		} else if ((down & KEY_START) && !loaded) { // (no stage: the debug menu, to pick another)
+			menu = (PauseMenu){ .open = true, .item = MENU_RESUME, .stage = stageIndex, .character = character,
+			                    .difficulty = gDifficulty };
+			printPauseMenu(&menu, stagePaths, stageCount, &chars, overlay, stats);
+		}
+		if (paused || pausedAtStart || menu.open || quitFade >= 0 || contextSkip) {
+			audioTick(FRAME_TIME);
+#ifdef INPUT_RECORDER
+			if (!contextSkip) // (ContextManager's own skipped updates: the game has those too)
+				gRec.idleTicks++; // (the game halted, the sounds' clock on: the next frame's event)
+#endif
+		}
+		// (not the pause menu's own sheets: only the stage's are late loads)
+		animSetLateLogging(lateLogStage && !paused && !menu.open && quitFade < 0);
+
+		// The memory sweep: the next stage entry once this one's played a few seconds (or failed to load)
+		if (sweep >= 0 && !menu.open && !paused && (!loaded || (sweepTime += FRAME_TIME) >= SWEEP_SECONDS)) {
+			if (loaded)
+				sweepRecord(&sweepRows[sweep], stagePaths[stageIndex], true);
+			sweepTime = 0;
+			if (++sweep < stageCount && sweep < SWEEP_MAX) {
+				stageIndex = sweep;
+				needLoad = true;
+			} else {
+				sweepPrint(sweepRows, sweep);
+				sweep = -1;
+				sweepShown = true;
+			}
+		}
+
+		if (!loaded) {
+			gspWaitForVBlank();
+			continue;
+		}
+
+		// (From the stage's end on, the context switch's fade: ContextManager doesn't tick the stage any more.)
+		bool halted = menu.open || paused || pausedAtStart || quitFade >= 0;
+		// (MainHUD's tick unpaused the scene: Scene2d.Tick's PostTick and cameras then, held back from the frame that
+		// paused, and Stage.Tick's time; the objects not ticked)
+		if (pausedAtStart && !paused && gPauseResumePending) {
+			gPauseResumePending = false;
+			scenePostTick(scene, FRAME_TIME);
+			if (!scene->frozeThisFrame)
+				stageCameraTick(scene, cam, st, pl);
+			scene->timeInStage += FRAME_TIME;
+			if (scene->timeInStage > 3599.99f)
+				scene->timeInStage = 3599.99f;
+		}
+		// MainHUD.CanMenuPause (playing, the level not completed): START pauses in this frame's HUD tick
+		bool pauseRequest = !halted && (down & KEY_START) && hudState == 0 && !scene->levelCompletionRequested &&
+							!contextSkip;
+		if (!halted && contextSkip) {
+			// (ContextManager returned before the stage's tick: only the sounds' clock on, above)
+		} else if (!halted && hudState >= 6) {
+			u32 simDown = down, simHeld = hidKeysHeld(); // (the frame's buttons for the game)
+#ifdef INPUT_RECORDER
+			{
+				RecInput rin = { simHeld, simDown, 0, 0 };
+				recFrameInput(&rin, scene);
+				simDown = rin.down;
+				simHeld = rin.held;
+			}
+#endif
+			hudState = tickLevelEnd(scene, pl, hud, &completionHUD, hudState, &postCreditStarted, simDown, simHeld,
+			                        stageIndex, stagePaths);
+			// (AudioManager.Tick: after the context's tick; a switch's last update handed over to the next context, its
+			// audio tick and frame after that one's load)
+			if (hudState == 10 || hudState == 11 || hudState == 15 || hudState == 16)
+				frontendGameSwitched();
+			else
+				audioTick(FRAME_TIME);
+#ifdef INPUT_RECORDER
+			recFrameDone(scene, pl);
+#endif
+			if (hudState == 11) {
+				gArcadeSessionTime += scene->timeInStage; // (ApplyLevelEndArcadeStats)
+				// The CreditsMenu, its own context: the stage gone first, then the credits loaded, then the menu
+				playlogNote("stage complete, %.1f s", scene->timeInStage);
+				audioStopAll();
+				audioStopMusic(0);
+				if (lifecycle) lifecycle->revoke(admitCtx);
+				freeRooms();
+				pauseFree();
+				levelFree(&gLevel);
+				freeSets(NULL, 0, NULL);
+				loaded = stageLoaded = false;
+				audioFreeBanks();
+				animSetLateLogging(false); // (the credits' and what follows' own sheets: not the stage's late loads)
+				if (!story)
+					saveWriteLater(); // (Stage.Uninit's)
+				playCredits(top);
+				playlogNote("credits over");
+				quit = true;
+				toTitle = true;
+				if (story) { // (CreditsMenu in story mode: the statue ending with every side mission completed, a hero
+				             // just unlocked's CharacterUnlockMenu, then the main menu)
+					if (saveGet()->completedSideCount >= 5)
+						playStatueEnding(top);
+					frontendCharacterUnlock(top);
+					story->ended = STORY_END_MAIN_MENU;
+				}
+				continue;
+			}
+			if (hudState == 16) { // (story mode: GameInfo.OnEndStage's world map)
+				playlogNote("stage complete, %.1f s", scene->timeInStage);
+				storyKeepHero(pl);
+				story->ended = STORY_END_COMPLETED;
+				quit = true;
+				continue;
+			}
+			if (hudState == 15) {
+				gArcadeSessionTime += scene->timeInStage; // (ApplyLevelEndArcadeStats)
+				// GameOverMenu, its own context: the stage gone first
+				int lives = gSettings.arcadeStartingLifeCount[gDifficulty];
+				audioStopAll();
+				audioStopMusic(0);
+				if (lifecycle) lifecycle->revoke(admitCtx);
+				freeRooms();
+				pauseFree(); // (before the game over's menus: the frontend's data and sets are one)
+				levelFree(&gLevel);
+				freeSets(NULL, 0, NULL);
+				loaded = stageLoaded = false;
+				audioFreeBanks();
+				if (story) { // (GameOverMenu in story mode: Retry, Go to Map, Select Hero or Quit to Menu)
+					storyKeepHero(pl);
+					saveWrite();
+					static const int kEnds[4] = { STORY_END_RETRY, STORY_END_MAP, STORY_END_SELECT_HERO,
+					                              STORY_END_MAIN_MENU };
+					int g = frontendStoryGameOver(top); // (its switch's last update: the next context's to finish)
+					story->ended = g >= 0 && g < 4 ? kEnds[g] : STORY_END_QUIT;
+					quit = true;
+					continue;
+				}
+				saveWriteLater(); // (Stage.Uninit's)
+				int r = frontendGameOver(top, &gContinuesLeft); // (its switch's last update: the next context's to finish)
+				if (r == 1) {
+					// (SetupContinue: the lives to start with; SwitchToStage: the stage again, the score kept)
+					gArcadeInfo.carry = true;
+					gArcadeInfo.score = pl->score;
+					gArcadeInfo.lives = lives;
+					coopArchiveArcade(lives);
+					needLoad = true;
+				} else {
+					quit = true;
+					toTitle = r == 0;
+				}
+				continue;
+			}
+			if (hudState == 10) {
+				playlogNote("stage complete, %.1f s", scene->timeInStage);
+				// The next arcade stage (GameInfo.CurrentStageData = its successor): loaded like any, the player
+				// info kept
+				hudState = 7;
+				gArcadeSessionTime += scene->timeInStage; // (ApplyLevelEndArcadeStats)
+				gArcadeInfo.carry = true;
+				gArcadeInfo.score = pl->score;
+				gArcadeInfo.lives = pl->lifeCount;
+				coopArchiveArcade(-1);
+				gArcadeSaveAfterLoad = true; // (Stage.Uninit's save)
+				char want[16];
+				snprintf(want, sizeof(want), "Stage_%02d", gNextStage);
+				for (int k = 0; k < stageCount; k++)
+					if (strstr(stagePaths[k], want)) {
+						stageIndex = k;
+						needLoad = true;
+						break;
+					}
+				continue;
+			}
+		} else if (!halted) {
+			u32 simDown = down, simHeld = hidKeysHeld(); // (the frame's buttons and circle pad for the game)
+			float sx, sy;
+			readStick(&sx, &sy);
+#ifdef INPUT_RECORDER
+			{
+				RecInput rin = { simHeld, simDown, sx, sy };
+				recFrameInput(&rin, scene);
+				simDown = rin.down;
+				simHeld = rin.held;
+				sx = rin.sx;
+				sy = rin.sy;
+			}
+#endif
+			PlayerInput in = inputFrom(simHeld, simDown, sx, sy, &oldStickX, &oldStickY);
+			// Same order as the game: the scene's objects update (against the camera as it was), then the
+			// camera follows.
+			coopInputs(pl, &in, simHeld, simDown, sx, sy);
+			u64 tickStart = svcGetSystemTick();
+			// (the playfield's color overlays: first in its object list, freeze frames or not)
+			sceneTickColorOverlays(scene, FRAME_TIME);
+			stageRoomsTickBefore(&gStageRooms, scene, FRAME_TIME);
+			// (START: MainHUD's tick, after the objects' and their collisions', pauses the scene: Playfield.PostTick and
+			// the cameras then wait for the resume, and the stage's time stops; not in a freeze frame, whose HUD
+			// doesn't tick)
+			scene->skipPostTick = pauseRequest;
+			sceneTick(scene, FRAME_TIME);
+			scene->skipPostTick = false;
+			bool pausing = pauseRequest && !scene->frozeThisFrame;
+			puddlesTick(scene, FRAME_TIME); // (PuddleRendererObject.Tick: drawing only)
+			// Stage.Tick: the time in the stage (a level's time stops at an hour), not once paused
+			if (!pausing) {
+				scene->timeInStage += FRAME_TIME;
+				if (scene->timeInStage > 3599.99f)
+					scene->timeInStage = 3599.99f;
+			}
+			// ...and the generic intro line, by a random player in control (retried every half second)
+			if (!gPlayedLevelIntroVO) {
+				gDelayLevelIntroVO -= FRAME_TIME;
+				if (gDelayLevelIntroVO <= 0) {
+					Player* list[SCENE_MAX_PLAYERS];
+					int n = 0;
+					for (int k = 0; k < scene->playerCount; k++)
+						list[n++] = scene->players[k];
+					while (n > 0 && !gPlayedLevelIntroVO) {
+						int r = sceneRandomInt(scene, "Stage.Tick", 0, n - 1);
+						if (playerHasControl(list[r])) {
+							audioPlayName(list[r]->pf->infoLevelIntroSound);
+							gPlayedLevelIntroVO = true;
+						} else {
+							for (int j = r; j < n - 1; j++) // (RemoveAt)
+								list[j] = list[j + 1];
+							n--;
+						}
+					}
+					gDelayLevelIntroVO = 0.5f;
+				}
+			}
+			float ms = (svcGetSystemTick() - tickStart) / (float)CPU_TICKS_PER_MSEC;
+			frameTickMs = ms;
+			tickMs = tickMs * 0.9f + ms * 0.1f;
+			if (ms > tickMsMax)
+				tickMsMax = ms;
+			// (A freeze frame holds the cameras and everything else but its objects' freeze-frame ticks; the frame MainHUD
+			// pauses, Scene2d.Tick's PostTick and cameras wait for the resume.)
+			if (!scene->frozeThisFrame && !pausing)
+				stageCameraTick(scene, cam, st, pl);
+			// Stage.Tick, after the scene's: faded out, on to the next room
+			const char* entrance = NULL;
+			int to = stageRoomsTickAfter(&gStageRooms, scene, FRAME_TIME, &entrance);
+			if (to >= 0 && to < gLevel.roomCount) {
+				Scene* from = scene;
+				// (Player.LoseFocus: out of the old room; its player info goes on to the next room's player)
+				PlayerCarry carry = playerSaveCarry(pl), partyCarry[TMNX_LOCAL_SEATS];
+				if (coopActive()) {
+					for (unsigned id = 0; id < gCoop.party.count; id++) {
+						Player* p = coopPlayer(id);
+						partyCarry[id] = playerSaveCarry(p);
+						if (gCoop.inScene & (1u << id)) coopDetach(from, p);
+					}
+					gCoop.inScene = 0;
+				} else if (gPlayerIn) {
+					sceneRemovePlayer(from, pl);
+				}
+				// The next room's stage graphics in place of this one's (the screen's black meanwhile)
+				stageFreeGraphics(st);
+				scene = &gScenes[to];
+				cam = &gCams[to];
+				st = &gStages[to];
+				dataDecodeBegin(); // (its textures decoded as the next ones are read)
+				if (!stageLoadGraphics(st))
+					printf("\x1b[31mCan't load the next room's stage graphics.\x1b[0m\n");
+				stageLoadAnimSets(st);
+				dataDecodeEnd();
+				scene->timeInStage = from->timeInStage; // (Stage.Tick's time: the stage's, not the room's)
+				// Its player (the pool's next one), set up as the first one was, out of the scene until it's spawned
+				if (coopActive()) {
+					bool ready = true;
+					for (unsigned id = 0; id < gCoop.party.count && ready; id++)
+						ready = coopInitActor(id, scene, &chars, &attacks, &partyCarry[id], false);
+					if (!ready) {
+						playlogNote("local party refused an incomplete room transition");
+						quit = toTitle = true;
+						if (story) story->ended = STORY_END_MAIN_MENU;
+						continue;
+					}
+				} else {
+					const TchrCharacter* chr = &chars.chars[character];
+					playerInit(pl, chr, &chars.hdr->settings, dataSet(chr->animSet), &attacks, scene, NULL, NULL);
+					const LvlPlayerClass* cls = levelPlayerClass(&gLevel, chr->name);
+					if (cls) playerSetClass(pl, cls);
+					playerApplyCarry(pl, &carry);
+					scene->objectCount--;
+					scene->playerCount--;
+					if (!scene->started) scene->levelCount--;
+				}
+				scene->spawnPlayer = gameSpawnPlayer;
+				gPlayerIn = false;
+				// StageRoom.Entrances by name, else its default (the last entrance or spawn point in its list)
+				const LvlObject* objs = (const LvlObject*)((const uint8_t*)gLevel.blob + gLevel.lh->objectsOffset);
+				Vec3 entrancePos = { 0, 0, 0 };
+				bool named = false;
+				for (int k = gLevel.roomFirst[to]; k < gLevel.roomFirst[to] + gLevel.roomObjects[to]; k++)
+					if (objs[k].kind == LVL_OBJ_ROOM_ENTRANCE || objs[k].kind == LVL_OBJ_PLAYER_SPAWN) {
+						if (!named)
+							entrancePos = (Vec3){ objs[k].pos[0], objs[k].pos[1], objs[k].pos[2] };
+						if (entrance && !strcmp(objs[k].name, entrance)) {
+							entrancePos = (Vec3){ objs[k].pos[0], objs[k].pos[1], objs[k].pos[2] };
+							named = true;
+						}
+					}
+				stageRoomsSwitch(from, scene, entrancePos);
+				hudRoomChanged(hud);
+				if (coopActive()) coopHudStart();
+				coopView(&view, scene, cam, st, gPlayerIn ? pl : NULL, true);
+				{
+					char context[32];
+					const char* n = strstr(stagePaths[stageIndex], "Stage_");
+					snprintf(context, sizeof(context), "Stage_%02d room %d", n ? atoi(n + 6) : 0, to + 1);
+					playlogSetContext(context);
+					playlogNote("room %d", to + 1);
+				}
+			}
+			coopView(&view, scene, cam, st, gPlayerIn ? pl : NULL, false);
+			enemyChromeDomeRender(scene); // (the frame's Render: what the game reads back from it)
+			playerMutationRender(scene);
+			hudState = tickLevelEnd(scene, pl, hud, &completionHUD, hudState, &postCreditStarted, simDown, simHeld,
+			                        stageIndex, stagePaths);
+#ifdef PLAYTEST
+			// (the playtest build: the lives topped up, so a playthrough doesn't end in a game over)
+			if (pl->lifeCount < 3)
+				pl->lifeCount = 9;
+#endif
+			// MainHUD.ShouldGameOver (one player in arcade): KO with no lives left; 2 s on, OnGameOver (MainHUD.Tick's,
+			// like the GO arrow's: not in a freeze frame)
+			if (!scene->frozeThisFrame && hudState == 0 && !gCalledGameOver && coopWiped(pl)) {
+				gCalledGameOver = true;
+				gDelayGameOver = 2;
+			}
+			if (!scene->frozeThisFrame && gCalledGameOver && gDelayGameOver > 0) {
+				gDelayGameOver -= FRAME_TIME;
+				if (gDelayGameOver <= 0 && hudState == 0) {
+					hudState = 14; // (OnGameOver: SwitchToContext(GameOverMenu, 1 s, black))
+					playlogNote("game over");
+					playlogFlush();
+					stageSwitchToContext(1);
+				}
+			}
+			if (!scene->frozeThisFrame && !pausing) // (MainHUD.Tick: UpdateGoArrow unless paused)
+				goArrowUpdate(&gGo[scene - gScenes], scene, cam, hudState != 0 || scene->levelCompletionRequested,
+				              FRAME_TIME);
+			if (gStory) { // (message 34's popups)
+				storyPowerLevelUps(pl, hud);
+				for (unsigned id = 1; id < gCoop.party.count; id++) storyPowerLevelUps(coopPlayer(id), hud);
+			}
+			// MainHUD.Tick: not in a freeze frame (Scene2d.TickFreezeFrame returns before the HUD's tick)
+			if (!scene->frozeThisFrame) {
+				hudButtonsPressed(hud, (simDown & KEY_A) != 0, (simDown & KEY_X) != 0, (simDown & KEY_L) != 0);
+				hudTick(hud, scene, pl, cam, hudState != 0, FRAME_TIME);
+				coopHudTick();
+			}
+			if (pausing) { // (MainHUD.Paused: the pause menu; the frame's PostTick and cameras held for the resume)
+				paused = openPause(scene, pl, story, fontNamed, &logWriteIn);
+				gPauseResumePending = paused;
+			}
+			// AudioManager.Tick: after the context's whole tick in the game's frame (the scene's, the camera's, a room's
+			// switch and the HUD's), so the sounds those asked for again this frame play again in it
+			audioTick(FRAME_TIME);
+#ifdef INPUT_RECORDER
+			recFrameDone(scene, pl);
+#endif
+		}
+#ifdef INPUT_RECORDER
+		if (gRec.state == REC_FAST && !halted) {
+			// (getting to the recording: nothing drawn, no waiting for the screen; but the frame's actors still made, as
+			// the drawing would: their boards' places, which the game's logic reads back, are set there)
+			animSetSheetEvictor(evictEffectSheet);
+			animNextFrame();
+			gViewX = view.x;
+			gPriorityDY = 2.0f * (float)st->hdr->playfieldH * (float)st->hdr->priorityCount; // (a render priority's step as a Y)
+			sceneActors(scene, gActors, STAGE_MAX_ACTORS);
+			recShowFast();
+			continue;
+		}
+#endif
+
+		animSetSheetEvictor(evictEffectSheet);
+		animNextFrame();
+		u64 t0 = svcGetSystemTick();
+		gViewX = view.x;
+		gPriorityDY = 2.0f * (float)st->hdr->playfieldH * (float)st->hdr->priorityCount; // (a render priority's step as a Y)
+		int actorCount = sceneActors(scene, gActors, STAGE_MAX_ACTORS);
+		// The port's stereoscopic 3D (the slider up): the picture an eye at a time, the stage's layers at their depths
+		float slider = osGet3DSliderState();
+		bool stereo = slider > 0 && gTopRight;
+		float bottomOut = -1; // (the bottom screen's picture at the stage's end: its shade, written after the frame)
+		bool  bottomCutscene = false;
+		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+		gfxSet3D(stereo);
+		for (int eye = 0; eye < (stereo ? 2 : 1); eye++) {
+			C3D_RenderTarget* target = eye ? gTopRight : top;
+			stageSetStereo(stereo ? (eye ? slider : -slider) : 0);
+			const uint8_t* bg = st->hdr->bgColor;
+			C2D_TargetClear(target, C2D_Color32(bg[0], bg[1], bg[2], 255));
+			C2D_SceneBegin(target);
+			// The camera shake moves the whole picture (the renderer's offset).
+			float drawX = view.x - scene->shakeOffsetX, drawY = view.y - scene->shakeOffsetY;
+			// (the color overlays: the specials' dim, a cutscene's ambient colors, an arrangement's flash)
+			memcpy(st->backgroundColor, scene->backgroundOverlay.output, 4);
+			memcpy(st->foregroundColor, scene->foregroundOverlay.output, 4);
+			stageDraw(st, drawX, drawY, cam->x + CAMERA_FRAME_W / 2.0f, cam->y + CAMERA_FRAME_H / 2.0f, gActors, actorCount);
+			drawCutsceneOverlays(scene, cam->x, cam->y, drawX, drawY);
+			drawSpeechBubbles(scene, drawX, drawY);
+			drawPickupCelebrations(scene, cam->x, cam->y, drawX, drawY);
+			drawChromeDomeViews(scene, drawX, drawY);
+			// Scene2d.Render's HUD view: Player.RenderOverlay (the playfield's overlay), then the camera's RenderHUD (its
+			// fader). Then MainHUD.Render: the objects' RenderHUD (the warnings, the markers, the camera's fader again),
+			// its RadicalModeHUD's, then its HUD menu (the RadicalMode group between its popups and the balloon
+			// minigame's title; the pause menu in it)
+			if (coopActive()) {
+				for (unsigned id = 0; id < gCoop.party.count; id++)
+					if (gCoop.inScene & (1u << id)) hudDrawOverlay(gCoop.hud[id], scene, coopPlayer(id), drawX, drawY);
+			} else if (gPlayerIn) {
+				hudDrawOverlay(hud, scene, pl, drawX, drawY);
+			}
+			drawCameraFader(scene);
+			drawObjectHUDs(scene, drawX, drawY);
+			if (coopActive()) {
+				for (int i = 0; i < scene->playerCount; i++) drawRadicalModeHUD(scene->players[i], drawX, drawY, 0.9f);
+			} else if (gPlayerIn) {
+				drawRadicalModeHUD(pl, drawX, drawY, 0.9f);
+			}
+			// The HUD menu's UnpausedGroup first (its go arrow; under the panels' and popups' groups and the RadicalMode
+			// group after it). The go arrow keeps to the screen's top right corner: the 3DS screen's, as the game's sits on
+			// its own.
+			if (!paused)
+				goArrowDraw(&gGo[scene - gScenes], 400.0f - CAMERA_FRAME_W, 0);
+			if (loaded) {
+				hudDraw(hud, scene, pl);
+				if (coopActive()) {
+					coopHudDraw();
+					for (int i = 0; i < scene->playerCount; i++) drawRadicalModeGroup(scene->players[i], drawX, drawY, 0.9f);
+				} else if (gPlayerIn) {
+					drawRadicalModeGroup(pl, drawX, drawY, 0.9f);
+				}
+				hudDrawTop(hud);
+			}
+			if (paused)
+				pauseDraw();
+			// MainHUD.Render's base.Render after its HUD menu: its state's (StateCompletionHUD: the completion screen),
+			// the game's 480x270 screen centered on the top screen (wherever the 3DS view sits within the camera's frame).
+			// Under ContextManager's fade, as all of MainHUD (only RenderOverFade's survival messages go over it).
+			completionDraw(&completionHUD, (400.0f - CAMERA_FRAME_W) / 2, (240.0f - CAMERA_FRAME_H) / 2, fontNamed);
+			// (The prompt hangs off the screen's bottom right corner: the 3DS screen's, not the centered game screen's.)
+			if (completionIsIdle(&completionHUD))
+				drawAcceptPrompt(400.0f - CAMERA_FRAME_W, 240.0f - CAMERA_FRAME_H);
+			// (the stage gone from the stage's end on, its switch's fade out done: black under the cutscenes)
+			if (hudState >= 7 && hudState != 14 && !gEnding)
+				C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(0, 0, 0, 255));
+			if (gEnding) { // (the CutsceneContext's: its hold to skip not while ContextManager's loading)
+				C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(0, 0, 0, 255));
+				endingDraw(gEnding);
+				if (!gContextLoading && !gContextSwitching)
+					holdToSkipDraw(&gSkip, endingSkipPrompt(gEnding));
+			}
+			// ContextManager's fade (over the context and its HUD; faded out, the game isn't drawn at all: all its color)
+			if (gContextFade.state != FADER_FADED_IN) {
+				const uint8_t* cc = gContextFade.color;
+				C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(cc[0], cc[1], cc[2], (u8)(contextFadeIntensity() * 255.0f)));
+			}
+			// (the bottom screen's picture with it at the stage's end, its switch's fade to black; black once that's out,
+			// as the top is from then on)
+			if (hudState == 6)
+				bottomOut = 1 - contextFadeIntensity();
+			else if (hudState >= 7 && hudState != 14)
+				bottomOut = 0;
+			bottomCutscene = gEnding && (hudState == 8 || hudState == 9); // (then the card's picture again, with them)
+			if (overlay)
+				drawCollision(st, drawX, drawY);
+		}
+		stageSetStereo(0);
+		C3D_FrameEnd(0);
+		// (written while the GPU draws the frame, not before it can start: the CPU's pixels beside its)
+		if (bottomOut >= 0)
+			titleCardBottomFadeOut(bottomOut);
+		if (bottomCutscene) // (the stage's cutscenes: its card's picture, faded in and out with their context's fade)
+			bottomPictureFade(frontendBottomShown());
+		(void)t0;
+		// citro3d's measures of the last frame: CPU time building it, GPU time drawing it. Maxima start after
+		// the first seconds (when sheets are still loading).
+		float cpu = C3D_GetProcessingTime(), gpu = C3D_GetDrawingTime();
+		cpuMs = cpuMs * 0.9f + cpu * 0.1f;
+		gpuMs = gpuMs * 0.9f + gpu * 0.1f;
+		// (the playtest log: this frame, if it was slow, with what the game was doing)
+		{
+			u64 now = svcGetSystemTick();
+			float frameMs = (now - lastFrameEnd) / (float)CPU_TICKS_PER_MSEC;
+			lastFrameEnd = now;
+			const char* doing = !loaded ? "no stage" : menu.open ? "debug menu" : paused ? "paused" : quitFade >= 0 ? "quitting"
+			                  : hudState >= 6 ? "stage end" : hudState != 0 ? "completion" : "play";
+			playlogFrame(frameTickMs, cpu, gpu, frameMs, doing, pl->c.obj.pos.x, pl->c.obj.pos.y);
+			frameTickMs = 0;
+		}
+		if (++frames > 180) {
+			if (cpu > cpuMsMax)
+				cpuMsMax = cpu;
+			if (gpu > gpuMsMax)
+				gpuMsMax = gpu;
+			if (cpu + (tickMs > 0 ? tickMs : 0) > 16.6f || gpu > 16.6f)
+				slowFrames++;
+		} else {
+			tickMsMax = 0;
+		}
+
+		if (menu.open || needLoad)
+			sweepShown = false;
+		if (sweepShown) {
+			// (the sweep's table stays)
+		} else if (!menu.open && --statusTimer <= 0 && !stats) {
+			statusTimer = 15;
+#ifdef INPUT_RECORDER
+			char recLine[64];
+			if (recStatusLine(recLine, sizeof(recLine))) // (the recorder's line: written over, not cleared first)
+				printf("\x1b[1;1H%s\x1b[K", recLine);
+			else
+#endif
+			// (an empty bottom screen: the clear draws every cell, long enough on the Old 3DS to drop a frame, so only
+			// when something's been printed since the last one)
+			if (console->cursorX != 1 || console->cursorY != 1)
+				consoleClear();
+		} else if (!menu.open && statusTimer <= 0) {
+			statusTimer = 15;
+#ifdef INPUT_RECORDER
+			char recLine[64];
+			if (recStatusLine(recLine, sizeof(recLine)))
+				printf("\x1b[30;1H%s\x1b[K", recLine);
+#endif
+			int enemies = 0;
+			for (int i = 0; i < scene->objectCount; i++)
+				if (scene->objects[i]->kind == OBJ_ENEMY && scene->objects[i]->active)
+					enemies++;
+			const Character* c = &pl->c;
+			printf("\x1b[1;1HTMN3DS play mode\x1b[K\n\n");
+			printf("stage  %s%s\x1b[K\n", stagePaths[stageIndex] + 6, hasLevel ? "" : " (no level)");
+			printf("char   %s  hp %d\x1b[K\n", pl->chr->name, (int)c->hp);
+			printf("state  %s\x1b[K\n", playerStateName(c->state));
+			printf("anim   %s:%d\x1b[K\n", animatorName(&c->anim), c->anim.frame);
+			printf("pos    %.0f, %.0f  z %.0f  floor %.0f\x1b[K\n", c->obj.pos.x, c->obj.pos.y, c->obj.pos.z,
+			       c->floorHeight);
+			printf("enemies %d  %s\x1b[K\n", enemies, scene->currentCameraBlock ? "camera locked" : "");
+			printf("frame  %d, %d  view %d, %d\x1b[K\n\n", (int)cam->x, (int)cam->y, (int)view.x, (int)view.y);
+			int particles = 0, effects = 0;
+			for (int i = 0; i < scene->objectCount; i++) {
+				const SceneObject* o = scene->objects[i];
+				if (o->kind == OBJ_FX && o->active)
+					effects++;
+				if (o->kind == OBJ_PARTICLEFX && o->active)
+					for (int k = 0; k < ((const ParticleFX*)o)->systemCount; k++)
+						particles += ((const ParticleFX*)o)->systems[k].particleCount;
+			}
+			if (particles > maxParticles)
+				maxParticles = particles;
+			if (effects > maxFX)
+				maxFX = effects;
+			printf("linear free %.1f MB  sets %d/%d, sheets %d/%d\x1b[K\n", linearSpaceFree() / 1048576.0f,
+			       gDataSetCount, MAX_DATA_SETS, gSheetSetCount, MAX_SHEET_SETS);
+			int voicePeak, voiceFails;
+			audioVoiceStats(&voicePeak, &voiceFails);
+			printf("sound %s, %.1f MB, voices %d/22 (%d dropped)  %s\x1b[K\n",
+			       audioHasDSP() ? "on" : "off (no /3ds/dspfirm.cdc)", audioBankBytes() / 1048576.0f, voicePeak,
+			       voiceFails, audioCurrentMusic());
+			const char* lastLate;
+			int late = animLateLoads(&lastLate);
+			printf("late sheets %d %.30s\x1b[K\n", late, late ? lastLate + (strlen(lastLate) > 30 ? strlen(lastLate) - 30 : 0) : "");
+			printf("update %.1f ms (max %.1f)\x1b[K\n", tickMs, tickMsMax);
+			printf("draw cpu %.1f (max %.1f) gpu %.1f (max %.1f)\x1b[K\n", cpuMs, cpuMsMax, gpuMs, gpuMsMax);
+			printf("slow frames %d\x1b[K\n", slowFrames);
+			printf("fx %d (max %d)  particles %d (max %d)\x1b[K\n\x1b[K", effects, maxFX, particles, maxParticles);
+			printf("\x1b[25;1HMove: pad (double-tap: sprint)\nB jump   Y attack (hold: heavy)\nA dodge  X special\nL taunt  START menu");
+		}
+	}
+	if (paused)
+		pauseClose();
+#ifdef INPUT_RECORDER
+	recFree(); // (a recording's only for the game it was made in)
+#endif
+	pauseFree();
+	animSetLateLogging(false);
+	audioSetWakeVoice(NULL); // (the menus: a random character's)
+	playlogNote("left the game");
+	playlogFlush();
+	if (lifecycle) lifecycle->revoke(admitCtx);
+	freeRooms();
+	if (loaded || stageLoaded) {
+		levelFree(&gLevel);
+		freeSets(NULL, 0, NULL);
+	}
+	for (unsigned i = 0; i < sizeof(gFonts) / sizeof(gFonts[0]); i++)
+		fontFree(&gFonts[i]);
+	completionFree(&completionHUD);
+	coopDispose();
+	hudDestroy(hud);
+	freeButtonGlyphs();
+	freeSpeechBubbles();
+	gPlaySoundHook = NULL;
+	gAudioHooks = NULL;
+	gContextLoading = false;
+	audioExit();
+	free(attackBlob);
+	free(chars.blob);
+	gfxSet3D(false);
+	if (gTopRight) {
+		C3D_FrameSync(); // (the last frame's done with it)
+		C3D_RenderTargetDelete(gTopRight);
+		gTopRight = NULL;
+	}
+	dataUseVideoMemory(false);
+	return toTitle;
+}
+
+bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+                  const TmnxLocalParty* party)
+{
+	return gameRunPartyWithLevelAdmission(top, animProject, palette, difficulty, story, party, NULL, NULL, NULL);
+}
+
+bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
+{
+	return gameRunParty(top, animProject, palette, difficulty, story, NULL);
+}
+
+// ---- How To Play (GameSettings.GameContextHowToPlay: its scene as the context, its HUD HowToPlay) ----
+
+#define HTP_LEVEL     "level/HowToPlay.lvl"
+#define HTP_STAGE     "stage/HowToPlay.stg"
+#define HTP_BANK      "HowToPlay"
+#define HTP_MAX_CHARS 8
+#define HTP_EXIT_FADE 1.0f // (Exit: SwitchToContext to the character select, a second's black, the music fading)
+#define HTP_HUD_DEPTH 0.9f // (its HUD's: the menus', drawn in order)
+// The panels' places (ShowCharacterPanels: the one player's, or radical mode's tutorial's and two players' first, and
+// the second's), on the game's screen; on the 3DS's, a panel's frame kept HTP_PANEL_MARGIN px in from its sides
+static const float kHtpPanel1P[2] = { 23, 97 }, kHtpPanel2P1[2] = { 101, 76 }, kHtpPanel2P2[2] = { 298, 76 };
+#define HTP_PANEL_MARGIN 4.0f
+// (the panels and their notes at the game's y from the 3DS screen's top, as the title and the progress are
+// (frontend.c's HTP_TOP_DY): under the progress as in the game, not beside it)
+#define HTP_PANEL_DY ((float)(CAMERA_FRAME_H - 240) / 2)
+
+// Its players: one per character its sequences use (HowToPlaySequence.SpawnPlayer: Scene2d.SpawnPlayer of the
+// character's pool, the same object each time), each with its panel (CharacterSelectionPanel: a player's own, set up
+// again for each new player)
+typedef struct {
+	const TchrCharacter* chr;
+	Player               p;
+	Hud*                 panel;
+	bool                 panelStarted;
+	float                panelX, panelY; // (where ShowCharacterPanels last put it)
+} HtpChar;
+static HtpChar           gHtpChars[HTP_MAX_CHARS];
+static int               gHtpCharCount;
+static const Characters* gHtpCharacters;
+static const AttackList* gHtpAttacks;
+static HtpChar*          gHtpShown[2]; // (the panels shown: the sequence's players')
+static int               gHtpPanelsSerial;
+static u32               gHtpHeld;     // (this frame's buttons held: the hold to skip's)
+
+static HtpChar* htpChar(const char* name)
+{
+	for (int i = 0; i < gHtpCharCount; i++)
+		if (!strcmp(gHtpChars[i].chr->name, name))
+			return &gHtpChars[i];
+	return NULL;
+}
+
+static HtpChar* htpCharOf(const Player* p)
+{
+	for (int i = 0; p && i < gHtpCharCount; i++)
+		if (&gHtpChars[i].p == p)
+			return &gHtpChars[i];
+	return NULL;
+}
+
+static void htpRefresh(void* ctx) { howToPlayRefreshInput(ctx); }
+
+// Scene2d.SpawnPlayer: the pool's object at the scene's list's end, set up and reset where it spawns, then SpawnIn
+// (not at the start: dropping in), on its sequence's controller
+static Player* htpSpawnPlayer(void* ctx, const char* character, Vec3 pos, HtpController* controller)
+{
+	Scene* s = ctx;
+	HtpChar* hc = htpChar(character);
+	if (!hc)
+		return NULL;
+	Player* p = &hc->p;
+	playerInit(p, hc->chr, &gHtpCharacters->hdr->settings, dataSet(hc->chr->animSet), gHtpAttacks, s, NULL, NULL);
+	p->c.obj.pooled = true;
+	const LvlPlayerClass* cls = levelPlayerClass(&gLevel, hc->chr->name);
+	if (cls)
+		playerSetClass(p, cls);
+	// (GamePlayerInfo's Score and PowerLevel in story mode: the save's hero's, the save AddPlayer gave it the local
+	// one; its StartGame's stats come from them. Arcade: MainMenu's ResetArcade just cleared the arcade scores: 0.)
+	if (s->story) {
+		const SaveHero* h = saveHero(saveGet(), hc->chr->name);
+		p->powerLevel = h ? h->powerLevel : 0;
+		p->score = h ? h->score : 0;
+	}
+	playerLinkMessages(p);
+	playerSetInput(p, &controller->input);
+	p->inputRefresh = htpRefresh;
+	p->inputRefreshCtx = controller;
+	p->c.obj.initialPos = pos;
+	playerSpawn(p, pos.x, pos.y, pos.z, false);
+	p->spawnDroppingIn = true;
+	sceneBroadcast(s, NULL, MSG_PLAYER_SPAWNED, p);
+	hc->panelStarted = false; // (a new PlayerInfo: its panel from the start)
+	return p;
+}
+
+// Scene2d.RemovePlayer: out (the pool takes it back at the playfield's PostTick)
+static void htpDespawnPlayer(void* ctx, Player* p)
+{
+	p->c.obj.active = false;
+	sceneRemovePlayer(ctx, p);
+	p->inputRefresh = NULL;
+}
+
+static PlainCamera gHtpCamera; // (its scene's GameCamera2d: its players its targets)
+
+static bool htpInScene(const Scene* s, const Player* p)
+{
+	for (int i = 0; i < s->playerCount; i++)
+		if (s->players[i] == p)
+			return true;
+	return false;
+}
+
+// CharacterSelectionContainer.Tick: every player's panel (Show/HideCharacterPanels: which show, and where)
+static void htpPanelsTick(HowToPlay* h, Scene* s, float dt)
+{
+	if (!h->characterPanels)
+		gHtpShown[0] = gHtpShown[1] = NULL;
+	if (h->panelsSerial != gHtpPanelsSerial) {
+		gHtpPanelsSerial = h->panelsSerial;
+		bool two = h->panelPlayers[0] && h->panelPlayers[1];
+		for (int k = 0; k < 2; k++) {
+			HtpChar* hc = htpCharOf(h->panelPlayers[k]);
+			gHtpShown[k] = hc;
+			if (!hc)
+				continue;
+			const float* at = k ? kHtpPanel2P2 : two || h->panelsRadical ? kHtpPanel2P1 : kHtpPanel1P;
+			hc->panelX = at[0];
+			hc->panelY = at[1];
+			hudPanelSkipStatAnimations(hc->panel);
+		}
+	}
+	for (int i = 0; i < gHtpCharCount; i++) {
+		HtpChar* hc = &gHtpChars[i];
+		if (!hc->panel || !htpInScene(s, &hc->p))
+			continue;
+		if (!hc->panelStarted) {
+			hudPanelStart(hc->panel, &hc->p);
+			hc->panelStarted = true;
+		}
+		hudPanelTick(hc->panel, &hc->p, hc->panelX, hc->panelY, dt);
+	}
+}
+
+// The HUD's tick (Scene2d.Tick's, freeze frames too): the sequences, the panels, then its menus
+static void htpSceneHudTick(Scene* s, float dt, void* ctx)
+{
+	HowToPlay* h = ctx;
+	howToPlayHudTick(h, dt);
+	htpPanelsTick(h, s, dt);
+	htpHudTick(h, gHtpHeld, dt);
+}
+
+// A shown panel's offset on the 3DS (ox: the game screen's left there): its frame kept HTP_PANEL_MARGIN px in from
+// the screen's sides; its frame (GetCharacterPanelZone) into zone
+static float htpPanelFit(const HtpChar* hc, float ox, float zone[4])
+{
+	if (!hudPanelZone(hc->panel, &zone[0], &zone[1], &zone[2], &zone[3]))
+		return 0;
+	float left = ox + zone[0], right = left + zone[2];
+	if (left < HTP_PANEL_MARGIN)
+		return HTP_PANEL_MARGIN - left;
+	if (right > 400 - HTP_PANEL_MARGIN)
+		return 400 - HTP_PANEL_MARGIN - right;
+	return 0;
+}
+
+static void htpDraw(C3D_RenderTarget* top, Stage* st, Scene* scene, const StageCamera* cam, const ScreenView* view,
+                    float exitFade)
+{
+	animSetSheetEvictor(evictEffectSheet);
+	animNextFrame();
+	gViewX = view->x;
+	gPriorityDY = 2.0f * (float)st->hdr->playfieldH * (float)st->hdr->priorityCount; // (a render priority's step as a Y)
+	int actorCount = sceneActors(scene, gActors, STAGE_MAX_ACTORS);
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	gfxSet3D(false);
+	C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255)); // (the camera's view is clear where nothing's drawn: the menu shows)
+	C2D_SceneBegin(top);
+	// The HUD's screen is the game camera's frame (its 480x270), the camera's shake the game's alone
+	float ox = cam->x - view->x, oy = cam->y - view->y;
+	float drawX = view->x - scene->shakeOffsetX, drawY = view->y - scene->shakeOffsetY;
+	htpHudDrawUnder(ox, oy);
+	memcpy(st->backgroundColor, scene->backgroundOverlay.output, 4);
+	memcpy(st->foregroundColor, scene->foregroundOverlay.output, 4);
+	stageDraw(st, drawX, drawY, cam->x + CAMERA_FRAME_W / 2.0f, cam->y + CAMERA_FRAME_H / 2.0f, gActors, actorCount);
+	drawEnemyWarnings(scene, drawX, drawY);
+	drawThrowableMarkers(scene, drawX, drawY);
+	// Player.RenderOverlay, each player's (drawn by its panel's HUD): the co-op's revive bubble and button
+	for (int i = 0; i < scene->playerCount; i++) {
+		const HtpChar* hc = htpCharOf(scene->players[i]);
+		if (hc && hc->panelStarted)
+			hudDrawOverlay(hc->panel, scene, scene->players[i], drawX, drawY);
+	}
+	// (the HUD view's: the camera's RenderHUD, its fader, under the How To Play's HUD; HowToPlay.Render draws no
+	// objects' RenderHUD, so only this once)
+	drawCameraFader(scene);
+	// HowToPlay.Render: its menu over the game, the panels, its HUD menu (the RadicalMode group), the notes by the
+	// panels, radical mode's HUD, the action flashes
+	htpHudDraw(&gHtp, ox, oy);
+	float dx[2] = { 0, 0 }, zone[2][4] = { { 0 } };
+	for (int k = 0; k < 2; k++)
+		if (gHtpShown[k]) {
+			dx[k] = htpPanelFit(gHtpShown[k], ox, zone[k]);
+			hudPanelDraw(gHtpShown[k]->panel, ox + dx[k], oy + HTP_PANEL_DY);
+		}
+	for (int i = 0; i < scene->playerCount; i++)
+		drawRadicalModeGroup(scene->players[i], drawX, drawY, HTP_HUD_DEPTH);
+	for (int k = 0; k < 2; k++)
+		if (gHtpShown[k] && htpInScene(scene, &gHtpShown[k]->p))
+			htpHudDrawNotes(howToPlayPlayerIndex(&gHtp, &gHtpShown[k]->p), zone[k][0], zone[k][1], zone[k][2],
+			                zone[k][3], ox + dx[k], oy + HTP_PANEL_DY);
+	for (int i = 0; i < scene->playerCount; i++)
+		drawRadicalModeHUD(scene->players[i], drawX, drawY, HTP_HUD_DEPTH);
+	htpHudDrawFlashes(&gHtp, ox, oy);
+	// (the context's fade, then Exit's black)
+	if (gContextFade.state != FADER_FADED_IN) {
+		const uint8_t* cc = gContextFade.color;
+		C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(cc[0], cc[1], cc[2], (u8)(contextFadeIntensity() * 255.0f)));
+	}
+	if (exitFade >= 0)
+		C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(0, 0, 0, (u8)(255 * (exitFade > 1 ? 1 : exitFade))));
+	C3D_FrameEnd(0);
+	bottomPictureFade(frontendBottomShown()); // (the bottom screen's picture with the context's fade)
+}
+
+static bool runHowToPlay(C3D_RenderTarget* top, int difficulty, bool story);
+
+// HowToPlay.Init / Uninit: no achievements or stats while it plays
+bool gameHowToPlay(C3D_RenderTarget* top, int difficulty, bool story)
+{
+	bool was = achievementsEnabled();
+	achievementsSetEnabled(false);
+	bool ok = runHowToPlay(top, difficulty, story);
+	achievementsSetEnabled(was);
+	return ok;
+}
+
+static bool runHowToPlay(C3D_RenderTarget* top, int difficulty, bool story)
+{
+	consoleClear();
+	printf("Loading...\n");
+	// (black while it loads: none of its own after a front end's switch, whose last update's frame (black) it drew;
+	// an owed one's (a game loop's switch) is this one)
+	if (frontendTakeSwitch() != 1) {
+		frameBegin2D();
+		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+		C2D_SceneBegin(top);
+		C3D_FrameEnd(0);
+	}
+	Characters chars;
+	void* attackBlob = NULL;
+	AttackList attacks;
+	if (!loadCharacters(&chars) || !loadAttacks(&attackBlob, &attacks)) {
+		free(chars.blob);
+		return aptMainLoop();
+	}
+	gStory = story;
+	for (unsigned i = 0; i < sizeof(gFonts) / sizeof(gFonts[0]); i++)
+		if (gStory || strcmp(kFontNames[i], "NutshellNewsEmboss"))
+			fontLoad(&gFonts[i], kFontNames[i]);
+	audioInit();
+	gPlaySoundHook = playSoundHook;
+	gPlayerSetLoader = dataSet;
+	gAudioHooks = &kAudioHooks;
+	gPlayerPalette = DEFAULT_PALETTE; // (GamePlayerInfo.SelectedPalette: the players' first)
+	gDifficulty = difficulty < 0 ? 0 : difficulty > 2 ? 2 : difficulty;
+	gDisableCameraShake = !frontendShakingEnabled();
+	gCharShakingEnabled = frontendShakingEnabled();
+	gHtpCharacters = &chars;
+	gHtpAttacks = &attacks;
+	gHtpCharCount = 0;
+	gHtpShown[0] = gHtpShown[1] = NULL;
+	gHtpPanelsSerial = 0;
+	Stage* st = &gStages[0];
+	Scene* scene = &gScenes[0];
+	StageCamera* cam = &gCams[0];
+	const char* failed = NULL;
+	bool loaded = false;
+	dataUseVideoMemory(true);
+	dataDecodeBegin(); // (its textures decoded as the next ones are read)
+	void* blob = readLevel(HTP_LEVEL, NULL);
+	if (!blob)
+		failed = HTP_LEVEL;
+	else if (!stageLoad(st, HTP_STAGE))
+		failed = HTP_STAGE;
+	if (!failed) {
+		gRoomsLoaded = 1;
+		gMaps[0] = stageCollisionMap(st);
+		cameraInit(cam, st->path, st->hdr->pathCount, (float)(st->hdr->hmWidth * st->hdr->hmTileSize),
+		           (float)(st->hdr->hmHeight * st->hdr->hmTileSize), 0, 0);
+		cam->x = cam->y = 0; // (its GameCamera2d, where the scene has it)
+		plainCameraInit(&gHtpCamera, (float)(st->hdr->hmWidth * st->hdr->hmTileSize),
+		                (float)(st->hdr->hmHeight * st->hdr->hmTileSize));
+		sceneInit(scene, cam, &gMaps[0], &attacks);
+		scene->difficulty = gDifficulty;
+		scene->story = story;
+		scene->growPool = growPool;
+		scene->growPoolCtx = &gLevel;
+		stageRoomsReset(&gStageRooms);
+		contextFadeReset();
+		HtpHost host = { htpSpawnPlayer, htpDespawnPlayer, scene };
+		howToPlayInit(&gHtp, scene, &host, story);
+		// (its characters: the sequences')
+		const LvlHeader* lh = blob;
+		const LvlHowToPlaySequence* seqs = (const LvlHowToPlaySequence*)((const uint8_t*)blob + lh->howToPlayOffset);
+		for (uint32_t i = 0; i < lh->howToPlayCount; i++)
+			for (int k = 0; k < 2; k++) {
+				const char* name = k ? seqs[i].secondPlayerCharacter : seqs[i].playerCharacter;
+				for (int c = 0; name[0] && !htpChar(name) && c < (int)chars.hdr->count && gHtpCharCount < HTP_MAX_CHARS; c++)
+					if (!strcmp(chars.chars[c].name, name))
+						gHtpChars[gHtpCharCount++] = (HtpChar){ .chr = &chars.chars[c] };
+			}
+		enemyResetWanderSpots();
+		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed, NULL, NULL)) {
+			howToPlaySetGroups(&gLevel.groups);
+			scene->hudTick = htpSceneHudTick;
+			scene->hudTickCtx = &gHtp;
+			scene->hudTickInFreezeFrame = true; // (HowToPlay.IgnoreFreezeFrame)
+			scene->plainCamera = true; // (its GameCamera2d: no camera collisions)
+			// The sounds: its bank and its characters'
+			audioFreeBanks();
+			audioLoadBank(HTP_BANK);
+			for (int i = 0; i < gHtpCharCount; i++) {
+				const char* p = strstr(gHtpChars[i].chr->animSet, "Players/");
+				if (p) {
+					char folder[64];
+					snprintf(folder, sizeof(folder), "%.*s", (int)strcspn(p + 8, "/"), p + 8);
+					audioLoadBank(folder);
+				}
+			}
+			// Each character's player set up once, out of the scene (its sequence brings it in), so everything it
+			// draws loads now, its panel's too
+			const HudEnv hudEnv = { dataSet, sheetSet, fontNamed, preloadAllSheets, gStory };
+			for (int i = 0; i < gHtpCharCount && !failed; i++) {
+				HtpChar* hc = &gHtpChars[i];
+				const AnimSet* set = dataSet(hc->chr->animSet);
+				if (!set) {
+					failed = hc->chr->animSet;
+					break;
+				}
+				playerInit(&hc->p, hc->chr, &chars.hdr->settings, set, &attacks, scene, NULL, NULL);
+				const LvlPlayerClass* cls = levelPlayerClass(&gLevel, hc->chr->name);
+				if (cls)
+					playerSetClass(&hc->p, cls);
+				scene->objectCount--;
+				scene->playerCount--;
+				if (!scene->started)
+					scene->levelCount--;
+				preloadPlayer(&gLevel, scene, &hc->p, set, true); // (the co-op moves' too)
+				hc->panel = hudCreate(&hudEnv);
+				hudPanelStart(hc->panel, &hc->p);
+			}
+			// (the co-op moves' effects, and radical mode's flash in story mode)
+			preloadFX(&gLevel, scene, gSettings.cheerUpFXPath);
+			preloadFX(&gLevel, scene, gSettings.reviveFXPath);
+			if (gStory)
+				preloadAllSheets(dataSet("anim/FX/RadicalMode/RadicalMode.anm"), OBJECT_PALETTE);
+			stageLoadAnimSets(st);
+			// Its HUD's menus (in the linear heap: the video memory left to the game's sheets)
+			dataUseVideoMemory(false);
+			if (!failed && !htpHudLoad(fontNamed, story))
+				failed = "menu/HowToPlayFG.mnu";
+			dataUseVideoMemory(true);
+			if (!failed) {
+				// The context's Init and Reset: the HUD's reset first (the sequences out, in name order), then the
+				// scene's objects'
+				howToPlayReset(&gHtp);
+				sceneReset(scene);
+				htpHudReset(&gHtp);
+				audioResetAll();
+				AudioRandom r = { audioRandInt, audioRandFloat, scene };
+				audioSetRandom(&r);
+				audioPlayMusic("MISC_How_To_Play_Loop", "MISC_How_To_Play_Intro", true, false, 1);
+				animResetLateLoads();
+				loaded = true;
+			}
+		}
+	}
+	if (blob && gLevel.blob != blob)
+		linearFree(blob);
+	dataDecodeEnd();
+	if (!loaded) {
+		consoleClear();
+		printf("\x1b[31mFailed to load %s.\x1b[0m\n", failed ? failed : "the How To Play");
+		printf("Graphics memory free: %.1f MB\nSTART to go on.\n", linearSpaceFree() / 1048576.0f);
+		playlogNote("failed to load %s: graphics memory free %.1f MB", failed ? failed : "the How To Play",
+		            linearSpaceFree() / 1048576.0f);
+	} else {
+		// (its memory in the playtest log only, not on the bottom screen. The playtest log: its start, its memory,
+		// written out behind the black; from here on its late sheets and slow frames)
+		playlogSetContext("HowToPlay");
+		playlogNewStage();
+		playlogNote("start: How To Play (%s), difficulty %d", story ? "story" : "arcade", gDifficulty);
+		playlogMemoryReport();
+		playlogOtherMemory();
+		playlogFlush();
+		// (the bottom screen: its background's picture, grey, the loading line kept till the fade in begins)
+		htpHudBottomPicture();
+		animSetLateLogging(true);
+	}
+	ScreenView view = { 0 };
+	viewUpdate(&view, cam, st, NULL, true);
+	if (loaded) {
+		// ContextManager.DoneLoading: StartContextFadeIn (nothing for it: its music came with Scene2d.Reset) and
+		// RequestFadeIn(0.3), loading (the animations' sounds off) until the fade's in; that update and
+		// _justDoneLoading's next return before its tick
+		frontendFinishSwitch(); // (the main menu's switch to it: its last update's audio tick, its music asked for)
+		contextFadeIn(0.3f);
+		gContextLoading = true;
+		gContextSkips = 2;
+	}
+	gContextSwitching = gContextSwitched = false;
+	float exitFade = -1;
+	bool closing = false;
+	u64 lastFrameEnd = svcGetSystemTick();
+	while (loaded && !(closing = !aptMainLoop())) {
+		hidScanInput();
+		u32 down = hidKeysDown();
+		gHtpHeld = hidKeysHeld();
+		float tickMs = 0; // (this frame's update time, for the playtest log)
+		if (exitFade >= 0) {
+			// (Exit's SwitchToContext: the How To Play no longer ticked, a second's black, the music fading with it;
+			// faded out, the switch: the next context's load, its audio tick and frame that context's)
+			stageContextTick();
+			if (gContextSwitched) {
+				gContextSwitching = gContextSwitched = false;
+				frontendGameSwitched();
+				break;
+			}
+			howToPlayControllersTick(&gHtp, FRAME_TIME); // (PlayerManager.Tick: every update)
+			audioTick(FRAME_TIME);
+		} else {
+			u64 tickStart = svcGetSystemTick();
+			// ContextManager.Tick: the updates that return first (the load's last two, the one after the fade in's
+			// in), else its fade, then the How To Play's tick
+			bool ticked = !stageContextTick(); // (stageContextTick: true when ContextManager returns first)
+			// (the local player's controller: the pages' LB and RB, the 3DS's L and R)
+			gHtp.flipBackPressed = ticked && (down & KEY_L) != 0;
+			gHtp.flipNextPressed = ticked && (down & KEY_R) != 0;
+			if (ticked)
+				sceneTickColorOverlays(scene, FRAME_TIME);
+			if (ticked)
+				sceneTick(scene, FRAME_TIME); // (its HUD's tick in it)
+			if (ticked && !scene->frozeThisFrame) {
+				// (its GameCamera2d's PostTick: following its players (the scene's), its first spending its reset, the
+				// scene then seen on screen)
+				float points[HTP_MAX_CHARS][2];
+				int n = 0;
+				for (int i = 0; i < gHtpCharCount; i++)
+					if (htpInScene(scene, &gHtpChars[i].p) && playerCameraPoint(&gHtpChars[i].p, &points[n][0], &points[n][1]))
+						n++;
+				plainCameraUpdate(&gHtpCamera, points, n, FRAME_TIME);
+				cameraUpdateNoPlayer(cam);
+				cam->x = gHtpCamera.x;
+				cam->y = gHtpCamera.y;
+				stageUpdate(st, FRAME_TIME);
+				sceneTickSpawner(scene, FRAME_TIME);
+			}
+			// (PlayerManager.Tick, after ContextManager's, every update: the scripted controllers' timers run on in the
+			// updates the context skips; then AudioManager.Tick)
+			howToPlayControllersTick(&gHtp, FRAME_TIME);
+			audioTick(FRAME_TIME);
+			if (gHtp.exited) {
+				exitFade = 0;
+				stageSwitchToContext(HTP_EXIT_FADE);
+			}
+			tickMs = (svcGetSystemTick() - tickStart) / (float)CPU_TICKS_PER_MSEC;
+		}
+		htpDraw(top, st, scene, cam, &view, -1); // (Exit's fade: ContextManager's, drawn with it)
+		// (the playtest log: this frame, if it was slow, at its first player)
+		u64 now = svcGetSystemTick();
+		float frameMs = (now - lastFrameEnd) / (float)CPU_TICKS_PER_MSEC;
+		lastFrameEnd = now;
+		const Player* first = scene->playerCount > 0 ? scene->players[0] : NULL;
+		playlogFrame(tickMs, C3D_GetProcessingTime(), C3D_GetDrawingTime(), frameMs, exitFade >= 0 ? "leaving" : "play",
+		             first ? first->c.obj.pos.x : 0, first ? first->c.obj.pos.y : 0);
+	}
+	animSetLateLogging(false);
+	gContextLoading = false; // (the screens after it: not a context)
+	gContextSkips = 0;
+	if (loaded) {
+		playlogNote("left the How To Play");
+		playlogFlush();
+	}
+	if (!loaded) // (on to the character select all the same, once START's pressed)
+		waitForStart();
+	bottomPictureDone();
+	htpHudFree();
+	for (int i = 0; i < gHtpCharCount; i++) {
+		hudDestroy(gHtpChars[i].panel);
+		gHtpChars[i].panel = NULL;
+	}
+	gHtpCharCount = 0;
+	freeRooms();
+	levelFree(&gLevel);
+	freeSets(NULL, 0, NULL);
+	for (unsigned i = 0; i < sizeof(gFonts) / sizeof(gFonts[0]); i++)
+		fontFree(&gFonts[i]);
+	gPlaySoundHook = NULL;
+	gAudioHooks = NULL;
+	audioStopAll();
+	audioExit();
+	free(attackBlob);
+	free(chars.blob);
+	dataUseVideoMemory(false);
+	consoleClear();
+	return !closing;
+}
+
+#include "game_survival.inl"
+
+
+===== SOURCE egr-stage/source/game_survival.inl BYTE 0 =====
+// ---- Survival (GameMode.Survival: SurvivalContext, one dimension's scene at a time) ----
+// (game.c's, included at its end: its loaders, its drawing and its pause menu. tools/scene_test runs the same frames
+// against the real engine: what's here is what it does, plus the loading, the drawing and the menus around it.)
+
+#define SURV_DIFFICULTY 1     // (MainMenu's Survival Start Game: DifficultySetting Normal)
+#define SURV_QUIT_FADE  1.0f  // (ConfirmedReturnToMainMenu: SwitchToContext(main menu, 1 s, black))
+
+static SurvivalInfo         gSurvInfo;
+static Survival             gSurv;
+static SurvivalContextRun   gSurvRun;
+static const Characters*    gSurvChars;
+static const TchrCharacter* gSurvChr;
+static const AttackList*    gSurvAttacks;
+static const AnimSet*       gSurvPlayerSet;
+static bool                 gSurvPlayerAdded; // (the pooled player in the scene: SpawnPlayer to its cleanup)
+static bool                 gSurvCarrying;    // (its PlayerInfo kept from an earlier spawn: HP, lives, score)
+static PlayerCarry          gSurvCarry;
+static bool                 gSurvSeenIntro;   // GameInfo.HasSeenSurvivalIntro (the session's)
+static int                  gSurvCardDimension = -1; // (the last dimension whose card was shown: the endings' picture)
+static bool                 gSurvTracked;     // SurvivalInfo.SetupCrystalTracker: the hero's crystals at its first one
+static uint8_t              gSurvStartCrystals[SAVE_SURVIVAL_DIMENSIONS];
+static float                gSurvForegroundAlpha = 1; // (SetForegroundAlpha's, as the stage draws it; gSurvActive:
+                                                       // a survival dimension is what's drawn, gSurvStage its stage)
+
+// Scene2d.SpawnPlayer: the hero's pooled player (POOLED_<character>_000), set up as the harness does: Init each time,
+// its class, at the run's first spawn the survival power level's bonuses (the hero's crystals), after that the player
+// info it had (its pushback factor as it is: the same pooled object, no Init of it on a respawn)
+static bool survSpawnPlayer(Scene* s, int id, Vec3 pos, bool forced, void* ctx)
+{
+	(void)ctx;
+	if (id != 0 || gSurvPlayerAdded)
+		return false;
+	if (gSurvCarrying && gSurvCarry.keepsPushback)
+		gSurvCarry.pushbackSpeedFactor = gPlayer.c.pbSpeedFactor;
+	playerInit(&gPlayer, gSurvChr, &gSurvChars->hdr->settings, gSurvPlayerSet, gSurvAttacks, s, NULL, NULL);
+	const LvlPlayerClass* cls = levelPlayerClass(&gLevel, gSurvChr->name);
+	if (cls)
+		playerSetClass(&gPlayer, cls);
+	if (!gSurvCarrying)
+		playerSetSurvivalStats(&gPlayer, gSurv.data, saveHeroCrystalTotal(saveGet(), gSurvChr->name), gSurvInfo.kidsMode);
+	else
+		playerApplyCarry(&gPlayer, &gSurvCarry);
+	playerLinkMessages(&gPlayer);
+	playerSpawn(&gPlayer, pos.x, pos.y, pos.z, forced);
+	gPlayer.c.obj.pooled = true;
+	gSurvPlayerAdded = true;
+	gPlayerIn = true;
+	return true;
+}
+
+static void survHudTick(Scene* s, float dt, void* ctx) { (void)s; survivalHudTick(ctx, dt); }
+static void survSwitch(void* ctx, int where, float duration) { (void)ctx; survivalContextSwitch(&gSurvRun, where, duration); }
+static void survPlayMusic(void* ctx, const char* music, const char* intro)
+{
+	(void)ctx;
+	audioPlayMusic(music, intro, true, false, 1);
+}
+// GameInfo.OnGameOver's ApplyArenaEndSurvivalStats (the session's time is counted as it goes: SurvivalContext.Tick)
+static void survOnGameOver(void* ctx) { (void)ctx; }
+
+// GamePlayerInfo.AddSurvivalCrystals (the hero's, in the save: a save requested), its CrystalTracker set up first
+static void survCrystalHook(Player* p, int dimension)
+{
+	(void)p;
+	uint8_t* c = saveHeroCrystals(saveGet(), gSurvChr->name);
+	if (!c || dimension < 0 || dimension >= SAVE_SURVIVAL_DIMENSIONS)
+		return;
+	if (!gSurvTracked) {
+		memcpy(gSurvStartCrystals, c, sizeof(gSurvStartCrystals));
+		gSurvTracked = true;
+	}
+	c[dimension] = c[dimension] < 255 ? (uint8_t)(c[dimension] + 1) : 255;
+#ifdef SURVIVAL_TEST
+	u64 t0 = svcGetSystemTick();
+#endif
+	saveWriteLater();
+#ifdef SURVIVAL_TEST
+	playlogNote("crystal hook: save requested in %.2f ms", (svcGetSystemTick() - t0) / (float)CPU_TICKS_PER_MSEC);
+#endif
+}
+
+// SaveGame.HighestSurvivalLevel = Max(it, level), a save requested (TravelDeeper's)
+static void survSaveHighestLevel(int level)
+{
+	SaveGame* s = saveGet();
+	if (level > s->highestSurvivalLevel) {
+		s->highestSurvivalLevel = level;
+		saveWriteLater();
+	}
+}
+
+// SurvivalManager.SetForegroundAlpha's decorations: the stage's sprites and anims on AboveForeground and the layers in
+// front of it, drawn at the manager's foreground alpha (a level object's own fade keeps its own)
+static void survLinkForeground(Stage* st)
+{
+	int fg = -1;
+	for (int p = 0; p < (int)st->hdr->priorityCount && fg < 0; p++)
+		if (!strcmp(stageString(st, st->priorities[p].name), "AboveForeground"))
+			fg = p;
+	if (fg < 0)
+		return;
+	for (uint32_t i = 0; i < st->hdr->spriteCount; i++)
+		if (st->sprites[i].priority >= fg && !st->spriteAlpha[i])
+			st->spriteAlpha[i] = &gSurvForegroundAlpha;
+	for (uint32_t i = 0; i < st->hdr->animCount; i++)
+		if (st->anims[i].priority >= fg && !st->animAlpha[i])
+			st->animAlpha[i] = &gSurvForegroundAlpha;
+}
+
+// Whether a level BasicAnim's layer is a foreground one (the manager's alpha on it too)
+static bool survForegroundLayer(const Stage* st, const char* layer)
+{
+	if (!layer)
+		return false;
+	int fg = -1, at = -1;
+	for (int p = 0; p < (int)st->hdr->priorityCount; p++) {
+		const char* n = stageString(st, st->priorities[p].name);
+		if (!strcmp(n, "AboveForeground"))
+			fg = p;
+		if (!strcmp(n, layer))
+			at = p;
+	}
+	return fg >= 0 && at >= fg;
+}
+
+// The dimension's name in lower case (its stage's file name)
+static void survLower(const char* name, char* out, size_t size)
+{
+	snprintf(out, size, "%s", name);
+	for (char* q = out; *q; q++)
+		*q = (char)tolower((unsigned char)*q);
+}
+
+// A set's sheets let go of (its own view's: the views of its other rows share them; drawn again, they load again)
+static void survDropSheets(const AnimSet* data)
+{
+	for (int i = 0; data && i < gSheetSetCount; i++) {
+		AnimSet* v = &gSheetSets[i].view;
+		if (gSheetKeys[i].data != data || !gSheetSets[i].ok || v->sharesSheets || !v->sheetState)
+			continue;
+		for (int k = 0; k < v->hdr->sheetCount; k++)
+			if (v->sheetState[k] == 1) {
+				C3D_TexDelete(&((C3D_Tex*)v->sheets)[k]);
+				memset(&((C3D_Tex*)v->sheets)[k], 0, sizeof(C3D_Tex));
+				v->sheetState[k] = 0;
+			}
+	}
+}
+
+// The backgrounds' pictures (their TextureGameObjects: drawn by the stage, not scene objects here): only the arena's
+// background group's are in the scene (StartWave: the groups' members out, the wave's and the background's back in)
+static void survShowBackgroundSprites(const Stage* st)
+{
+	const Survival* sm = &gSurv;
+	const LvlObject* objs = (const LvlObject*)((const uint8_t*)gLevel.blob + gLevel.lh->objectsOffset);
+	for (int pass = 0; pass < 2; pass++) // (every group's off, then the active one's on)
+		for (int g = 0; g < sm->groups->groupCount; g++) {
+			if (pass == 1 && g != sm->activeBackgroundGroup)
+				continue;
+			const LvlGroup* gr = &sm->groups->groups[g];
+			for (int k = 0; k < gr->memberCount; k++) {
+				int idx = sm->groups->members[gr->firstMember + k];
+				if (idx < 0 || (uint32_t)idx >= gLevel.lh->objectCount || objs[idx].kind != LVL_OBJ_OTHER ||
+				    objs[idx].data < 0 || (uint32_t)objs[idx].data >= st->hdr->spriteCount)
+					continue;
+				st->spriteOff[objs[idx].data] = pass == 0;
+			}
+		}
+}
+
+// The arena's sheets (SurvivalManager.StartWave's end, behind the black): the wave's enemies (their equipment) and the
+// background group's pieces loaded; the other waves' enemies and backgrounds let go of (a set this arena uses kept).
+// The dimension's pools' enemies stay loaded (levelLoad's preload).
+#define SURV_ARENA_SETS 96
+#define SURV_LISTED_SETS 128 // (survArenaStarted's lists of different sets)
+
+static bool survSetListed(const AnimSet* const* list, int count, const AnimSet* set)
+{
+	for (int i = 0; i < count; i++)
+		if (list[i] == set)
+			return true;
+	return false;
+}
+
+// (set put on the list if it isn't on it: false if there's no room left for it)
+static bool survListSet(const AnimSet** list, int* count, const AnimSet* set)
+{
+	if (!set || survSetListed(list, *count, set))
+		return true;
+	if (*count >= SURV_LISTED_SETS)
+		return false;
+	list[(*count)++] = set;
+	return true;
+}
+
+static void survArenaStarted(void* ctx)
+{
+	(void)ctx;
+	const Survival* sm = &gSurv;
+	const LvlHeader* lh = gLevel.lh;
+	if (gSurvActive && gSurvStage) // (a dimension's first arena: survLoadDimension, once its stage is linked)
+		survShowBackgroundSprites(gSurvStage);
+	const LvlObject* objs = (const LvlObject*)((const uint8_t*)gLevel.blob + lh->objectsOffset);
+	struct { const AnimSet* set; int row, basic; } need[SURV_ARENA_SETS]; // (basic: a background piece's BasicAnim)
+	int n = 0;
+	// (the wave's members: the dimension's objects marked active)
+	for (int d = 0; d < sm->dimensionObjectCount && n < SURV_ARENA_SETS - 1; d++) {
+		const SceneObject* o = sm->dimensionObjects[d];
+		if (!sm->activeMember[d] || !o || o->kind != OBJ_ENEMY)
+			continue;
+		const Enemy* e = (const Enemy*)o;
+		need[n].set = e->c.anim.set;
+		need[n].basic = -1;
+		need[n++].row = e->data->e.shaderPaletteIndex;
+		if (e->c.hasEquip && e->c.equip.set) {
+			need[n].set = e->c.equip.set;
+			need[n].basic = -1;
+			need[n++].row = OBJECT_PALETTE;
+		}
+	}
+	// (the background group's pieces)
+	int g = sm->activeBackgroundGroup;
+	if (g >= 0 && sm->groups && (uint32_t)g < lh->groupCount) {
+		const LvlGroup* gr = &sm->groups->groups[g];
+		for (int k = 0; k < gr->memberCount && n < SURV_ARENA_SETS; k++) {
+			int idx = sm->groups->members[gr->firstMember + k];
+			if (idx < 0 || (uint32_t)idx >= lh->objectCount || objs[idx].kind != LVL_OBJ_BASICANIM)
+				continue;
+			uint32_t b = (uint32_t)objs[idx].data;
+			if (b < lh->basicAnimCount && gLevel.basicLayers[b] && gLevel.basicAnims[b].anim.set) {
+				need[n].set = gLevel.basicAnims[b].anim.set;
+				need[n].basic = (int)b;
+				need[n++].row = gLevel.basicRows[b];
+			}
+		}
+	}
+	// The other waves' enemies and the other backgrounds: their sheets let go of
+	bool* pooled = calloc(lh->enemyCount ? lh->enemyCount : 1, 1);
+	const LvlPool* pools = (const LvlPool*)((const uint8_t*)gLevel.blob + lh->poolsOffset);
+	for (uint32_t p = 0; pooled && p < lh->poolCount; p++)
+		for (int j = 0; j < pools[p].count; j++)
+			if (objs[pools[p].firstObject + j].kind == LVL_OBJ_ENEMY && (uint32_t)objs[pools[p].firstObject + j].data < lh->enemyCount)
+				pooled[objs[pools[p].firstObject + j].data] = true;
+	// (the sets kept noted once: this arena's, and those of the pools' enemies (anim or equipment); then each other
+	// enemy's set looked at once, in the order the enemies first use them, as dropping a set again does nothing more.
+	// Past the lists' room: every set looked at the long way)
+	const AnimSet* kept[SURV_LISTED_SETS];
+	const AnimSet* seen[SURV_LISTED_SETS];
+	int keptCount = 0, seenCount = 0;
+	bool keptAll = true;
+	for (int j = 0; j < n; j++)
+		keptAll &= survListSet(kept, &keptCount, need[j].set);
+	for (uint32_t q = 0; pooled && q < lh->enemyCount; q++)
+		if (pooled[q]) {
+			const Character* c = &gLevel.enemies[q].c;
+			keptAll &= survListSet(kept, &keptCount, c->anim.set);
+			if (c->hasEquip)
+				keptAll &= survListSet(kept, &keptCount, c->equip.set);
+		}
+	for (uint32_t i = 0; pooled && i < lh->enemyCount; i++) {
+		const Character* c = &gLevel.enemies[i].c;
+		if (pooled[i])
+			continue;
+		const AnimSet* sets[2] = { c->anim.set, c->hasEquip ? c->equip.set : NULL };
+		for (int k = 0; k < 2; k++) {
+			if (!sets[k] || survSetListed(seen, seenCount, sets[k]))
+				continue;
+			survListSet(seen, &seenCount, sets[k]);
+			bool needed = keptAll && survSetListed(kept, keptCount, sets[k]);
+			for (int j = 0; !keptAll && j < n && !needed; j++)
+				needed = need[j].set == sets[k];
+			// (a pool's enemy or a pooled object using the same set: kept)
+			for (uint32_t q = 0; !keptAll && !needed && q < lh->enemyCount; q++)
+				needed = pooled[q] && (gLevel.enemies[q].c.anim.set == sets[k] ||
+				                       (gLevel.enemies[q].c.hasEquip && gLevel.enemies[q].c.equip.set == sets[k]));
+			if (!needed)
+				survDropSheets(sets[k]);
+		}
+	}
+	seenCount = 0; // (each background's set looked at once too)
+	for (uint32_t b = 0; b < lh->basicAnimCount; b++) {
+		const BasicAnim* ba = &gLevel.basicAnims[b];
+		if (!ba->data || !ba->data->isSurvivalBackground || !ba->anim.set || survSetListed(seen, seenCount, ba->anim.set))
+			continue;
+		survListSet(seen, &seenCount, ba->anim.set);
+		bool needed = false;
+		for (int j = 0; j < n && !needed; j++)
+			needed = need[j].set == ba->anim.set;
+		if (!needed)
+			survDropSheets(ba->anim.set);
+	}
+	// (the loads from here decoded beside the reading: data.c)
+	dataDecodeBegin();
+	// The boss transformations (drawn as the player while it has one: PlayerMutation.Render): the player's, or the one it
+	// spawns in with, loaded now whole; the others let go of
+	{
+		int want = gPlayer.mutationLoaded && playerIsMutationApplied(&gPlayer) ? gPlayer.mutation.index : -1;
+		if (gSurvInfo.pendingMutationIndex != 255 && gSurvInfo.pendingMutationIndex >= 0)
+			want = gSurvInfo.pendingMutationIndex;
+		const LvlSurvival* sv = gSurv.data;
+		for (int i = 0; sv && i < sv->mutationCount && i < 3; i++) {
+			const AnimSet* ms = sv->mutations[i].animSet[0] ? dataSet(sv->mutations[i].animSet) : NULL;
+			bool bebop = !strcmp(sv->mutations[i].internalName, "Bebop");
+			const AnimSet* fx = bebop && sv->bebopMutationBlastFXSet[0] ? dataSet(sv->bebopMutationBlastFXSet) : NULL;
+			bool needed = false;
+			for (int j = 0; j < n && !needed; j++) // (an arena's enemy of that set: kept, loaded anyway)
+				needed = need[j].set == ms;
+			// (the level's other users of the set: kept as the level's preload left them. Shredder's is also the
+			// Paradox dimension's cutscene Shredder, whose knockout plays at the final boss's defeat)
+			for (uint32_t b = 0; b < lh->basicAnimCount && !needed; b++)
+				needed = gLevel.basicAnims[b].data && !gLevel.basicAnims[b].data->isSurvivalBackground &&
+				         gLevel.basicAnims[b].anim.set == ms;
+			for (uint32_t q = 0; q < lh->enemyCount && !needed; q++)
+				needed = pooled && pooled[q] && gLevel.enemies[q].c.anim.set == ms;
+			if (i == want) {
+				if (ms)
+					preloadAllSheets(ms, OBJECT_PALETTE);
+				if (fx)
+					preloadAllSheets(fx, OBJECT_PALETTE);
+			} else if (!needed) {
+				survDropSheets(ms);
+			}
+		}
+	}
+	free(pooled);
+	// This arena's: loaded now (the background's pieces as they play; the enemies' whole)
+	for (int j = 0; j < n; j++) {
+		if (need[j].basic < 0) {
+			preloadSheets(need[j].set, need[j].row, NULL, 0);
+			continue;
+		}
+		// (a background piece: the animations it plays, BasicSurvivalBackgroundObject's victory and defeat too)
+		const BasicAnim* ba = &gLevel.basicAnims[need[j].basic];
+		preloadBasicAnim(&gLevel, (uint32_t)need[j].basic);
+		const char* ends[2] = { ba->data->victoryAnimation, ba->data->defeatAnimation };
+		for (int k = 0; k < 2; k++)
+			if (ends[k][0])
+				preloadSheets(need[j].set, need[j].row, &ends[k], 1);
+	}
+	dataDecodeEnd();
+	playlogNote("arena: wave %d, background group %d, %d sets; graphics memory free %.1f MB", sm->currentWave, g, n,
+	            linearSpaceFree() / 1048576.0f);
+#ifdef SURVIVAL_TEST
+	playlogFlush(); // (the self-running test: the log on the SD each arena, to follow the run)
+#endif
+}
+
+// The effects survival's own code spawns from the level's pools (levelLoad's preload is the level's objects' and their
+// attacks'), so none loads mid-play: the mutation's morph (its "Mutation" animation, played on it), the crystal meter's
+// spin trail, the strong winds' and the game over lightmote's trail (particles); the missile attacks modifier's missiles
+// and their impact's debris
+static void survPreloadEffects(Scene* s, const LvlSurvival* sv)
+{
+	preloadAttackProjectile(&gLevel, s, attackAt(s->attacks, sv->missileAttack));
+	// (the boss transformations' sets read now: a mutation's is otherwise read as the player spawns in with it, a hitch
+	// mid-arena)
+	for (int i = 0; i < sv->mutationCount && i < 3; i++)
+		if (sv->mutations[i].animSet[0])
+			dataSet(sv->mutations[i].animSet);
+	if (sv->bebopMutationBlastFXSet[0])
+		dataSet(sv->bebopMutationBlastFXSet);
+	// (the ranks' armor overlays, Enemy.SetRank's: small sets, every one the dimension's enemies can wear, loaded now in
+	// their rows)
+	for (uint32_t i = 0; i < gLevel.lh->enemyCount; i++) {
+		const LvlEnemyFields* f = &gLevel.enemies[i].data->e;
+		if (f->rank2OverlayAnimSet[0])
+			preloadAllSheets(dataSet(f->rank2OverlayAnimSet), f->rank2OverlayShaderPaletteIndex);
+		if (f->rank3OverlayAnimSet[0])
+			preloadAllSheets(dataSet(f->rank3OverlayAnimSet), f->rank3OverlayShaderPaletteIndex);
+	}
+	static const char* const morph[] = { "Mutation" };
+	// (and the Paradox dimension's crystal debris, its pool's particles: the final boss's crystals breaking)
+	int debris = -1;
+	for (int p = 0; p < s->poolCount && debris < 0; p++)
+		if (s->pools[p].key && !strcasecmp(s->pools[p].key, "FX\\DebrisCrystal"))
+			debris = p;
+	const int pools[] = { sv->mutationMorphFXPool, sv->crystalSpinTrailPool, sv->strongWindsFXPool,
+	                      sv->strongWindsIntroFXPool, sv->lightmoteTrailPool, debris };
+	for (unsigned k = 0; k < sizeof(pools) / sizeof(pools[0]); k++) {
+		int pool = pools[k];
+		if (pool < 0 || pool >= s->poolCount || s->pools[pool].count == 0)
+			continue;
+		const SceneObject* o = s->pools[pool].objects[0];
+		if (o->kind == OBJ_FX && k == 0) {
+			preloadSheets(((const FX*)o)->anim.set, FX_PALETTE, morph, 1);
+		} else if (o->kind == OBJ_FX) {
+			preloadFXObjectStart((const FX*)o);
+		} else if (o->kind == OBJ_PARTICLEFX) {
+			const ParticleFX* pfx = (const ParticleFX*)o;
+			for (int i = 0; i < pfx->systemCount; i++) {
+				const LvlParticleProject* pr = pfx->systems[i].project;
+				for (int q = 0; pr && q < pr->particlePatternCount; q++)
+					preloadPatternSheets(&gLevel, pr->firstParticlePattern + q);
+			}
+		}
+	}
+}
+
+// The current dimension's level and stage loaded (the last one's already gone), SurvivalContext.Init and Reset,
+// ContextManager.DoneLoading. False (*failed: what) if it couldn't.
+static bool survLoadDimension(Hud* hud, bool first, const char** failed)
+{
+	const LvlSurvivalDimension* d = &gSurvInfo.dims[gSurvInfo.currentDimension];
+	char levelPath[64], stagePath[96], lower[16];
+	survLower(d->name, lower, sizeof(lower));
+	snprintf(levelPath, sizeof(levelPath), "level/Survival_%s.lvl", d->name);
+	snprintf(stagePath, sizeof(stagePath), "stage/Survival/Dimension_%s_BasePacked.stg", lower);
+	// (the next level's file first: the sets it names kept as the others go)
+	setLevelCopies(levelPath);
+	void* blob = readLevel(levelPath, NULL);
+	freeSets(blob, blob ? gReadLevelSize : 0, gSurvChr->animSet);
+	if (!blob) {
+		*failed = "level/Survival_<dimension>.lvl";
+		return false;
+	}
+	const LvlHeader* lh = blob;
+	const LvlSurvival* sv = lh->survivalOffset ? (const LvlSurvival*)((const uint8_t*)blob + lh->survivalOffset) : NULL;
+	if (!sv) {
+		linearFree(blob);
+		*failed = "the dimension's survival data";
+		return false;
+	}
+	// The sounds first (a bank is one big block), every sound's state fresh
+	audioResetAll();
+	loadLevelBanks(levelPath, gSurvChr->animSet);
+	Stage* st = &gStages[0];
+	Scene* scene = &gScenes[0];
+	StageCamera* cam = &gCams[0];
+	if (!stageLoad(st, stagePath)) {
+		linearFree(blob);
+		*failed = "stage/Survival/Dimension_<dimension>_BasePacked.stg";
+		return false;
+	}
+	gMaps[0] = stageCollisionMap(st);
+	const TstgObject* stored = stageFindObject(st, "BeatEmUpCamera");
+	cameraInit(cam, st->path, st->hdr->pathCount, (float)(st->hdr->hmWidth * st->hdr->hmTileSize),
+	           (float)(st->hdr->hmHeight * st->hdr->hmTileSize), stored ? stored->x : 0, stored ? stored->y : 0);
+	sceneInit(scene, cam, &gMaps[0], gSurvAttacks);
+	scene->difficulty = SURV_DIFFICULTY;
+	scene->story = false;
+	scene->growPool = growPool;
+	scene->growPoolCtx = &gLevel;
+	scene->spawnPlayer = survSpawnPlayer;
+	scene->disableCameraShake = gDisableCameraShake;
+	gRoomsLoaded = 1;
+	AudioRandom r = { audioRandInt, audioRandFloat, scene };
+	audioSetRandom(&r);
+	// GameMode Survival through the scene's setup: the dimension's manager there (LoadDimension's scene)
+	memset(&gSurv, 0, sizeof(gSurv));
+	gSurv.s = scene;
+	gSurv.info = &gSurvInfo;
+	gSurv.data = sv;
+	gSurvival = &gSurv;
+	gMutationSetLoader = dataSet;
+	gEnemyRankOverlayLoader = dataSet; // (Enemy.SetRank's armor overlays)
+	gSurvPlayerAdded = false;
+	gPlayerIn = false;
+	enemyResetWanderSpots();
+	if (!levelLoad(&gLevel, blob, true, gScenes, gSurvAttacks, failed, NULL, NULL)) {
+		if (gLevel.blob != blob)
+			linearFree(blob);
+		gSurvival = NULL;
+		return false;
+	}
+	stageRoomsReset(&gStageRooms);
+	contextFadeReset();
+	// SurvivalContext.Init (the manager: LoadDimension's rest), Reset; ContextManager.DoneLoading
+	SurvivalHost host = { .ctx = NULL, .switchContext = survSwitch, .playMusic = survPlayMusic,
+	                      .onGameOver = survOnGameOver, .arenaStarted = survArenaStarted };
+	survivalInit(&gSurv, &gSurvInfo, scene, sv, &gLevel.groups, &host);
+	gSurv.hud.reviveSet = dataSet("anim/FX/Revive/Revive.anm");
+	survivalReset(&gSurv);
+	scene->hudTick = survHudTick;
+	scene->hudTickCtx = &gSurv;
+	contextFadeOut(0, (const uint8_t[4]){ 0, 0, 0, 255 });
+	gContextFade.requestFadeOut = false;
+	frontendFinishSwitch(); // (the character select's switch to it: its last update's audio tick, after the load)
+	survivalContextDoneLoading(&gSurvRun);
+	// The drawing: the stage's pieces with their objects, the foreground's fade, the portals' icons, the player's
+	// sheets (it isn't in until it's spawned), its HUD's
+	linkStageAnims(&gLevel, st, 0);
+	for (uint32_t b = 0; b < gLevel.lh->basicAnimCount; b++) // (the backgrounds' with their arena: survArenaStarted)
+		if (gLevel.basicLayers[b] && gLevel.basicAnims[b].data && !gLevel.basicAnims[b].data->isSurvivalBackground)
+			preloadBasicAnim(&gLevel, b);
+	survLinkForeground(st);
+	survShowBackgroundSprites(st);
+	gSurvStage = st;
+	const AnimSet* icons[SURV_ICONS_COUNT] = {
+		dataSet("anim/HUD/SurvivalRewards/Crystal/Crystal.anm"), dataSet("anim/HUD/SurvivalRewards/Pizza/Pizza.anm"),
+		dataSet("anim/HUD/SurvivalRewards/Perk/Perk.anm"),
+		dataSet("anim/HUD/SurvivalRewards/Transformation/Transformation.anm"),
+		dataSet("anim/HUD/SurvivalRewards/Extract/Extract.anm") };
+	for (int i = 0; i < SURV_ICONS_COUNT; i++)
+		if (icons[i])
+			preloadAllSheets(icons[i], OBJECT_PALETTE);
+	survivalPortalSetIconSets(icons);
+	survPreloadEffects(scene, sv);
+	// (the portals in each tier's palette: SetTier's rows)
+	for (uint32_t i = 0; i < gLevel.lh->survivalPortalCount; i++)
+		for (int row = 0; row < 4 && gLevel.survivalPortals[i].anim.set; row++)
+			preloadAllSheets(gLevel.survivalPortals[i].anim.set, row);
+	if (first) { // (the player set up once, out of the scene: the HUD's panel reads it until it's spawned)
+		playerInit(&gPlayer, gSurvChr, &gSurvChars->hdr->settings, gSurvPlayerSet, gSurvAttacks, scene, NULL, NULL);
+		scene->objectCount--;
+		scene->playerCount--;
+		if (!scene->started)
+			scene->levelCount--;
+		playerSetSurvivalStats(&gPlayer, sv, saveHeroCrystalTotal(saveGet(), gSurvChr->name), gSurvInfo.kidsMode);
+	}
+	// (its class from this level: the HUD's panel reads the hero's profile (name, panel set) through it before it's
+	// spawned; playerInit's is an empty default, and a carried player's points into the last dimension's level, freed)
+	const LvlPlayerClass* cls = levelPlayerClass(&gLevel, gSurvChr->name);
+	if (cls)
+		playerSetClass(&gPlayer, cls);
+	preloadPlayer(&gLevel, scene, &gPlayer, gSurvPlayerSet, false);
+	stageLoadAnimSets(st);
+	hudStart(hud, scene, &gPlayer); // (each dimension's scene its own MainHUD)
+	hudSurvivalStart(hud, &gSurv);
+	gSurvActive = true;
+	return true;
+}
+
+// GameContextManager.SwitchToContext to a SurvivalContext: the dimension's title card (its SurvivalDimension<name>
+// picture and crystal, "Travelling to...", "Dimension:" and its name). Its pictures are loaded before the dimension's
+// (and go with it), its bottom screen picture held back meanwhile. NULL if the data hasn't it.
+static TitleCard* survCardMake(C3D_RenderTarget* top, const char* dimension)
+{
+	if (!top)
+		return NULL;
+	dataUseVideoMemory(false); // (the card's pictures go when it does)
+	TitleCard* tc = titleCardCreateSurvival(dimension, fontNamed);
+	dataUseVideoMemory(true); // (the dimension's, from here on)
+	titleCardShowOnBottom(tc); // (its grey picture on the bottom screen for the dimension)
+	return tc;
+}
+
+// The dimension loaded, its card played as a stage's is (titleCardIn): faded in from the black over 0.5 s, the title
+// card jingle once it's in, the card kept up for the song's 6 seconds. (The game's survival card has no song timer and
+// no voice line: it shows while the dimension loads and goes as soon as that's done. Here the loading comes first,
+// behind the black and the bottom screen's "Loading...", as for the stages.) ticked: the switch's last update (the
+// load's, the card's first tick) drawn already, black, by the context before.
+static void survCardIn(C3D_RenderTarget* top, TitleCard* tc, bool ticked)
+{
+	if (!tc)
+		return;
+	float fade = TITLE_CARD_FADE, song = TITLE_CARD_SONG;
+	bool fadedIn = false, playedJingle = false;
+	if (ticked) {
+		fade -= FRAME_TIME;
+		titleCardTick(tc, FRAME_TIME);
+	}
+	while (aptMainLoop()) {
+		hidScanInput();
+#ifdef SURVIVAL_TEST
+		testScreen("titlecard");
+#endif
+		if (!fadedIn) {
+			fade -= FRAME_TIME;
+			if (fade <= 0)
+				fadedIn = true;
+		}
+		titleCardTick(tc, FRAME_TIME);
+		if (fadedIn) {
+			if (!playedJingle) {
+				playedJingle = true;
+				audioPlayMusic("MISC_Title_Card", "", false, false, 1);
+			}
+			if (song > 0)
+				song -= FRAME_TIME;
+		}
+		audioTick(FRAME_TIME);
+		titleCardBottomFade(fadedIn ? 1 : 1 - fade / TITLE_CARD_FADE); // (the bottom screen's picture with it)
+		drawTitleCardFrame(top, tc, fadedIn ? 0 : fade / TITLE_CARD_FADE);
+		if (fadedIn && song <= 0)
+			break;
+	}
+}
+
+// The card fades out to black (_titleCardFade.StartFade(0.5)) and goes (titleCardOut's, its screens for the test)
+static void survCardOut(C3D_RenderTarget* top, TitleCard* tc)
+{
+	if (!tc)
+		return;
+	titleCardStartFade(top, tc);
+	for (float t = TITLE_CARD_FADE; t > 0 && aptMainLoop();) {
+		hidScanInput();
+#ifdef SURVIVAL_TEST
+		testScreen("titlecard");
+#endif
+		t -= FRAME_TIME;
+		titleCardTick(tc, FRAME_TIME);
+		audioTick(FRAME_TIME);
+		drawTitleCardFrame(top, tc, 1 - (t > 0 ? t : 0) / TITLE_CARD_FADE);
+	}
+	titleCardDestroy(tc);
+}
+
+// SurvivalManager.LoadDimension (TravelToDimension's context switch): the last dimension's scene gone, the next one's
+// title card made, the dimension loaded (behind the black), the card played and out, then StartContextFadeIn's music.
+// False (*failed: what) if it couldn't load.
+static bool survLoad(C3D_RenderTarget* top, Hud* hud, bool first, bool ticked, const char** failed)
+{
+	const LvlSurvivalDimension* d = &gSurvInfo.dims[gSurvInfo.currentDimension];
+	gSurvCardDimension = gSurvInfo.currentDimension;
+	gSurvActive = false;
+	gSurvival = NULL;
+	freeRooms();
+	if (gLevel.blob)
+		levelFree(&gLevel);
+	// (ContextManager.Loading from the switch on: the animations' sounds off while the dimension loads)
+	gContextLoading = true;
+	TitleCard* card = survCardMake(top, d->name);
+	bool hadCard = card != NULL;
+	dataDecodeBegin(); // (its textures decoded as the next ones are read; all done before the card's in)
+	bool loaded = survLoadDimension(hud, first, failed);
+	dataDecodeEnd();
+	if (!loaded) {
+		titleCardDestroy(card);
+		return false;
+	}
+	survCardIn(top, card, ticked);
+	survCardOut(top, card);
+	// (the preload's sheets that didn't fit beside the card's, loaded now it's gone: behind the black)
+	for (int i = 0; hadCard && i < gSheetSetCount; i++)
+		if (gSheetSets[i].ok)
+			animRetryFailedSheets(&gSheetSets[i].view);
+	// (StartContextFadeIn: SurvivalContext.ContextFadeIn, the dimension's music)
+	audioPlayMusic(d->music, d->musicIntro, true, false, 1);
+	animResetLateLoads();
+	return true;
+}
+
+// What the survival pause menu shows (MainHUD in survival: Quit Run; the session's time)
+// SurvivalContext.Tick after the scene's objects and HUD: the scene's cameras (their shake) and spawner, then the
+// manager and the session's time (in an arena). A frame's; a pause's resume's, held back from the frame that paused.
+static void survAfterSceneTick(Scene* scene)
+{
+	if (!scene->frozeThisFrame) {
+		stageUpdate(&gStages[0], FRAME_TIME);
+		sceneTickSpawner(scene, FRAME_TIME);
+	}
+	survivalTick(&gSurv, FRAME_TIME);
+	// (SurvivalContext.Tick: the session's time, in an arena)
+	if (survivalIsInArena(&gSurv)) {
+		gSurvInfo.sessionTime += FRAME_TIME;
+		if (gSurvInfo.sessionTime > 3599.99f)
+			gSurvInfo.sessionTime = 3599.99f;
+	}
+}
+
+static PauseInfo survPauseInfo(void)
+{
+	PauseInfo info = { gSurvInfo.sessionTime, SURV_DIFFICULTY, false };
+	info.survival = true;
+	return info;
+}
+
+// A frame of the survival context drawn: the stage, its objects (the portals too), the HUD's (the panel, the
+// survival HUD), the pause menu, the fades
+static void survDraw(C3D_RenderTarget* top, Hud* hud, const ScreenView* view, bool paused, float quitFade)
+{
+	Stage* st = &gStages[0];
+	Scene* scene = &gScenes[0];
+	const StageCamera* cam = &gCams[0];
+	animSetSheetEvictor(evictEffectSheet);
+	animNextFrame();
+	gViewX = view->x;
+	gPriorityDY = 2.0f * (float)st->hdr->playfieldH * (float)st->hdr->priorityCount; // (a render priority's step as a Y)
+	gSurvForegroundAlpha = gSurv.foregroundAlpha;
+	int actorCount = sceneActors(scene, gActors, STAGE_MAX_ACTORS);
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	gfxSet3D(false);
+	const uint8_t* bg = st->hdr->bgColor;
+	C2D_TargetClear(top, C2D_Color32(bg[0], bg[1], bg[2], 255));
+	C2D_SceneBegin(top);
+	float drawX = view->x - scene->shakeOffsetX, drawY = view->y - scene->shakeOffsetY;
+	memcpy(st->backgroundColor, scene->backgroundOverlay.output, 4);
+	memcpy(st->foregroundColor, scene->foregroundOverlay.output, 4);
+	stageDraw(st, drawX, drawY, cam->x + CAMERA_FRAME_W / 2.0f, cam->y + CAMERA_FRAME_H / 2.0f, gActors, actorCount);
+	drawSurvivalPortalTexts(scene, drawX, drawY);
+	drawCutsceneOverlays(scene, cam->x, cam->y, drawX, drawY);
+	drawSpeechBubbles(scene, drawX, drawY);
+	// Player.RenderOverlay and the camera's fader (the HUD view), then MainHUD.Render: the objects' RenderHUD (the
+	// warnings, the markers, the camera's fader again: game.c drawObjectHUDs), its RadicalModeHUD's, then its HUD menu
+	if (gSurvPlayerAdded)
+		hudDrawOverlay(hud, scene, &gPlayer, drawX, drawY);
+	drawCameraFader(scene);
+	drawObjectHUDs(scene, drawX, drawY);
+	if (gSurvPlayerAdded)
+		drawRadicalModeHUD(&gPlayer, drawX, drawY, 0.9f);
+	// MainHUD: the survival HUD (its parts kept to the 3DS screen's edges; what's over the arena where the camera's
+	// frame has it), the panel, the boss bars, the RadicalMode group, the balloon title (none here)
+	hudSurvivalDraw(hud, &gSurv, cam->x - view->x, cam->y - view->y);
+	if (!gSurv.hud.hidden) {
+		hudDraw(hud, scene, &gPlayer);
+		if (gSurvPlayerAdded)
+			drawRadicalModeGroup(&gPlayer, drawX, drawY, 0.9f);
+		hudDrawTop(hud);
+	}
+	hudSurvivalDrawCollapse(hud, &gSurv); // (the HUD menu's last: over all of it)
+	if (paused)
+		pauseDraw();
+	if (gContextFade.state != FADER_FADED_IN) {
+		const uint8_t* cc = gContextFade.color;
+		C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(cc[0], cc[1], cc[2], (u8)(contextFadeIntensity() * 255.0f)));
+	}
+	// (GameContextManager.RenderUI: MainHUD.RenderOverFade, the crystal acquired and challenge level increased messages
+	// again over the context's fade, the crystal meter's white one)
+	hudSurvivalDrawOverFade(hud, &gSurv);
+	if (quitFade >= 0)
+		C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(0, 0, 0, (u8)(255 * (quitFade > 1 ? 1 : quitFade))));
+	C3D_FrameEnd(0);
+}
+
+// A cutscene of the run's (SurvivalStoryIntro, SurvivalStoryEnding, SurvivalGameOverEnding: CutsceneContext's), their
+// sounds' bank with it
+static void survCutscene(C3D_RenderTarget* top, const char* name)
+{
+	Ending* e = endingCreate(name);
+	if (!e)
+		return;
+	audioLoadBank("SurvivalCutscenes"); // (tools/pack_story_audio.py's: the three cutscenes' sounds)
+	endingPreload(e);
+	// (the bottom screen: the dimension's card's picture, the run's first's for its intro, its last's for its endings:
+	// the run's dimension is cleared by then (GameInfo.OnGameOver, ReturnHome), so the last card shown's)
+	int dim = gSurvInfo.currentDimension >= 0 ? gSurvInfo.currentDimension : gSurvCardDimension;
+	if (dim >= 0 && dim < gSurvInfo.dimCount)
+		bottomPictureCard(0, gSurvInfo.dims[dim].name);
+	playCutscene(top, e);
+}
+
+// The run's end: the dimension's scene and everything of it gone (before the next context's menus)
+static void survUnload(void)
+{
+	audioStopAll();
+	audioStopMusic(0);
+	gSurvActive = false;
+	gSurvival = NULL;
+	gMutationSetLoader = NULL;
+	gEnemyRankOverlayLoader = NULL;
+	gSurvivalCrystalHook = NULL;
+	gSurvivalSaveHighestLevel = NULL;
+	freeRooms();
+	pauseFree();
+	if (gLevel.blob)
+		levelFree(&gLevel);
+	freeSets(NULL, 0, NULL);
+	audioFreeBanks();
+	survivalPortalSetIconSets((const AnimSet*[SURV_ICONS_COUNT]){ NULL });
+}
+
+bool gameSurvival(C3D_RenderTarget* top, const char* animProject, int palette, GameSurvival* run)
+{
+	run->ended = SURVIVAL_END_QUIT;
+	gStory = false;
+	gPickupStoryFound = NULL;
+	gPickupStoryFind = NULL;
+	// (what the menus kept for an arcade or story game: the story intro's pictures, the menus' songs)
+	endingDestroy(frontendTakeIntro());
+	audioFreePreloadedMusic();
+	consoleClear();
+	Characters chars;
+	void* attackBlob;
+	AttackList attacks;
+	if (!loadCharacters(&chars) || !loadAttacks(&attackBlob, &attacks)) {
+		printf("\x1b[31mCan't read " TMN_DATA_ROOT "characters.bin or attacks.bin.\x1b[0m\nSTART for menu.\n");
+		free(chars.blob);
+		waitForStart();
+		return false;
+	}
+	for (unsigned i = 0; i < sizeof(gFonts) / sizeof(gFonts[0]); i++)
+		if (strcmp(kFontNames[i], "NutshellNewsEmboss"))
+			fontLoad(&gFonts[i], kFontNames[i]);
+	loadButtonGlyphs();
+	loadSpeechBubbles();
+	const HudEnv hudEnv = { dataSet, sheetSet, fontNamed, preloadAllSheets, false, true };
+	Hud* hud = hudCreate(&hudEnv);
+	audioInit();
+	gPlaySoundHook = playSoundHook;
+	gPlayerSetLoader = dataSet;
+	gAudioHooks = &kAudioHooks;
+	// The hero picked (its animation folder), in its palette
+	int character = 0;
+	char folder[40];
+	snprintf(folder, sizeof(folder), "/%s/", animProject ? animProject : "");
+	for (int i = 0; animProject && i < chars.hdr->count; i++)
+		if (strstr(chars.chars[i].animSet, folder))
+			character = i;
+	gSurvChars = &chars;
+	gSurvChr = &chars.chars[character];
+	gSurvAttacks = &attacks;
+	gPlayerPalette = palette > 0 ? palette : DEFAULT_PALETTE;
+	gDifficulty = SURV_DIFFICULTY;
+	gDisableCameraShake = !frontendShakingEnabled();
+	gCharShakingEnabled = frontendShakingEnabled();
+	gSurvCarrying = gSurvPlayerAdded = gSurvTracked = false;
+	gSurvivalCrystalHook = survCrystalHook;
+	gSurvivalSaveHighestLevel = survSaveHighestLevel;
+	if (!strcmp(gSurvChr->name, "Casey")) // (Player.LoadPlayerInfo)
+		achievementUnlock(ACH_BEWARE_LAWBREAKERS);
+
+	// CharacterSelect.StartSurvival: GameInfo.StartSurvival (the run's first dimension, its wave randomizer seeded from
+	// the clock), the story intro the first time this session
+	const char* failed = NULL;
+	bool loaded = false;
+	{
+		// (every dimension's level has the dimension list and settings: the first one's read for them)
+		void* any = readLevel("level/Survival_Paradox.lvl", NULL);
+		const LvlHeader* lh = any;
+		if (any && lh->survivalOffset) {
+			memset(&gSurvInfo, 0, sizeof(gSurvInfo));
+			gSurvCardDimension = -1;
+			survivalInfoStart(&gSurvInfo, (const LvlSurvival*)((const uint8_t*)any + lh->survivalOffset),
+			                  (int)(osGetTime() & 0x7FFFFFFF), -1, run->skipToLevel);
+			loaded = true;
+		}
+		if (any)
+			linearFree(any);
+	}
+	if (!loaded)
+		failed = "level/Survival_Paradox.lvl";
+	else if (!gSurvSeenIntro) {
+		gSurvSeenIntro = true; // (GameInfo.StartSurvival)
+		survCutscene(top, "SurvivalStoryIntro");
+	}
+	dataUseVideoMemory(true);
+	if (loaded) {
+		consoleClear();
+		printf("Loading...\n");
+		// (the switch to it: its last update (the load) drawn already, black, by a front end or the intro cutscene: the
+		// card's first tick that one's; owed: the card's first frame is it; none: black while it loads)
+		int switchFrame = frontendTakeSwitch();
+		if (switchFrame == 1)
+			frontendFinishSwitch();
+		if (switchFrame == 0) {
+			frameBegin2D();
+			C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+			C2D_SceneBegin(top);
+			C3D_FrameEnd(0);
+		}
+		gSurvPlayerSet = dataSet(gSurvChr->animSet);
+		loaded = gSurvPlayerSet && survLoad(top, hud, true, switchFrame == 1, &failed);
+		if (!gSurvPlayerSet)
+			failed = gSurvChr->animSet;
+	}
+	if (loaded) { // (the pause menu's, so pausing loads nothing; in the linear heap)
+		dataUseVideoMemory(false);
+		PauseInfo info = survPauseInfo();
+		pausePreload(fontNamed, &info);
+		dataUseVideoMemory(true);
+		if (!titleCardBottomShown()) { // (the bottom screen's picture stays)
+			consoleClear();
+			dataPrintMemoryFree();
+		}
+		playlogSetContext("Survival");
+		playlogNewStage();
+		playlogNote("start: survival, %s, dimension %s, level %d", gSurvChr->name,
+		            gSurvInfo.dims[gSurvInfo.currentDimension].name, gSurvInfo.level);
+		playlogMemoryReport();
+		playlogOtherMemory();
+		playlogFlush();
+		animSetLateLogging(true);
+		if (!titleCardBottomShown())
+			consoleClear(); // (the bottom screen empty in play, without its picture)
+	} else {
+		consoleClear();
+		printf("\x1b[31mFailed to load %s.\x1b[0m\n", failed ? failed : "survival");
+		printf("Graphics memory free: %.1f MB\nSTART to go on.\n", linearSpaceFree() / 1048576.0f);
+		playlogNote("failed to load %s: graphics memory free %.1f MB", failed ? failed : "survival",
+		            linearSpaceFree() / 1048576.0f);
+	}
+
+	ScreenView view = { 0 };
+	if (loaded)
+		viewUpdate(&view, &gCams[0], &gStages[0], NULL, true);
+	bool paused = false, closing = false;
+	bool survResumePending = false; // (the frame that paused: its scene's PostTick and the rest still to come)
+	float quitFade = -1;
+	bool quitRun = false; // (the pause menu's Quit Run: the main menu's context starts on its title)
+	int leave = -1; // (SURVIVAL_LEAVE_*: where the context's switch went)
+	float oldStickX = 0, oldStickY = 0;
+	int logWriteIn = 0;
+	u64 lastFrameEnd = svcGetSystemTick();
+	while (loaded && leave < 0 && !(closing = !aptMainLoop())) {
+		hidScanInput();
+		testScreen(gSurv.hud.collapseActive ? "collapse" : "survival"); // (the game over's collapse: shots every 10 frames)
+#ifdef SURVIVAL_TEST
+		// (the self-running test: with sdmc:/3ds/TMN3DS/test_gameoverending there, the run left at once the way a game
+		// over after the final boss leaves it: that ending's cutscene, then the results)
+		static int goEnding = -1;
+		if (goEnding < 0) {
+			FILE* t = fopen(TMN_DATA_ROOT "test_gameoverending", "rb");
+			goEnding = t != NULL;
+			if (t)
+				fclose(t);
+		}
+		if (goEnding) {
+			leave = SURVIVAL_LEAVE_GAME_OVER_ENDING;
+			break;
+		}
+#endif
+		u32 down = hidKeysDown(), held = hidKeysHeld();
+		Scene* scene = &gScenes[0];
+		float tickMs = 0;
+		if (quitFade >= 0) {
+			// (the pause menu's Quit Run: SwitchToContext(main menu, 1 s, black, the music fading with it), the run no
+			// longer ticked, the pause menu under the fade; faded out, the switch: the next context's load, its audio
+			// tick and frame that context's)
+			if (survivalContextFrame(&gSurvRun, FRAME_TIME) == SURVIVAL_FRAME_SWITCH) {
+				frontendGameSwitched();
+				pauseClose();
+				paused = false;
+				leave = SURVIVAL_LEAVE_MAIN_MENU;
+				continue;
+			}
+			audioTick(FRAME_TIME);
+		} else if (paused) {
+			if (logWriteIn > 0 && --logWriteIn == 0)
+				playlogFlush();
+			PauseInfo info = survPauseInfo();
+			int r = pauseUpdate(down, &info);
+			hudPausedTick(hud, pauseInPausedState(), FRAME_TIME);
+			gDisableCameraShake = !frontendShakingEnabled();
+			gCharShakingEnabled = frontendShakingEnabled();
+			scene->disableCameraShake = gDisableCameraShake;
+			if (r == PAUSE_RESUME) {
+				pauseClose();
+				paused = false;
+				// (MainHUD's tick unpaused the scene: Scene2d.Tick's PostTick and cameras then, then SurvivalContext's
+				// manager and the session's time, held back from the frame that paused)
+				if (survResumePending) {
+					survResumePending = false;
+					scenePostTick(scene, FRAME_TIME);
+					survAfterSceneTick(scene);
+				}
+			} else if (r == PAUSE_QUIT) { // (ConfirmedReturnToMainMenu: the main menu's context, on its title)
+				quitFade = 0;
+				quitRun = true;
+				survivalContextSwitch(&gSurvRun, SURVIVAL_LEAVE_MAIN_MENU, SURV_QUIT_FADE);
+			}
+			audioTick(FRAME_TIME);
+		} else {
+			// MainHUD.CanMenuPause (not in the survival fades, not in its game over, the level not completed): START
+			// pauses in this frame's HUD tick, after the scene's objects
+			bool pauseRequest = (down & KEY_START) && survivalCanPause(&gSurv);
+			u64 tickStart = svcGetSystemTick();
+			float sx, sy;
+			readStick(&sx, &sy);
+#ifdef SURVIVAL_TEST
+			testBotInput(scene, gSurvPlayerAdded ? &gPlayer : NULL, &held, &down, &sx, &sy);
+#endif
+			PlayerInput in = inputFrom(held, down, sx, sy, &oldStickX, &oldStickY);
+			if (gSurvPlayerAdded)
+				playerSetInput(&gPlayer, &in);
+			// ContextManager.Tick (survivalContextFrame), SurvivalContext.Tick (the scene, then the manager), then
+			// PlayerManager's and GameInfo's (SurvivalInfo.Tick)
+			int fr = survivalContextFrame(&gSurvRun, FRAME_TIME);
+			if (fr == SURVIVAL_FRAME_SWITCH) {
+				if (gSurvRun.next != SURVIVAL_LEAVE_DIMENSION) {
+					// (its last update, the next context's load: its audio tick and frame that one's, once loaded)
+					frontendGameSwitched();
+					leave = gSurvRun.next;
+					continue;
+				}
+				// The context's switch (TravelToDimension): the old one's gone (the player's PlayerInfo kept), the
+				// next dimension's level and stage loaded, its context's Init, Reset, DoneLoading; ContextManager.Tick
+				// goes on with its fade and the new context's tick
+				if (gSurvPlayerAdded) {
+					gSurvCarry = playerSaveCarry(&gPlayer);
+					gSurvCarrying = true;
+					gSurvPlayerAdded = false;
+				}
+				animSetLateLogging(false);
+				playlogNote("dimension %s, level %d", gSurvInfo.dims[gSurvInfo.currentDimension].name, gSurvInfo.level);
+				playlogFlush();
+				consoleClear(); // (the bottom screen: the loading line, as the first dimension's)
+				printf("Loading...\n");
+				if (!survLoad(top, hud, false, false, &failed)) { // (the switch's last update owed: the card's)
+					consoleClear();
+					printf("\x1b[31mFailed to load %s.\x1b[0m\n", failed ? failed : "the dimension");
+					printf("Graphics memory free: %.1f MB\nSTART to go on.\n", linearSpaceFree() / 1048576.0f);
+					playlogNote("failed to load %s: graphics memory free %.1f MB", failed ? failed : "the dimension",
+					            linearSpaceFree() / 1048576.0f);
+					loaded = false;
+					break;
+				}
+				if (!titleCardBottomShown())
+					consoleClear(); // (empty again in play, without its picture)
+				playlogMemoryReport();
+				playlogOtherMemory();
+				playlogFlush();
+				animSetLateLogging(true);
+				scene = &gScenes[0];
+				viewUpdate(&view, &gCams[0], &gStages[0], NULL, true);
+				contextFadeTick(FRAME_TIME);
+				fr = gSurvRun.loadingState != SURV_CONTEXT_FADE_OUT ? SURVIVAL_FRAME_TICK : SURVIVAL_FRAME_FADE_OUT;
+			}
+			bool pausing = false;
+			if (fr == SURVIVAL_FRAME_TICK) {
+				sceneTickColorOverlays(scene, FRAME_TIME);
+				scene->skipPostTick = pauseRequest;
+				sceneTick(scene, FRAME_TIME);
+				scene->skipPostTick = false;
+				pausing = pauseRequest && !scene->frozeThisFrame;
+				// (the player, a pooled object: out of the scene's list once inactive (the arena's cleanup); its
+				// PlayerInfo keeps HP, lives, score for its next spawn)
+				if (gSurvPlayerAdded && gPlayer.c.obj.disposed) {
+					gSurvCarry = playerSaveCarry(&gPlayer);
+					gSurvCarry.keepsPushback = true;
+					gSurvCarrying = true;
+					gSurvPlayerAdded = false;
+					gPlayerIn = false;
+				}
+				if (!pausing) // (paused: the rest at the resume)
+					survAfterSceneTick(scene);
+			}
+			survivalInfoTick(&gSurvInfo, &gSurv, FRAME_TIME);
+#ifdef SURVIVAL_TEST
+			// (the self-running test: the lives topped up until the final boss is beaten, so the bot sees every
+			// dimension; then they run out, for the game over's ending. With sdmc:/3ds/TMN3DS/test_nolives there, never:
+			// a game over in the first arenas)
+			static int noLives = -1;
+			if (noLives < 0) {
+				FILE* t = fopen(TMN_DATA_ROOT "test_nolives", "rb");
+				noLives = t != NULL;
+				if (t)
+					fclose(t);
+			}
+			if (!noLives && gSurvPlayerAdded && !gSurvInfo.hasDefeatedFinalBoss && gPlayer.lifeCount < 3)
+				gPlayer.lifeCount = 9;
+#endif
+			audioTick(FRAME_TIME);
+			viewUpdate(&view, &gCams[0], &gStages[0], gSurvPlayerAdded ? &gPlayer : NULL, false);
+			enemyChromeDomeRender(scene);
+			playerMutationRender(scene);
+			if (fr == SURVIVAL_FRAME_TICK && !scene->frozeThisFrame) { // (MainHUD.Tick: not in a freeze frame)
+				hudButtonsPressed(hud, (down & KEY_A) != 0, (down & KEY_X) != 0, (down & KEY_L) != 0);
+				hudTick(hud, scene, &gPlayer, &gCams[0], false, FRAME_TIME);
+			}
+			hudSurvivalTick(hud, &gSurv, FRAME_TIME);
+			if (pausing) { // (MainHUD.Paused: the pause menu)
+				PauseInfo info = survPauseInfo();
+				bool logging = animSetLateLogging(false);
+				const char* last;
+				int late = animLateLoads(&last);
+				char saved[96];
+				snprintf(saved, sizeof(saved), "%s", last);
+				paused = pauseOpen(fontNamed, &info);
+				animSetLateLoads(late, saved);
+				animSetLateLogging(logging);
+				logWriteIn = PAUSE_LOG_WRITE_FRAMES;
+				survResumePending = paused;
+			}
+			tickMs = (svcGetSystemTick() - tickStart) / (float)CPU_TICKS_PER_MSEC;
+		}
+		survDraw(top, hud, &view, paused, -1); // (Quit Run's fade: ContextManager's, drawn with it)
+		u64 now = svcGetSystemTick();
+		float frameMs = (now - lastFrameEnd) / (float)CPU_TICKS_PER_MSEC;
+		lastFrameEnd = now;
+		playlogFrame(tickMs, C3D_GetProcessingTime(), C3D_GetDrawingTime(), frameMs,
+		             paused ? "paused" : quitFade >= 0 ? "quitting" : "play", gPlayer.c.obj.pos.x, gPlayer.c.obj.pos.y);
+	}
+	animSetLateLogging(false);
+	if (paused)
+		pauseClose();
+	playlogNote("left survival (%d)", leave);
+	playlogFlush();
+	// The run's results (its score and time, the hero's crystals then and now), before everything of it goes
+	SurvivalResults results = { 0 };
+	snprintf(results.character, sizeof(results.character), "%s", gSurvChr->name);
+	snprintf(results.animProject, sizeof(results.animProject), "%s", animProject ? animProject : "");
+	results.palette = gPlayerPalette;
+	results.score = gPlayer.score;
+	results.time = gSurvInfo.sessionTime;
+	results.level = gSurvInfo.level;
+	results.success = gSurvInfo.success;
+	const uint8_t* now = saveHeroCrystals(saveGet(), gSurvChr->name);
+	for (int i = 0; i < SAVE_SURVIVAL_DIMENSIONS; i++) {
+		results.crystals[i] = now ? now[i] : 0;
+		results.startingCrystals[i] = gSurvTracked ? gSurvStartCrystals[i] : results.crystals[i];
+	}
+	bool success = gSurvInfo.success;
+	survUnload();
+	saveAchievements();
+	saveWrite();
+	for (unsigned i = 0; i < sizeof(gFonts) / sizeof(gFonts[0]); i++)
+		fontFree(&gFonts[i]);
+	hudDestroy(hud);
+	freeButtonGlyphs();
+	freeSpeechBubbles();
+	if (!loaded && !closing)
+		waitForStart();
+	gContextLoading = false; // (the screens after it: not this context's)
+	// Where the run went: ReturnHome's story ending, or the game over's ending after the final boss, then the results
+	// (SurvivalResultsMenu: Try Again, the character select; Abandon, the main menu); the pause menu's Quit Run, the
+	// main menu
+	if (!closing && (leave == SURVIVAL_LEAVE_RESULTS || leave == SURVIVAL_LEAVE_GAME_OVER_ENDING)) {
+		if (leave == SURVIVAL_LEAVE_GAME_OVER_ENDING)
+			survCutscene(top, "SurvivalGameOverEnding");
+		else if (success)
+			survCutscene(top, "SurvivalStoryEnding");
+		int r = frontendSurvivalResults(top, &results);
+		run->ended = r == 0 ? SURVIVAL_END_TRY_AGAIN : r == 1 ? SURVIVAL_END_MAIN_MENU : SURVIVAL_END_QUIT;
+		closing = r < 0;
+	} else if (!closing) {
+		run->ended = quitRun ? SURVIVAL_END_TITLE : SURVIVAL_END_MAIN_MENU;
+	}
+	gPlaySoundHook = NULL;
+	gAudioHooks = NULL;
+	audioStopAll();
+	audioExit();
+	free(attackBlob);
+	free(chars.blob);
+	gSurvChars = NULL;
+	gSurvChr = NULL;
+	dataUseVideoMemory(false);
+	consoleClear();
+	return !closing;
+}
+
+
+===== SOURCE egr-stage/source/hud.c BYTE 0 =====
+#include "hud.h"
+
+#include <3ds.h>
+#include <citro2d.h>
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "anim.h"
+#include "data.h"
+#include "enemy.h"
+#include "minigame.h"
+#include "player.h"
+#include "settings.h"
+#include "survival.h"
+#include <tmnx-pad-state.h>
+
+#define HUD_W     480 // (the game's screen)
+#define HUD_H     270
+#define SCREEN_W  400
+#define SCREEN_H  240
+#define MAX_CTL   128 // (the HUD menu: survival's groups too)
+#define MAX_GAUGE 16
+#define DEPTH     0.9f
+#define PLAYER_PALETTE 1 // (GamePlayerInfo.SelectedPalette: the first, classic one)
+
+// ---- Colors (u32 as C2D_Color32 packs them: r, g, b, a from the low byte) ----
+
+static int cr(u32 c) { return (int)(c & 0xFF); }
+static int cg(u32 c) { return (int)((c >> 8) & 0xFF); }
+static int cb(u32 c) { return (int)((c >> 16) & 0xFF); }
+static int ca(u32 c) { return (int)(c >> 24); }
+static int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+static u32 rgba(int r, int g, int b, int a)
+{
+	return (u32)clamp255(r) | (u32)clamp255(g) << 8 | (u32)clamp255(b) << 16 | (u32)clamp255(a) << 24;
+}
+static const u32 kWhite = 0xFFFFFFFF, kBlack = 0xFF000000, kTransparent = 0;
+
+// new Color(float...): each channel rounded to its byte
+static int byteOf(float v) { return clamp255((int)roundf(v * 255.0f)); }
+
+// Color.Lerp (ParisMath: each channel's int value lerped)
+static u32 colorLerp(u32 a, u32 b, float t)
+{
+	return (u32)byteOf(((float)cr(b) - (float)cr(a)) * t / 255.0f + (float)cr(a) / 255.0f) |
+	       (u32)byteOf(((float)cg(b) - (float)cg(a)) * t / 255.0f + (float)cg(a) / 255.0f) << 8 |
+	       (u32)byteOf(((float)cb(b) - (float)cb(a)) * t / 255.0f + (float)cb(a) / 255.0f) << 16 |
+	       (u32)byteOf(((float)ca(b) - (float)ca(a)) * t / 255.0f + (float)ca(a) / 255.0f) << 24;
+}
+
+// Color.WithAlpha(float): the alpha as a 0-1 float (so any value from 1 up is opaque)
+static u32 withAlpha(u32 c, float v) { return (c & 0x00FFFFFF) | (u32)byteOf(v < 0 ? 0 : v > 1 ? 1 : v) << 24; }
+
+// ColorHelper.AddRGB
+static u32 addRGB(u32 d, u32 s) { return rgba(cr(d) + cr(s), cg(d) + cg(s), cb(d) + cb(s), ca(d)); }
+
+// ColorHelper.AlphaBlendPreserve
+static u32 alphaBlendPreserve(u32 d, u32 s, int opacity)
+{
+	opacity = ca(s) * (opacity < 255 ? opacity : 255) / 255;
+	if (opacity > 255)
+		opacity = 255;
+	return rgba(opacity * (cr(s) - cr(d)) / 255 + cr(d), opacity * (cg(s) - cg(d)) / 255 + cg(d),
+	            opacity * (cb(s) - cb(d)) / 255 + cb(d), ca(d));
+}
+
+// ColorHelper.FromHSV / ToHSV (integers, as the game's)
+static u32 fromHSV(int h, int s, int v, int a)
+{
+	h = (h + 360) % 360;
+	s = clamp255(s);
+	v = clamp255(v);
+	a = clamp255(a);
+	int n = h / 60;
+	int f = (h << 8) / 60 - (n << 8);
+	int p = v * (255 - s) >> 8;
+	int q = v * (255 - (s * f >> 8)) >> 8;
+	int t = v * (255 - (s * (255 - f) >> 8)) >> 8;
+	switch (n) {
+	case 0: return rgba(v, t, p, a);
+	case 1: return rgba(q, v, p, a);
+	case 2: return rgba(p, v, t, a);
+	case 3: return rgba(p, q, v, a);
+	case 4: return rgba(t, p, v, a);
+	case 5: return rgba(v, p, q, a);
+	default: return kBlack;
+	}
+}
+
+static void toHSV(u32 c, int* h, int* s, int* v)
+{
+	int r = cr(c), g = cg(c), b = cb(c);
+	int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+	int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+	int d = mx - mn;
+	*h = 0;
+	if (d > 0) {
+		if (r == mx)
+			*h = (360 + 60 * (g - b) / d) % 360;
+		else if (g == mx)
+			*h = (120 + 60 * (b - r) / d) % 360;
+		else
+			*h = (240 + 60 * (r - g) / d) % 360;
+	}
+	*s = mx > 0 ? d * 255 / mx : 0;
+	*v = mx;
+}
+
+static u32 settingColor(const uint8_t c[4]) { return rgba(c[0], c[1], c[2], c[3]); }
+
+// ---- Controls ----
+
+typedef struct {
+	bool           visible;
+	float          x, y;          // Position2D
+	float          rende

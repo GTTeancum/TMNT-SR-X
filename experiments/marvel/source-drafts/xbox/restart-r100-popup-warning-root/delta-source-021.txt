@@ -1,0 +1,3982 @@
+
+
+===== SOURCE egr-stage/source/game.c BYTE 38828 =====
+preActiveVerticalUpAnimation, d->preActiveVerticalDownAnimation,
+						d->preActiveDiagonalUpAnimation, d->preActiveDiagonalDownAnimation, d->deathAnimation,
+						d->deathGroundAnimation, d->postDeathAnimation, d->idleAnimation, d->warningAnimation,
+						animString(pr->c.anim.set, pr->c.anim.set->anims[0].name),
+						d->hasShadow ? d->shadowOverrideAnimation : NULL, // (its shadow's own animation)
+					};
+					const char* named[18];
+					int n = 0;
+					for (int q = 0; q < 17; q++)
+						if (names[q] && names[q][0])
+							named[n++] = names[q];
+					preloadSheets(pr->c.anim.set, OBJECT_PALETTE, named, n);
+				} else {
+					preloadSheets(pr->c.anim.set, OBJECT_PALETTE, NULL, 0);
+				}
+				// (and its death effects: Rocksteady's grenades' explosion)
+				if (pr->data->deathParticleFXPath[0])
+					preloadFXStart(L, s, pr->data->deathParticleFXPath);
+				if (pr->data->postDeathParticleFXPath[0])
+					preloadFXStart(L, s, pr->data->postDeathParticleFXPath);
+				// (and its trail's particles)
+				if (pr->hasTrail) {
+					const LvlParticleProject* tp = pr->trail.systems[0].project;
+					for (int q = 0; q < tp->particlePatternCount; q++)
+						preloadPatternSheets(L, tp->firstParticlePattern + q);
+				}
+			}
+		}
+		a = a->projectileAttack >= 0 ? attackAt(s->attacks, a->projectileAttack) : NULL;
+	}
+}
+
+// A stage decoration's (BasicAnimatedGameObject's) sheets: those of the animations it plays (fx.c basicAnim*: its
+// current one, its trigger one; the first for a name its set doesn't have) and any a cutscene plays on it
+// (PlayAnimationCutsceneAction on a cast that is it). Not all of its set: Stage 15's explosion cluster is one
+// animation of a 7 MB set.
+static void preloadBasicAnim(const Level* L, uint32_t b)
+{
+	const BasicAnim* ba = &L->basicAnims[b];
+	AnimSet* v = (AnimSet*)sheetSet(ba->anim.set, L->basicRows[b]);
+	if (!v || !ba->data)
+		return;
+	const char* names[2] = { ba->data->currentAnimation, ba->data->triggerAnimation };
+	for (int i = 0; i < 2; i++) {
+		int a = names[i][0] ? animFind(v, names[i]) : -1;
+		if (a >= 0 || i == 0)
+			animLoadAnimSheets(v, a >= 0 ? a : 0);
+	}
+	for (uint32_t i = 0; i < L->lh->cutscenePlayerCount; i++) {
+		const CutscenePlayer* cp = &L->cutscenePlayers[i];
+		if (!cp->data || !cp->cs || !cp->casts)
+			continue;
+		for (int k = 0; k < cp->cs->actionCount; k++) {
+			const LvlCutsceneAction* act = &cp->actionData[k];
+			if (act->kind != CS_PLAY_ANIMATION || act->cast < 0 || act->cast >= cp->cs->castCount ||
+			    cp->casts[act->cast].obj != &ba->obj || !act->anim[0])
+				continue;
+			int a = animFind(v, act->anim);
+			animLoadAnimSheets(v, a >= 0 ? a : 0);
+		}
+	}
+}
+
+// ...and those of every effect an animation set's "SpawnFX:" events spawn.
+static void preloadAnimEventFX(const Level* L, Scene* s, const AnimSet* set)
+{
+	if (!set)
+		return;
+	for (uint32_t i = 0; i < set->hdr->msgCount; i++) {
+		if (set->msgs[i].kind != TANM_MSG_EVENT)
+			continue;
+		const char* ev = animString(set, set->msgs[i].data);
+		if (strncmp(ev, "SpawnFX:", 8) != 0)
+			continue;
+		char path[80];
+		const char* end = strchr(ev + 8, ':');
+		snprintf(path, sizeof(path), "FX\\%.*s", end ? (int)(end - (ev + 8)) : (int)strlen(ev + 8), ev + 8);
+		// (SpawnFX:Name:Animation: the effect plays that animation, its sheets all it needs)
+		char anim[48] = "";
+		if (end) {
+			const char* aend = strchr(end + 1, ':');
+			snprintf(anim, sizeof(anim), "%.*s", aend ? (int)(aend - (end + 1)) : (int)strlen(end + 1), end + 1);
+		}
+		const char* anims[] = { anim };
+		if (anim[0])
+			preloadFXAnims(L, s, path, anims, 1);
+		else
+			preloadFXStart(L, s, path);
+	}
+}
+
+// The level file's settings and classes; with `objects`, also its objects, joining the scene in the game's
+// order, and its pools. Returns false (with the path that failed) when an animation set can't be read.
+static bool levelLoadWithSettings(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed,
+                      const GameRunProductLevelHooks* lifecycle, void* productCtx,
+                      const LvlSettings* productSettings)
+{
+	const bool productActors = lifecycle && lifecycle->admit_camera_actor;
+	bool productCameraSeen = false;
+    /* Product settings are supplied only by the verified original
+     * source owner. Stock and product file versions cannot alias. */
+    const LvlHeader* h=blob;
+    if (!h || h->magic!=LVL_MAGIC ||
+        (productActors ? (h->version!=LVL_VERSION_MARVEL || h->settingsOffset ||
+            h->playerClassCount || !productSettings) :
+            (h->version!=LVL_VERSION || productSettings))) {
+        *failed="(unqualified native Level/settings version)";
+        return false;
+    }
+	if (productActors && !objects) {
+		*failed = "(product requires actual Level objects)";
+		return false;
+	}
+	stageSetAnimSetLender(lendStageSet);
+	Scene* s = &scenes[0];
+	memset(L, 0, sizeof(*L));
+	L->blob = blob;
+	const uint8_t* lvl = blob;
+	const LvlHeader* lh = L->lh = blob;
+	if (productActors && lh->roomCount != 1) {
+		*failed = "(product lifecycle requires genuine sole room)";
+		return false;
+	}
+    if (productActors) {
+        L->classes=NULL; /* actual character classes belong to global source owner */
+        gSettings=*productSettings; /* qualified common projection, NEVER file offset */
+    } else {
+	    L->classes = (const LvlPlayerClass*)(lvl + lh->playerClassesOffset);
+	    gSettings = *(const LvlSettings*)(lvl + lh->settingsOffset);
+    }
+	if (!productActors)
+		flashBuildSettingsAnims();
+	if (!objects)
+		return true;
+
+	const LvlObject* objs = (const LvlObject*)(lvl + lh->objectsOffset);
+	const LvlEnemy* enemies = (const LvlEnemy*)(lvl + lh->enemiesOffset);
+	const LvlCamBlock* blocks = (const LvlCamBlock*)(lvl + lh->camBlocksOffset);
+	const LvlWave* waves = (const LvlWave*)(lvl + lh->wavesOffset);
+	const LvlWave* endBlocks = (const LvlWave*)(lvl + lh->endBlocksOffset);
+	const LvlSpawner* spawnerData = (const LvlSpawner*)(lvl + lh->spawnersOffset);
+	const LvlPool* poolData = (const LvlPool*)(lvl + lh->poolsOffset);
+	const LvlProjectile* projData = (const LvlProjectile*)(lvl + lh->projectilesOffset);
+	const LvlBreakable* brkData = (const LvlBreakable*)(lvl + lh->breakablesOffset);
+	const LvlEquipPair* equipPairs = (const LvlEquipPair*)(lvl + lh->equipPairsOffset);
+	const LvlTrigger3D* trigData = (const LvlTrigger3D*)(lvl + lh->trigger3DsOffset);
+	const LvlFX* fxData = (const LvlFX*)(lvl + lh->fxOffset);
+	const LvlParticleFX* pfxData = (const LvlParticleFX*)(lvl + lh->particleFXOffset);
+	const LvlBasicAnim* basicData = (const LvlBasicAnim*)(lvl + lh->basicAnimsOffset);
+	enemySetBossGroups(&L->groups);
+	if (!productActors) {
+	enemySetDizzySet(dataSet("anim/FX/Dizzy/Dizzy.anm"));
+	enemySetWarningSet(gWarningData = dataSet("anim/HUD/Warning/Warning.anm"));
+	hazardSetWarningSet(gWarningData);
+	projectileSetWarningSet(gWarningData);
+	// (ShadowRenderer's blob and reticle sprites, LoadAnimationData's: the hover board stage's reticles, the moving
+	// turrets' blobs; small, loaded with every level)
+	gReticleData = dataSet("anim/FX/FlyingPosition/FlyingPosition.anm");
+	gBlobData = dataSet("anim/FX/Proto_shadow/Proto_shadow.anm");
+	if (gReticleData)
+		preloadAllSheets(gReticleData, FX_PALETTE);
+	if (gBlobData)
+		preloadAllSheets(gBlobData, FX_PALETTE);
+	} else {
+		/* Do not retain legacy effect/shadow data from an old scene. */
+		gWarningData = gReticleData = gBlobData = NULL;
+		enemySetDizzySet(NULL);
+		enemySetWarningSet(NULL);
+		hazardSetWarningSet(NULL);
+		projectileSetWarningSet(NULL);
+	}
+	L->groups = (LevelGroups){ (const LvlGroup*)(lvl + lh->groupsOffset), (const int32_t*)(lvl + lh->groupMembersOffset),
+	                           (int)lh->groupCount };
+	if (productActors && !lifecycle->prepare_product_resources(productCtx,L,s)) {
+		*failed = "(unqualified original product resources)";
+		return false;
+	}
+	int nall = (int)lh->objectCount, nobj = 0; // all objects (pooled ones last); the scene's own
+	while (nobj < nall && !(objs[nobj].flags & LVL_OBJ_POOLED))
+		nobj++;
+	// (each room's objects one after another; one room: all of them)
+	const LvlRoom* rooms = (const LvlRoom*)(lvl + lh->roomsOffset);
+	L->roomCount = lh->roomCount ? (int)lh->roomCount : 1;
+	if (L->roomCount > LEVEL_MAX_ROOMS) {
+		*failed = "(too many rooms)";
+		return false;
+	}
+	for (int rm = 0; rm < L->roomCount; rm++) {
+		L->roomFirst[rm] = lh->roomCount ? rooms[rm].firstObject : 0;
+		L->roomObjects[rm] = lh->roomCount ? rooms[rm].objectCount : nobj;
+	}
+	// (a survival dimension's thousand-odd enemies and projectiles, every wave's: ~6 MB, more than the Old 3DS's 12 MB
+	// heap has room for beside the rest; in the linear heap, which the arenas' sheet loading leaves room in)
+	L->linearObjects = lh->survivalOffset != 0;
+	L->enemies = L->linearObjects ? linearCalloc(lh->enemyCount ? lh->enemyCount : 1, sizeof(Enemy))
+	                              : sceneObjectsAlloc(lh->enemyCount ? lh->enemyCount : 1, sizeof(Enemy));
+	L->projectiles = L->linearObjects ? linearCalloc(lh->projectileCount ? lh->projectileCount : 1, sizeof(Projectile))
+	                                  : sceneObjectsAlloc(lh->projectileCount ? lh->projectileCount : 1, sizeof(Projectile));
+	L->breakables = sceneObjectsAlloc(lh->breakableCount ? lh->breakableCount : 1, sizeof(Breakable));
+	L->spawners = calloc(lh->spawnerCount ? lh->spawnerCount : 1, sizeof(AnimatedSpawner));
+	L->blocks = calloc(lh->camBlockCount ? lh->camBlockCount : 1, sizeof(CamBlock));
+	L->proxies = calloc(nobj ? nobj : 1, sizeof(WaveProxy));
+	L->bumpers = calloc(nobj ? nobj : 1, sizeof(Bumper));
+	L->triggers = calloc(lh->trigger3DCount ? lh->trigger3DCount : 1, sizeof(Trigger3D));
+	L->fxs = calloc(lh->fxCount ? lh->fxCount : 1, sizeof(FX));
+	L->particleFXs = calloc(lh->particleFXCount ? lh->particleFXCount : 1, sizeof(ParticleFX));
+	L->basicAnims = calloc(lh->basicAnimCount ? lh->basicAnimCount : 1, sizeof(BasicAnim));
+	L->textures = calloc(lh->textureCount ? lh->textureCount : 1, sizeof(TextureObject));
+	L->pickups = calloc(lh->pickupCount ? lh->pickupCount : 1, sizeof(Pickup));
+	L->survivalPortals = calloc(lh->survivalPortalCount ? lh->survivalPortalCount : 1, sizeof(SurvivalPortal));
+	int balloonCoordCount = 0;
+	for (uint32_t i = 0; i < lh->objectCount; i++)
+		balloonCoordCount += objs[i].kind == LVL_OBJ_BALLOON_COORDINATOR;
+	L->balloonCoords = calloc(balloonCoordCount ? balloonCoordCount : 1, sizeof(BalloonCoordinator));
+	balloonCoordCount = 0;
+	L->traps = calloc(lh->exoticCount ? lh->exoticCount : 1, sizeof(LeatherheadTrap));
+	L->coasters = sceneObjectsAlloc(lh->exoticCount ? lh->exoticCount : 1, sizeof(FrogCoaster));
+	L->portals = calloc(lh->exoticCount ? lh->exoticCount : 1, sizeof(VacuumPortal));
+	L->factories = calloc(lh->exoticCount ? lh->exoticCount : 1, sizeof(MouserFactory));
+	L->fireLinks = calloc(lh->exoticCount ? lh->exoticCount : 1, sizeof(FireLinkParticle));
+	L->coordinators = calloc(lh->spawnCoordinatorCount ? lh->spawnCoordinatorCount : 1, sizeof(SpawnCoordinator));
+	L->hazards = sceneObjectsAlloc(lh->hazardCount ? lh->hazardCount : 1, sizeof(Hazard));
+	L->staticHazards = sceneObjectsAlloc(lh->staticHazardCount ? lh->staticHazardCount : 1, sizeof(StaticHazard));
+	L->baxterLasers = calloc(lh->staticHazardCount ? lh->staticHazardCount : 1, sizeof(BaxterLaser*));
+	L->staticHazardCount = lh->staticHazardCount;
+	L->autoScrolls = calloc(lh->autoScrollCount ? lh->autoScrollCount : 1, sizeof(AutoScroll));
+	L->sequencers = calloc(lh->sequencerCount ? lh->sequencerCount : 1, sizeof(Sequencer));
+	L->arrangements = calloc(lh->arrangementCount ? lh->arrangementCount : 1, sizeof(Arrangement));
+	L->vehicleSpawners = calloc(lh->vehicleSpawnerCount ? lh->vehicleSpawnerCount : 1, sizeof(VehicleSpawner));
+	L->basicLayers = calloc(lh->basicAnimCount ? lh->basicAnimCount : 1, sizeof(const char*));
+	// (the FX's render priorities, each name one pointer: the stage keeps the layers it looked up by pointer)
+	L->fxLayers = calloc(lh->fxCount ? lh->fxCount : 1, sizeof(const char*));
+	{
+		const char* names[8];
+		int nameCount = 0;
+		for (uint32_t i = 0; L->fxLayers && i < lh->fxCount; i++) {
+			const char* p = fxData[i].renderPriority;
+			if (!p[0])
+				continue;
+			int k = 0;
+			while (k < nameCount && strcmp(names[k], p) != 0)
+				k++;
+			if (k == nameCount && nameCount < 8)
+				names[nameCount++] = p;
+			L->fxLayers[i] = k < nameCount ? names[k] : p;
+		}
+	}
+	L->basicRows = calloc(lh->basicAnimCount ? lh->basicAnimCount : 1, sizeof(int));
+	L->basicVariants = calloc(lh->basicAnimCount ? lh->basicAnimCount : 1, 1);
+	L->cutscenePlayers = calloc(lh->cutscenePlayerCount ? lh->cutscenePlayerCount : 1, sizeof(CutscenePlayer));
+	L->cutsceneLib = (CutsceneLibrary){
+		(const LvlCutscene*)(lvl + lh->cutscenesOffset), (const LvlCutsceneCast*)(lvl + lh->cutsceneCastsOffset),
+		(const LvlCutsceneAction*)(lvl + lh->cutsceneActionsOffset),
+		(const LvlCutsceneVO*)(lvl + lh->cutsceneVOsOffset),
+	};
+	L->patternSets = calloc(lh->particlePatternCount ? lh->particlePatternCount : 1, sizeof(AnimSet*));
+	if (!L->autoScrolls || !L->sequencers || !L->arrangements || !L->vehicleSpawners) {
+		*failed = "(out of memory)";
+		return false;
+	}
+	// The boards (VehicleSpawner.Init and the riding enemies' classes load them)
+	if (lh->vehicleSpawnerCount > 0) {
+		vehicleSetAnimSet(VEHICLE_CHEAPSKATE_FOOT, dataSet("anim/Objects/FootBoard/FootBoard.anm"));
+		vehicleSetAnimSet(VEHICLE_CHEAPSKATE_PLAYER, dataSet("anim/Objects/Cheapskate/Cheapskate.anm"));
+		vehicleSetAnimSet(VEHICLE_HOVER_CHEAPSKATE_FOOT, dataSet("anim/Objects/FootBoard_Flying/FootBoard_Flying.anm"));
+		vehicleSetAnimSet(VEHICLE_HOVER_CHEAPSKATE_PLAYER, dataSet("anim/Objects/CheapskateFlying/CheapskateFlying.anm"));
+	} else {
+		for (int k = VEHICLE_CHEAPSKATE_FOOT; k <= VEHICLE_HOVER_CHEAPSKATE_PLAYER; k++)
+			vehicleSetAnimSet(k, NULL);
+	}
+	if (!L->fxs || !L->particleFXs || !L->basicAnims || !L->textures || !L->pickups || !L->coordinators || !L->hazards || !L->staticHazards || !L->patternSets || !L->triggers || !L->enemies || !L->projectiles || !L->breakables || !L->spawners || !L->blocks || !L->proxies || !L->bumpers) {
+		*failed = "(out of memory)";
+		return false;
+	}
+	// The particle systems' data, with each pattern's animation set.
+	L->particles = (ParticleLibrary){
+		.projects = (const LvlParticleProject*)(lvl + lh->particleProjectsOffset),
+		.emitterInstances = (const LvlEmitterInstance*)(lvl + lh->emitterInstancesOffset),
+		.emitterPatterns = (const LvlEmitterPattern*)(lvl + lh->emitterPatternsOffset),
+		.particleInstances = (const LvlParticleInstance*)(lvl + lh->particleInstancesOffset),
+		.particlePatterns = (const LvlParticlePattern*)(lvl + lh->particlePatternsOffset),
+		.patternSets = L->patternSets,
+	};
+	for (uint32_t i = 0; i < lh->particlePatternCount; i++)
+		if (L->particles.particlePatterns[i].animSet[0])
+			L->patternSets[i] = dataSet(L->particles.particlePatterns[i].animSet);
+	RoomExit* roomExits = calloc(lh->roomExitCount ? lh->roomExitCount : 1, sizeof(RoomExit));
+	L->roomExits = roomExits;
+	if (!roomExits) {
+		*failed = "(out of memory)";
+		return false;
+	}
+	// Each room's objects join its scene (the pools' join the first room's: spawned, they join the current one)
+	for (int i = 0; i < nall; i++) {
+		const LvlObject* o = &objs[i];
+		const char* path = NULL;
+		const AnimSet* set = NULL;
+		int room = 0;
+		for (int rm = 0; rm < L->roomCount; rm++)
+			if (i >= L->roomFirst[rm] && i < L->roomFirst[rm] + L->roomObjects[rm])
+				room = rm;
+		s = &scenes[room];
+		const int productPreviousCount = s->objectCount;
+		/* Physical setup for the real Marvel PlayerSpawnPoint belongs
+		 * to its original registered actor, not the legacy setup row. */
+		if (!productActors && o->kind == LVL_OBJ_PLAYER_SPAWN)
+			sceneAddSpawnPoint(s, o->data, (Vec3){ o->pos[0], o->pos[1], o->pos[2] });
+        /* Product TLVL is the distinct sealed original source table. All
+         * source-owned actor families and CameraBlocks use their concrete
+         * typed factory (no stock Enemy/Spawner/Particle/Block ctor). */
+        if (productActors && o->kind != LVL_OBJ_CAMERA &&
+            o->kind != LVL_OBJ_BASICANIM && o->kind != LVL_OBJ_CUTSCENE_PLAYER) {
+            SceneObject* actual = NULL;
+            if (room || i >= nobj || (o->kind != LVL_OBJ_OTHER && o->kind != LVL_OBJ_CAMBLOCK) ||
+                !lifecycle->construct_original_actor(productCtx,L,(unsigned)room,(unsigned)i,o,s,&actual) ||
+                !actual || productPreviousCount < 0 || productPreviousCount >= SCENE_MAX_OBJECTS ||
+                s->objectCount != productPreviousCount + 1 || s->objects[productPreviousCount] != actual ||
+                actual->initialized) {
+                *failed = "(unmaterialized original typed product actor shell)";
+                return false;
+            }
+            set = (const AnimSet*)1;
+        } else
+		switch (o->kind) {
+		case LVL_OBJ_ENEMY: {
+			const LvlEnemy* e = &enemies[o->data];
+			const AnimSet* equip = NULL;
+			if (!(set = dataSet(path = e->e.animSet)) ||
+			    (e->e.equipmentAnimSet[0] && !(equip = dataSet(path = e->e.equipmentAnimSet))))
+				break;
+			enemyInit(&L->enemies[o->data], e, o, set, equip, equipPairs, attacks, s);
+			if (e->e.shieldAnimSet[0]) { // (its EnforcerShield, drawn over it)
+				const AnimSet* shield = dataSet(e->e.shieldAnimSet);
+				enemyInitShield(&L->enemies[o->data], shield);
+				preloadSheets(shield, e->e.shaderPaletteIndex, NULL, 0);
+			}
+			if (e->e.boss >= 0 && (uint32_t)e->e.boss < lh->bossCount) {
+				const LvlBoss* bd = (const LvlBoss*)(lvl + lh->bossesOffset) + e->e.boss;
+				// (Bebop's blast charging, drawn over him; Baxter's shield)
+				const char* overlay = bd->blastFXAnimSet[0] ? bd->blastFXAnimSet : bd->bxShieldAnimSet[0] ? bd->bxShieldAnimSet : bd->stSpecialFXAnimSet[0] ? bd->stSpecialFXAnimSet : bd->cdPOVAnimSet;
+				const AnimSet* blast = overlay[0] ? dataSet(overlay) : NULL;
+				enemyInitBoss(&L->enemies[o->data], bd, blast, attacks);
+				preloadSheets(blast, OBJECT_PALETTE, NULL, 0);
+				if (bd->stKrangAnimSet[0] || bd->stAntennaAnimSet[0]) { // (the Statue of Tyranny's Krang and antenna)
+					const AnimSet* krang = bd->stKrangAnimSet[0] ? dataSet(bd->stKrangAnimSet) : NULL;
+					const AnimSet* antenna = bd->stAntennaAnimSet[0] ? dataSet(bd->stAntennaAnimSet) : NULL;
+					enemyStatueSetLayers(&L->enemies[o->data], krang, antenna);
+					preloadSheets(krang, OBJECT_PALETTE, NULL, 0);
+					preloadSheets(antenna, OBJECT_PALETTE, NULL, 0);
+				}
+			}
+			break;
+		}
+		case LVL_OBJ_CAMBLOCK: {
+			if (productActors) {
+				if (room || i >= nobj || o->data < 0 ||
+				    (uint32_t)o->data >= lh->camBlockCount) {
+					*failed = "(unqualified product CameraBlock row)";
+					return false;
+				}
+				for (int j = 0; j < i; ++j)
+					if (objs[j].kind == LVL_OBJ_CAMBLOCK && objs[j].data == o->data) {
+						*failed = "(aliased product CameraBlock)";
+						return false;
+					}
+			}
+			const LvlCamBlock* b = &blocks[o->data];
+			if (productActors &&
+			    (b->firstWave < 0 || b->waveCount < 0 ||
+			     b->waveCount > CAMBLOCK_MAX_WAVES ||
+			     (uint32_t)b->firstWave > lh->waveCount ||
+			     (uint32_t)b->waveCount > lh->waveCount - (uint32_t)b->firstWave ||
+			     b->firstEndBlock < 0 || b->endBlockCount < 0 ||
+			     (uint32_t)b->firstEndBlock > lh->endBlockCount ||
+			     (uint32_t)b->endBlockCount > lh->endBlockCount - (uint32_t)b->firstEndBlock ||
+			     b->introWave < -1 || b->introWave >= b->waveCount)) {
+				*failed = "(invalid product CameraBlock wave extent)";
+				return false;
+			}
+			camBlockInit(&L->blocks[o->data], b, waves + b->firstWave, endBlocks + b->firstEndBlock, &L->groups, o, s);
+			set = (const AnimSet*)1;
+			break;
+		}
+		case LVL_OBJ_BUMPER:
+			bumperInit(&L->bumpers[i], s, o->name, (Vec3){ o->pos[0], o->pos[1], o->pos[2] }, o->startActive,
+			           (BodyBox){ o->box.x, o->box.y, o->box.w, o->box.h }, o->flags);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_CAMERA: {
+			/* A second camera would alias the same per-room allocation. */
+			const int priorCount = s->objectCount;
+			if (productActors && (productCameraSeen || room != 0 || i >= nobj)) {
+				*failed = "(noncanonical product camera row)";
+				return false;
+			}
+            if (productActors) {
+                if (!cameraObjectPrepareOriginalShell(&L->camObjs[room],o,s)) {
+                    *failed="(original Camera source shell)";return false;
+                }
+            } else cameraObjectInit(&L->camObjs[room], o, s);
+			if (productActors) {
+				CameraObject* c = &L->camObjs[room];
+				if (priorCount < 0 || priorCount >= SCENE_MAX_OBJECTS ||
+				    s->objectCount != priorCount + 1 || c->obj.index != priorCount ||
+				    s->objects[priorCount] != &c->obj || c->obj.initialized ||
+				    !lifecycle->admit_camera_actor(productCtx, L, (unsigned)room,
+				        (unsigned)i, o, s, c)) {
+					*failed = "(unqualified product camera actor)";
+					return false;
+				}
+				productCameraSeen = true;
+			}
+			set = (const AnimSet*)1;
+			break;
+		}
+		case LVL_OBJ_ROOM_EXIT:
+			roomExitInit(&roomExits[o->data], (const LvlRoomExit*)(lvl + lh->roomExitsOffset) + o->data, o, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_PROJECTILE: {
+			const LvlProjectile* pd = &projData[o->data];
+			if ((set = dataSet(path = pd->animSet)))
+				projectileInit(&L->projectiles[o->data], pd, o, set, attacks, &L->particles, s);
+			break;
+		}
+		case LVL_OBJ_BREAKABLE: {
+			const LvlBreakable* bd = &brkData[o->data];
+			if ((set = dataSet(path = bd->b.animSet)))
+				breakableInit(&L->breakables[o->data], bd, o, set, attacks, s);
+			break;
+		}
+		case LVL_OBJ_FX:
+			if ((set = dataSet(path = fxData[o->data].animSet)))
+				fxInit(&L->fxs[o->data], &fxData[o->data], o, set, s);
+			break;
+		case LVL_OBJ_PARTICLEFX:
+			particleFXInit(&L->particleFXs[o->data], &pfxData[o->data], o, &L->particles, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_SURVIVAL_PORTAL: {
+			const LvlSurvivalPortal* sd = (const LvlSurvivalPortal*)(lvl + lh->survivalPortalsOffset) + o->data;
+			if ((set = dataSet(path = sd->animSet)))
+				survivalPortalInit(&L->survivalPortals[o->data], sd, o, set, s);
+			break;
+		}
+		case LVL_OBJ_BASICANIM:
+            if(productActors){
+                if(o->data<0||(uint32_t)o->data>=lh->basicAnimCount||
+                    !(set=dataSet(path=basicData[o->data].animSet))||
+                    !basicAnimPrepareOriginalShell(&L->basicAnims[o->data],&basicData[o->data],o,set,s)){
+                    *failed="(original Basic source shell)";return false;
+                }
+                break;
+            }
+			if (!basicData[o->data].animSet[0]) { // (no set: an empty animator)
+				basicAnimInit(&L->basicAnims[o->data], &basicData[o->data], o, NULL, s);
+				set = (const AnimSet*)1;
+			} else if ((set = dataSet(path = basicData[o->data].animSet))) {
+				basicAnimInit(&L->basicAnims[o->data], &basicData[o->data], o, set, s);
+			}
+			break;
+		case LVL_OBJ_TEXTURE:
+			textureObjectInit(&L->textures[o->data], (const LvlTexture*)(lvl + lh->texturesOffset) + o->data, o, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_BALLOON_COORDINATOR:
+			balloonCoordinatorInit(&L->balloonCoords[balloonCoordCount++], o, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_LEATHERHEAD_TRAP:
+		case LVL_OBJ_VACUUM_PORTAL:
+		case LVL_OBJ_MOUSER_FACTORY:
+		case LVL_OBJ_FIRE_LINK_PARTICLE:
+		case LVL_OBJ_FROG_COASTER: {
+			const LvlExotic* xd = (const LvlExotic*)(lvl + lh->exoticsOffset) + o->data;
+			if ((set = dataSet(path = xd->animSet))) {
+				if (o->kind == LVL_OBJ_LEATHERHEAD_TRAP)
+					leatherheadTrapInit(&L->traps[o->data], xd, o, set, s);
+				else if (o->kind == LVL_OBJ_VACUUM_PORTAL)
+					vacuumPortalInit(&L->portals[o->data], xd, o, set, s);
+				else if (o->kind == LVL_OBJ_MOUSER_FACTORY)
+					mouserFactoryInit(&L->factories[o->data], xd, o, set, s);
+				else if (o->kind == LVL_OBJ_FIRE_LINK_PARTICLE)
+					fireLinkParticleInit(&L->fireLinks[o->data], xd, o, set, s);
+				else
+					frogCoasterInit(&L->coasters[o->data], xd, o, set, s);
+			}
+			break;
+		}
+		case LVL_OBJ_PICKUP: {
+			const LvlPickup* pd = (const LvlPickup*)(lvl + lh->pickupsOffset) + o->data;
+			if ((set = dataSet(path = pd->animSet)))
+				pickupInit(&L->pickups[o->data], pd, o, set, s);
+			break;
+		}
+		case LVL_OBJ_HAZARD: {
+			const LvlHazard* hd = (const LvlHazard*)(lvl + lh->hazardsOffset) + o->data;
+			if ((set = hd->animSet[0] ? dataSet(path = hd->animSet) : animEmptySet())) // (none: ElectricHazard)
+				hazardInit(&L->hazards[o->data], hd, o, set, attacks, s);
+			if (set && hd->isLavaPit) { // (its cover and embers)
+				const AnimSet* cover = dataSet(hd->overlayAnimSet), *embers = dataSet(hd->embersAnimSet);
+				hazardInitLavaPit(&L->hazards[o->data], cover, embers);
+				preloadSheets(cover, OBJECT_PALETTE, NULL, 0);
+				preloadSheets(embers, OBJECT_PALETTE, NULL, 0);
+			}
+			break;
+		}
+		case LVL_OBJ_STATIC_HAZARD: {
+			const LvlStaticHazard* hd = (const LvlStaticHazard*)(lvl + lh->staticHazardsOffset) + o->data;
+			if ((set = dataSet(path = hd->animSet))) {
+				if (hd->isBaxterLaser) {
+					if ((L->baxterLasers[o->data] = malloc(sizeof(BaxterLaser))))
+						baxterLaserInit(L->baxterLasers[o->data], hd, o, set, s);
+				} else {
+					staticHazardInit(&L->staticHazards[o->data], hd, o, set, attacks, s);
+				}
+			}
+			break;
+		}
+		case LVL_OBJ_SPAWN_COORDINATOR: {
+			const LvlSpawnCoordinator* cd = (const LvlSpawnCoordinator*)(lvl + lh->spawnCoordinatorsOffset) + o->data;
+			if ((set = dataSet(path = cd->animSet)))
+				spawnCoordinatorInit(&L->coordinators[o->data], cd, o, set, s);
+			break;
+		}
+		case LVL_OBJ_TRIGGER3D:
+			trigger3DInit(&L->triggers[o->data], &trigData[o->data], o, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_AUTOSCROLL:
+			autoScrollInit(&L->autoScrolls[o->data], (const LvlAutoScroll*)(lvl + lh->autoScrollsOffset) + o->data, o, s);
+			autoScrollLoadLayers(&L->autoScrolls[o->data], dataSet);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_SEQUENCER:
+			sequencerInit(&L->sequencers[o->data], (const LvlSequencer*)(lvl + lh->sequencersOffset) + o->data, o, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_ARRANGEMENT:
+			arrangementInit(&L->arrangements[o->data], (const LvlArrangement*)(lvl + lh->arrangementsOffset) + o->data, o, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_VEHICLE_SPAWNER:
+			vehicleSpawnerInit(&L->vehicleSpawners[o->data],
+			                   (const LvlVehicleSpawner*)(lvl + lh->vehicleSpawnersOffset) + o->data, o, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_CUTSCENE_PLAYER:
+			if (productActors) {
+				if (room || i >= nobj || o->data < 0 ||
+				    (uint32_t)o->data >= lh->cutscenePlayerCount) {
+					*failed = "(unqualified product CutscenePlayer row)";
+					return false;
+				}
+				for (int j = 0; j < i; ++j)
+					if (objs[j].kind == LVL_OBJ_CUTSCENE_PLAYER && objs[j].data == o->data) {
+						*failed = "(aliased product CutscenePlayer)";
+						return false;
+					}
+			}
+            if (productActors) {
+                if (!cutscenePlayerSourceShell(&L->cutscenePlayers[o->data],
+                    (const LvlCutscenePlayer*)(lvl+lh->cutscenePlayersOffset)+o->data,&L->cutsceneLib,o,s)) {
+                    *failed="(original CutscenePlayer source shell)";return false;
+                }
+            } else
+			cutscenePlayerInit(&L->cutscenePlayers[o->data],
+			                   (const LvlCutscenePlayer*)(lvl + lh->cutscenePlayersOffset) + o->data, &L->cutsceneLib, o,
+			                   dataSet, s);
+			set = (const AnimSet*)1;
+			break;
+		case LVL_OBJ_SPAWNER: {
+			const LvlSpawner* sd = &spawnerData[o->data];
+			if ((set = dataSet(path = sd->animSet))) {
+				spawnerInit(&L->spawners[o->data], sd, o, set, s);
+				if (sd->equipAnimSet[0]) { // (its equipment: the weapon it holds as it comes in)
+					const AnimSet* eq = dataSet(sd->equipAnimSet);
+					spawnerSetEquipment(&L->spawners[o->data], eq);
+					if (eq)
+						preloadAllSheets(eq, OBJECT_PALETTE);
+				}
+			}
+			break;
+		}
+		case LVL_OBJ_HOWTOPLAY_SEQUENCE: { // (the How To Play's: gameHowToPlay's HUD runs them)
+			SceneObject* q = howToPlayAddSequence(&gHtp, o, (const LvlHowToPlaySequence*)(lvl + lh->howToPlayOffset) + o->data);
+			if (q)
+				sceneAdd(s, q);
+			set = (const AnimSet*)1;
+			break;
+		}
+		default:
+			if (productActors) {
+				SceneObject* actual = NULL;
+				if (room || i >= nobj ||
+				    !lifecycle->construct_original_actor(productCtx, L, (unsigned)room,
+				        (unsigned)i, o, s, &actual) ||
+				    productPreviousCount < 0 || productPreviousCount >= SCENE_MAX_OBJECTS ||
+				    s->objectCount != productPreviousCount + 1 ||
+				    s->objects[productPreviousCount] != actual) {
+					*failed = "(unmaterialized original product actor)";
+					return false;
+				}
+			} else if (i < nobj) // (only the rooms' own objects; pools hold enemies and projectiles)
+				waveProxyInit(&L->proxies[i], o, isWaveObjectType(o->type), s);
+			set = (const AnimSet*)1;
+			break;
+		}
+		if (!set) {
+			*failed = path;
+			return false;
+		}
+		if (productActors && i < nobj && o->kind != LVL_OBJ_CAMERA) {
+			/* Native count alone does not identify the source actor. The
+			 * actual factory has just appended it; the product must
+			 * prove exact emitted/source type and live member receipt. */
+			if (room || productPreviousCount < 0 || productPreviousCount >= SCENE_MAX_OBJECTS ||
+			    s->objectCount != productPreviousCount + 1) {
+				*failed = "(unqualified product actor append)";
+				return false;
+			}
+			SceneObject* actual = s->objects[productPreviousCount];
+			if (!actual || actual->initialized || actual->index != productPreviousCount ||
+			    actual->pooled || actual->transient ||
+			    !lifecycle->admit_factory_actor(productCtx, L, (unsigned)room,
+			        (unsigned)i, o, s, actual)) {
+				*failed = "(unqualified original product actor)";
+				return false;
+			}
+		}
+	}
+    if (productActors && lh->poolCount) {
+        *failed="(stock pool rows forbidden in original source Level)";
+        return false;
+    }
+	// The pools, in every room's scene (one's copies of a room's object only in that room's: elsewhere it's empty,
+	// keeping the pools' indices)
+	for (int rm = 0; rm < L->roomCount; rm++)
+	for (uint32_t i = 0; i < lh->poolCount && i < SCENE_MAX_POOLS; i++) {
+		s = &scenes[rm];
+		ScenePool* sp = &s->pools[s->poolCount++];
+		sp->key = poolData[i].key;
+		sp->sceneObject = poolData[i].sceneObject;
+		sp->objects = &s->poolObjects[s->poolObjectCount];
+		if (poolData[i].sceneObject >= 0 && poolData[i].sceneRoom != rm) {
+			sp->sceneObject = -1; // (its object's index is another room's)
+			continue;
+		}
+		for (int k = 0; k < poolData[i].count && s->poolObjectCount < SCENE_MAX_POOLED_OBJECTS; k++, s->poolObjectCount++) {
+			const LvlObject* o = &objs[poolData[i].firstObject + k];
+			sp->objects[sp->count++] = o->kind == LVL_OBJ_PROJECTILE ? &L->projectiles[o->data].c.obj
+			                         : o->kind == LVL_OBJ_FX         ? &L->fxs[o->data].obj
+			                         : o->kind == LVL_OBJ_PARTICLEFX ? &L->particleFXs[o->data].obj
+			                         : o->kind == LVL_OBJ_HAZARD     ? &L->hazards[o->data].c.obj
+			                         : o->kind == LVL_OBJ_SPAWNER    ? &L->spawners[o->data].obj
+			                         : o->kind == LVL_OBJ_PICKUP     ? &L->pickups[o->data].obj
+			                         : o->kind == LVL_OBJ_BREAKABLE  ? &L->breakables[o->data].c.obj
+			                         : o->kind == LVL_OBJ_FIRE_LINK_PARTICLE ? &L->fireLinks[o->data].obj
+			                                                         : &L->enemies[o->data].c.obj;
+		}
+	}
+	/* The product transaction ends here if any authored actor/pool/cast
+	 * cannot be qualified. Never call the stock Resolve (it resets casts)
+	 * or second Scene.Reset as a stand-in for original Marvel lifecycle.
+	 * Partial effects are retired by the caller's existing revoke path. */
+	if (productActors) {
+		if (L->roomCount != 1 || !productCameraSeen ||
+		    !lifecycle->prepare_level_actors(productCtx, L, scenes, 1) ||
+		    !lifecycle->run_original_room_lifecycle(productCtx, L, &scenes[0]) ||
+		    !cameraObjectProductResetReady(&L->camObjs[0], &scenes[0])) {
+			*failed = "(unqualified product original room lifecycle)";
+			return false;
+		}
+		for (uint32_t i = 0; i < lh->cutscenePlayerCount; ++i)
+			if (!L->cutscenePlayers[i].sourceClassShell ||
+                !L->cutscenePlayers[i].sourceClassInitAttempted ||
+                !L->cutscenePlayers[i].proxy.obj.initialized ||
+                L->cutscenePlayers[i].authoredResolveCount!=1 ||
+                L->cutscenePlayers[i].authoredResetCount!=1 ||
+                cutscenePlayerAuthoredFailed(&L->cutscenePlayers[i])) {
+				*failed = "(original typed cutscene lifecycle failed)";
+				return false;
+			}
+		/* The original provider owns required resource closure. Do not
+		 * run the generic stock post-Reset TMNT preload path. */
+		return true;
+	} else {
+	// CameraBlockSequencer.Init: its blocks (all of them in its scene by now)
+	for (int rm = 0; rm < L->roomCount; rm++)
+		for (int i = L->roomFirst[rm]; i < L->roomFirst[rm] + L->roomObjects[rm]; i++)
+			if (objs[i].kind == LVL_OBJ_SEQUENCER)
+				sequencerSetup(&L->sequencers[objs[i].data], &scenes[rm]);
+	// Cutscene.Init: the casts find their objects.
+	for (uint32_t i = 0; i < lh->cutscenePlayerCount; i++)
+		cutscenePlayerResolve(&L->cutscenePlayers[i]);
+	if (lh->howToPlayCount > 0) {
+		// (the How To Play's scene is its context: Init, then Reset, its HUD's first; gameHowToPlay's)
+	} else if (lh->survivalOffset) {
+		// A survival dimension's: SurvivalManager.LoadDimension's scene (its spawner off, Init's reset and its own,
+		// then SwitchToScene: the new scene's already the active one, so it loses focus and regains it)
+		scenes[0].spawnerOffOnStart = true;
+		sceneReset(&scenes[0]);
+		sceneReset(&scenes[0]);
+		sceneLoseFocus(&scenes[0]);
+		sceneRegainFocus(&scenes[0]);
+	} else {
+		// Stage.Init: each room loaded (its load's reset) and out of play; then Stage.Reset: each room reset and out of
+		// play again, then the first one's turn (the last one leaving again). A single room's the same: its enemies start
+		// over as it loses focus (the active ones) and as it regains it (all of them), drawing their random values each
+		// time (the game's global order of draws; checked against the real game's load with TMN3DS-SyncDemo)
+		for (int pass = 0; pass < 2; pass++)
+			for (int rm = 0; rm < L->roomCount; rm++) {
+				sceneReset(&scenes[rm]);
+				sceneLoseFocus(&scenes[rm]);
+			}
+		sceneLoseFocus(&scenes[L->roomCount - 1]);
+		sceneRegainFocus(&scenes[0]);
+	}
+	for (int rm = 0; rm < L->roomCount; rm++)
+		cameraObjectCollectBlocks(&L->camObjs[rm], &scenes[rm]);
+	}
+	s = &scenes[0]; // (the preloads: every room's pools have the stage's effects and projectiles)
+
+	// The common effects' sheets, up front (hit sparks, dust, the heavy swing's glow, ninja power and super
+	// jump), and their particles'.
+	const char* common[] = { gSettings.hitVFXPath, gSettings.environmentalVFXPath, gSettings.heavyAttackChargeFX,
+	                         gSettings.heavyAttackChargeSparkFX, gSettings.ninjaPowerFlashFXPath, gSettings.superJumpFX };
+	for (unsigned k = 0; k < sizeof(common) / sizeof(common[0]); k++)
+		preloadFX(L, s, common[k]);
+	// The super dive kick's lines and impacts (the special's spark is the player's, loaded with it).
+	static const char* const diveKick[] = { "Speedlines", "Impact1", "Impact2" };
+	preloadFXAnims(L, s, gSettings.superDiveKickFX, diveKick, 3);
+	// The ice breaking off a frozen player (where the level has it: Baxter's freezing)
+	static const char* const frozenEnd[] = { "HitstunFrozenEndVfx" };
+	preloadFXAnims(L, s, gSettings.hitstunFrozenVFXPath, frozenEnd, 1);
+	const LvlPathList* lists[] = { &gSettings.particleHitLightVFXPath, &gSettings.particleHitHeavyVFXPath,
+	                               &gSettings.particleKOVFXPath, &gSettings.particleGroundKOVFXPath };
+	for (unsigned k = 0; k < sizeof(lists) / sizeof(lists[0]); k++)
+		for (int j = 0; j < lists[k]->count; j++)
+			preloadFX(L, s, lists[k]->paths[j]);
+	// Throwables' breaking effects, and what the enemies' animation events spawn (their weapons' too).
+	for (uint32_t i = 0; i < lh->projectileCount; i++)
+		if (projData[i].isThrowable) {
+			preloadFXStart(L, s, projData[i].deathParticleFXPath);
+			preloadFXStart(L, s, projData[i].postDeathParticleFXPath);
+		}
+	for (uint32_t i = 0; i < lh->enemyCount; i++) {
+		preloadAnimEventFX(L, s, L->enemies[i].c.anim.set);
+		if (L->enemies[i].c.hasEquip)
+			preloadAnimEventFX(L, s, L->enemies[i].c.equip.set);
+	}
+	// The autoscroll stages': the backdrop's layers, the boards (each rider's palette row) and their effects.
+	for (uint32_t i = 0; i < lh->autoScrollCount; i++)
+		for (int k = 0; k < L->autoScrolls[i].layerCount; k++)
+			preloadAllSheets(L->autoScrolls[i].layers[k].set, OBJECT_PALETTE);
+	if (lh->vehicleSpawnerCount > 0) {
+		// (a hover board stage: the flying boards; a blimp's riders get theirs when it drops them)
+		bool hover = s->allowSpawningOverPits;
+		preloadAllSheets(dataSet(hover ? "anim/Objects/CheapskateFlying/CheapskateFlying.anm"
+		                               : "anim/Objects/Cheapskate/Cheapskate.anm"), DEFAULT_PALETTE);
+		const AnimSet* footBoard = dataSet(hover ? "anim/Objects/FootBoard_Flying/FootBoard_Flying.anm"
+		                                         : "anim/Objects/FootBoard/FootBoard.anm");
+		const LvlPool* poolData = (const LvlPool*)((const uint8_t*)L->blob + lh->poolsOffset);
+		const LvlObject* lobjs = (const LvlObject*)((const uint8_t*)L->blob + lh->objectsOffset);
+		bool* rides = calloc(lh->enemyCount ? lh->enemyCount : 1, sizeof(bool));
+		for (uint32_t i = 0; rides && i < lh->enemyCount; i++) {
+			rides[i] |= L->enemies[i].c.cls && L->enemies[i].c.cls->vehicleStartingType != VEHICLE_NONE;
+			if (enemies[i].e.kind != ENEMY_FOOT_BLIMP)
+				continue;
+			for (int k = 0; k < enemies[i].e.blimpSpawnCount; k++) { // (its riders' pools)
+				int pi = enemies[i].e.blimpSpawns[k].pool;
+				for (int j = 0; pi >= 0 && j < poolData[pi].count; j++) {
+					const LvlObject* po = &lobjs[poolData[pi].firstObject + j];
+					if (po->kind == LVL_OBJ_ENEMY)
+						rides[po->data] = true;
+				}
+			}
+		}
+		for (uint32_t i = 0; rides && i < lh->enemyCount; i++)
+			if (rides[i])
+				preloadAllSheets(footBoard, enemies[i].e.shaderPaletteIndex);
+		free(rides);
+		const char* boardFX[] = { "FX\\CheapskateParticlesEnemy", "FX\\CheapskateParticles", gSettings.footboardFXPath,
+		                          gSettings.cheapskateFXPath, gSettings.footboardFlyingFXPath, gSettings.cheapskateFlyingFXPath };
+		for (unsigned k = 0; k < sizeof(boardFX) / sizeof(boardFX[0]); k++)
+			if (boardFX[k][0])
+				preloadFX(L, s, boardFX[k]);
+	}
+	// The enemies' sheets, up front (their weapons' too); a set in several palette rows shares one copy. (A survival
+	// dimension's: only its pools' enemies; its waves' are loaded with their arena, game_survival.inl's)
+	bool* pooledEnemy = lh->survivalOffset ? calloc(lh->enemyCount ? lh->enemyCount : 1, 1) : NULL;
+	for (uint32_t p = 0; pooledEnemy && p < lh->poolCount; p++)
+		for (int j = 0; j < poolData[p].count; j++) {
+			const LvlObject* po = &((const LvlObject*)(lvl + lh->objectsOffset))[poolData[p].firstObject + j];
+			if (po->kind == LVL_OBJ_ENEMY && (uint32_t)po->data < lh->enemyCount)
+				pooledEnemy[po->data] = true;
+		}
+	for (uint32_t i = 0; i < lh->enemyCount; i++) {
+		const Character* c = &L->enemies[i].c;
+		if (!pooledEnemy || pooledEnemy[i])
+			preloadSheets(c->anim.set, enemies[i].e.shaderPaletteIndex, NULL, 0);
+		if (c->cls && c->cls->preDeathFXPath[0])
+			preloadFXStart(L, s, c->cls->preDeathFXPath);
+		if (c->cls && c->cls->deathFXPath[0])
+			preloadFXStart(L, s, c->cls->deathFXPath);
+		if (c->hasEquip && (!pooledEnemy || pooledEnemy[i]))
+			preloadSheets(c->equip.set, OBJECT_PALETTE, NULL, 0);
+	}
+	free(pooledEnemy);
+	// So nothing loads mid-level: throwables', breakables' and spawners' sheets, and those of the projectiles the
+	// enemies and breakables here can shoot (the player's are loaded with it; the level's pools hold every
+	// character's).
+	for (uint32_t i = 0; i < lh->projectileCount; i++)
+		if (projData[i].isThrowable && L->projectiles[i].c.anim.set)
+			preloadSheets(L->projectiles[i].c.anim.set, OBJECT_PALETTE, NULL, 0);
+	// (a projectile placed in the stage, in play from the start: the animation it starts on, drawn on the first frame;
+	// the Paradox dimension's BurstflameEnd, which no attack there shoots)
+	for (uint32_t i = 0; i < lh->projectileCount; i++) {
+		const Projectile* pj = &L->projectiles[i];
+		AnimSet* v = pj->c.anim.set && !projData[i].isThrowable && !pj->c.obj.pooled && pj->c.obj.active
+		           ? (AnimSet*)sheetSet(pj->c.anim.set, OBJECT_PALETTE) : NULL;
+		if (v && pj->c.anim.anim >= 0)
+			animLoadAnimSheets(v, pj->c.anim.anim);
+	}
+	for (uint32_t i = 0; i < lh->enemyCount; i++) {
+		const Enemy* e = &L->enemies[i];
+		const AttackStats* used[] = { e->defaultAttack, e->attack2, e->attackFinisher, e->jumpKickAttack,
+		                              e->groundPoundAttack, e->counterPunchAttack, e->meleeAttack, e->throwAttack,
+		                              e->jumpStabAttack, e->jumpStabAttackStrategy, e->kiteAttack, e->specialAttack2,
+		                              e->specialAttack3, e->specialAttack4 };
+		for (unsigned k = 0; k < sizeof(used) / sizeof(used[0]); k++)
+			preloadAttackProjectile(L, s, used[k]);
+	}
+	for (uint32_t i = 0; i < lh->breakableCount; i++) {
+		const Character* c = &L->breakables[i].c;
+		if (c->anim.set)
+			preloadSheets(c->anim.set, OBJECT_PALETTE, NULL, 0);
+		// (and the effects it breaks with: the crates' splinters)
+		if (c->cls && c->cls->preDeathFXPath[0])
+			preloadFXStart(L, s, c->cls->preDeathFXPath);
+		if (c->cls && c->cls->deathFXPath[0])
+			preloadFXStart(L, s, c->cls->deathFXPath);
+		if (c->hasEquip && c->equip.set)
+			preloadSheets(c->equip.set, OBJECT_PALETTE, NULL, 0);
+		preloadAttackProjectile(L, s, L->breakables[i].attackOnDeath);
+		preloadAttackProjectile(L, s, L->breakables[i].attackOnDeath2);
+	}
+	for (uint32_t i = 0; i < lh->spawnerCount; i++)
+		if (L->spawners[i].anim.set)
+			preloadSheets(L->spawners[i].anim.set, L->spawners[i].data->shaderPaletteIndex, NULL, 0);
+	// The hazards (the parked cars, the manholes) and their death effects, and the scenery enemies spawn through
+	// (and its shards).
+	for (uint32_t i = 0; i < lh->hazardCount; i++) {
+		const Hazard* h = &L->hazards[i];
+		if (!h->data || !h->c.anim.set)
+			continue;
+		preloadSheets(h->c.anim.set, OBJECT_PALETTE, NULL, 0);
+		if (h->data->deathFXPath[0])
+			preloadFXStart(L, s, h->data->deathFXPath);
+		preloadAttackProjectile(L, s, attackAt(s->attacks, h->data->openAttack)); // (the lava pits' spit)
+	}
+	// Baxter's cannons, and their overlays
+	for (uint32_t i = 0; i < lh->staticHazardCount; i++) {
+		const BaxterLaser* bl = L->baxterLasers[i];
+		if (bl && bl->c.anim.set)
+			preloadSheets(bl->c.anim.set, OBJECT_PALETTE, NULL, 0);
+		if (bl && bl->overlay.set)
+			preloadSheets(bl->overlay.set, OBJECT_PALETTE, NULL, 0);
+	}
+	// The monkeys, and what they throw.
+	for (uint32_t i = 0; i < lh->staticHazardCount; i++) {
+		const StaticHazard* h = &L->staticHazards[i];
+		if (!h->data || !h->anim.set)
+			continue;
+		preloadSheets(h->anim.set, OBJECT_PALETTE, NULL, 0);
+		preloadAttackProjectile(L, s, h->attack);
+	}
+	for (uint32_t i = 0; i < lh->spawnCoordinatorCount; i++) {
+		const SpawnCoordinator* sc = &L->coordinators[i];
+		if (sc->anim.set)
+			preloadSheets(sc->anim.set, OBJECT_PALETTE, NULL, 0);
+		if (sc->overlay.set)
+			preloadSheets(sc->overlay.set, OBJECT_PALETTE, NULL, 0);
+	}
+	// The enemies' special attacks' and the bosses' projectiles, and the motorcycles' warning.
+	bool warning = false;
+	for (uint32_t i = 0; i < lh->enemyCount; i++) {
+		const Enemy* e = &L->enemies[i];
+		preloadAttackProjectile(L, s, e->specialAttack);
+		const AttackStats* boss[ENEMY_MAX_BOSS_ATTACKS];
+		int nb = enemyBossAttacks(e, s->attacks, boss);
+		for (int k = 0; k < nb; k++)
+			preloadAttackProjectile(L, s, boss[k]);
+		warning |= e->warning.set != NULL;
+	}
+	// (...and the hazards' on an autoscroll stage)
+	for (uint32_t i = 0; i < lh->hazardCount && lh->autoScrollCount > 0; i++)
+		warning |= L->hazards[i].data->playWarningInAutoscroll;
+	// (...and the falling objects' warning markers)
+	for (uint32_t i = 0; i < lh->projectileCount; i++)
+		warning |= L->projectiles[i].data && L->projectiles[i].data->isThrowable && L->projectiles[i].data->showWarningMarker;
+	if (warning)
+		preloadSheets(dataSet("anim/HUD/Warning/Warning.anm"), 0, NULL, 0);
+	// The effects placed in the stage (switched on by its camera blocks: the warnings in the board stages; the vacuum
+	// portals' explosions, whose particles draw a frame as the stage starts)
+	for (uint32_t i = 0; i < lh->fxCount; i++)
+		if (L->fxs[i].data && !L->fxs[i].obj.pooled)
+			preloadFXObjectStart(&L->fxs[i]);
+	for (uint32_t i = 0; i < lh->particleFXCount; i++) {
+		const ParticleFX* pfx = &L->particleFXs[i];
+		if (pfx->obj.pooled)
+			continue;
+		for (int k = 0; k < pfx->systemCount; k++) {
+			const LvlParticleProject* pr = pfx->systems[k].project;
+			for (int q = 0; pr && q < pr->particlePatternCount; q++)
+				preloadPatternSheets(L, pr->firstParticlePattern + q);
+		}
+	}
+	// The arenas' pieces (Leatherhead's traps and frog coaster, the vacuum portals, the Mouser factory, the fire links),
+	// in the objects' row they're drawn in
+	for (uint32_t i = 0; i < lh->exoticCount; i++) {
+		const AnimSet* sets[] = { L->traps[i].anim.set, L->portals[i].anim.set, L->fireLinks[i].anim.set,
+		                          L->coasters[i].c.anim.set, L->factories[i].gearLeft.set, L->factories[i].gearRight.set,
+		                          L->factories[i].conveyor.set, L->factories[i].hook.set };
+		for (unsigned k = 0; k < sizeof(sets) / sizeof(sets[0]); k++)
+			if (sets[k])
+				preloadSheets(sets[k], OBJECT_PALETTE, NULL, 0);
+	}
+	// The motorcycles' wheelie dust, and the Whirlwind pizza's spin (when the level has one)
+	for (uint32_t i = 0; i < lh->enemyCount; i++)
+		if (enemies[i].e.kind == ENEMY_FOOT_MOTORCYCLE && enemies[i].e.wheelieDustFXPath[0])
+			preloadFX(L, s, enemies[i].e.wheelieDustFXPath);
+	for (uint32_t i = 0; i < lh->pickupCount; i++) {
+		const Pickup* p = &L->pickups[i];
+		if (p->data && p->data->kind == PICKUP_STATUS_EFFECT_PIZZA && p->data->statusEffectType == 0) { // (Whirlwind)
+			preloadFX(L, s, gSettings.whirlwindAttackFX);
+			break;
+		}
+	}
+	// The spark of a projectile knocked back (Player.HandleDeflect)
+	for (int k = 0; k < gSettings.projectileDeflectVFXPath.count && k < 8; k++)
+		preloadFX(L, s, gSettings.projectileDeflectVFXPath.paths[k]);
+	preloadSheets(dataSet("anim/FX/Dizzy/Dizzy.anm"), FX_PALETTE, NULL, 0); // (the enemies' dizzy stars)
+	{
+		static const char* const ok[] = { "OkWhite" }; // (the completion screen's Accept prompt)
+		preloadSheets(dataSet("anim/Menu/Common/Icons/Icons.anm"), OBJECT_PALETTE, ok, 1);
+	}
+	// The pickups (in their palette and their flashing one; an opened box's steam) and the heal's effect.
+	for (uint32_t i = 0; i < lh->pickupCount; i++) {
+		const Pickup* p = &L->pickups[i];
+		if (!p->data)
+			continue;
+		preloadSheets(p->anim.set, p->data->shaderPaletteIndex, NULL, 0);
+		preloadSheets(p->anim.set, p->data->flashPalette, NULL, 0);
+		if (p->steam.set)
+			preloadSheets(p->steam.set, p->data->shaderPaletteIndex, NULL, 0);
+	}
+	preloadFX(L, s, gSettings.healFXPath);
+	// What the cutscenes spawn from pools (SpawnGameObjectCutsceneAction: Stage 16's falling rubble), as it plays
+	// spawned (an effect its start animation, a particle effect its patterns; the other kinds' sets load above)
+	for (uint32_t i = 0; i < lh->cutscenePlayerCount; i++) {
+		const CutscenePlayer* cp = &L->cutscenePlayers[i];
+		if (!cp->data || !cp->cs || !cp->scene)
+			continue;
+		for (int a = 0; a < cp->cs->actionCount; a++) {
+			int pool = cp->actionData[a].pool;
+			if (cp->actionData[a].kind != CS_SPAWN_GAMEOBJECT || pool < 0 || pool >= cp->scene->poolCount ||
+			    cp->scene->pools[pool].count == 0)
+				continue;
+			const SceneObject* o = cp->scene->pools[pool].objects[0];
+			if (o->kind == OBJ_FX) {
+				preloadFXObjectStart((const FX*)o);
+			} else if (o->kind == OBJ_PARTICLEFX) {
+				const ParticleFX* pfx = (const ParticleFX*)o;
+				for (int k = 0; k < pfx->systemCount; k++)
+					for (int q = 0; pfx->systems[k].project && q < pfx->systems[k].project->particlePatternCount; q++)
+						preloadPatternSheets(L, pfx->systems[k].project->firstParticlePattern + q);
+			}
+		}
+	}
+	// What the overlay cutscenes show (the boss's name banner): the animations its casts start with and are told
+	// to play (a banner set holds every boss's).
+	for (uint32_t i = 0; i < lh->cutscenePlayerCount; i++) {
+		const CutscenePlayer* cp = &L->cutscenePlayers[i];
+		if (!cp->data || !cp->data->renderedAsOverlay || !cp->casts)
+			continue;
+		for (int k = 0; k < cp->cs->castCount; k++) {
+			const CutsceneCast* c = &cp->casts[k];
+			if (c->data->kind != CS_CAST_ANIMATION || !c->anim.set)
+				continue;
+			const char* anims[32];
+			int n = 0;
+			if (c->data->startAnimation[0])
+				anims[n++] = c->data->startAnimation;
+			for (int a = 0; a < cp->cs->actionCount && n < 32; a++)
+				if (cp->actionData[a].cast == k && cp->actionData[a].anim[0])
+					anims[n++] = cp->actionData[a].anim;
+			preloadSheets(c->anim.set, OBJECT_PALETTE, anims, n);
+		}
+	}
+	return true;
+}
+
+// A player's sheets (with `coop`, the How To Play's, its co-op moves' and radical mode's animations too, packed apart
+// from the others), and what it draws besides itself, in its palette row
+/* Stock/legacy caller has no original product global lease. */
+static bool levelLoad(Level* L,void* blob,bool objects,Scene* scenes,const AttackList* attacks,const char** failed,
+    const GameRunProductLevelHooks* lifecycle,void* productCtx)
+{
+    return levelLoadWithSettings(L,blob,objects,scenes,attacks,failed,lifecycle,productCtx,NULL);
+}
+
+static void preloadPlayer(Level* L, Scene* scene, const Player* pl, const AnimSet* playerSet, bool coop)
+{
+	const int row = coopPalette(pl);
+	preloadPlayerSheets(playerSet, row);
+	AnimSet* v = coop ? (AnimSet*)sheetSet(playerSet, row) : NULL;
+	for (int i = 0; v && i < v->hdr->animCount; i++) {
+		const char* name = animString(v, v->anims[i].name);
+		if (!strncasecmp(name, "revive", 6) || !strncasecmp(name, "radicalmode", 11))
+			animLoadAnimSheets(v, i);
+	}
+	if (pl->c.hasEquip && pl->c.equip.set) // (its equipment: Karai's chain)
+		preloadSheets(pl->c.equip.set, OBJECT_PALETTE, NULL, 0);
+	// The player's special spark (one animation of a big set of every character's).
+	char spark[64];
+	snprintf(spark, sizeof(spark), "Specialspark%s", pl->pf->internalName);
+	const char* sparkAnims[] = { spark };
+	preloadFXAnims(L, scene, gSettings.specialSparkFX, sparkAnims, 1);
+	// April's and Casey's dive kick dunk
+	if (!strcmp(pl->chr->name, "April"))
+		preloadFX(L, scene, gSettings.superDiveKickImpactAprilDunkFXPath);
+	else if (!strcmp(pl->chr->name, "Casey"))
+		preloadFX(L, scene, gSettings.superDiveKickImpactCaseyDunkFXPath);
+	// Its other layers, the effects its animations spawn, and its own effects set (if it has one).
+	if (pl->underlay.set) // (the player's own set, in its row: no copy of it)
+		preloadPlayerSheets(pl->underlay.set, row);
+	if (pl->vfxLayer.set)
+		preloadPlayerSheets(pl->vfxLayer.set, row);
+	preloadAnimEventFX(L, scene, playerSet);
+	char ownFX[64];
+	snprintf(ownFX, sizeof(ownFX), "FX\\%sFX", pl->pf->internalName);
+	preloadFX(L, scene, ownFX);
+	for (int k = 0; k < TCHR_ATTACK_COUNT; k++)
+		preloadAttackProjectile(L, scene, pl->attackStats[k]);
+}
+
+// ---- Drawing ----
+
+static C2D_TextBuf gTextBuf;
+
+// The game's fonts the cutscenes and the completion screen use (FontID names), loaded with the game.
+// (the last only in story mode: the pause menu's challenges' values)
+static const char* const kFontNames[] = { "HamatoYoshiOutline", "NutshellNewsOutline", "BigAppleEmboss",
+                                          "BigAppleOutline", "AverageJoe", "NutshellNewsEmboss" };
+static GameFont gFonts[sizeof(kFontNames) / sizeof(kFontNames[0])];
+
+// The HUD's Accept button glyph (tools/pack_buttons.py: the game's Switch A, Nintendo's layout like the 3DS's).
+static struct {
+	C3D_Tex tex;
+	int     w, h;
+	bool    ok;
+} gButtonA;
+
+static void loadButtonGlyphs(void)
+{
+	size_t size;
+	uint16_t* wh = dataReadFile("menu/ButtonA.btn", &size);
+	if (wh && size >= 4 && dataLoadTexture("menu/ButtonA.t3x", &gButtonA.tex)) {
+		gButtonA.w = wh[0];
+		gButtonA.h = wh[1];
+		gButtonA.ok = true;
+	}
+	free(wh);
+}
+
+static void freeButtonGlyphs(void)
+{
+	if (gButtonA.ok)
+		C3D_TexDelete(&gButtonA.tex);
+	gButtonA.ok = false;
+}
+
+static const char kIconsSet[] = "anim/Menu/Common/Icons/Icons.anm";
+
+// MainHUD's ButtonDisplay with only Accept active (the completion screen waiting for A): the A button, then the
+// OK icon, at the game screen's bottom right, 9 pixels in (ButtonDisplay.RefreshLayout and Render, horizontal).
+// (ox, oy): where the game screen's (0, 0) is drawn.
+static void drawAcceptPrompt(float ox, float oy)
+{
+	const AnimSet* icons = sheetSet(dataSet(kIconsSet), OBJECT_PALETTE);
+	int icon = icons ? animFind(icons, "OkWhite") : -1;
+	if (!gButtonA.ok || icon < 0)
+		return;
+	uint32_t iconFrame = icons->anims[icon].firstFrame;
+	const float* bo = gSettings.buttonDisplayButtonOffset;
+	const float* to = gSettings.buttonDisplayTextOffset;
+	const float* io = gSettings.buttonDisplayIconOffset;
+	// RefreshLayout: from the origin, left by the icon (no text with an icon), the offsets and the button
+	float x = (float)CAMERA_FRAME_W - 9, y = (float)CAMERA_FRAME_H - 9;
+	x -= (float)((int)icons->frames[iconFrame].rectW + (int)bo[0] + (int)to[0] + gButtonA.w);
+	x += bo[0] + to[0];
+	// Render: the button (ButtonRender.Render: its bottom a pixel above the baseline), then the icon
+	float by = gSettings.buttonDisplayButtonVerticalCenter ? (float)(int)((float)gButtonA.h / 4.0f) + bo[1] : bo[1];
+	float bx = floorf(x), btop = floorf(y + by) - (float)gButtonA.h - 1;
+	Tex3DS_SubTexture sub = {
+		.width = (u16)gButtonA.w, .height = (u16)gButtonA.h,
+		.left = 0, .right = (float)gButtonA.w / gButtonA.tex.width,
+		.top = 1.0f, .bottom = 1.0f - (float)gButtonA.h / gButtonA.tex.height,
+	};
+	C2D_Image img = { &gButtonA.tex, &sub };
+	C2D_DrawImageAt(img, ox + bx, oy + btop, 0.9f, NULL, 1.0f, 1.0f);
+	x += (float)gButtonA.w + io[0];
+	animDrawFrame(icons, 0, iconFrame, ox + x, oy + y + io[1], 0.9f, false);
+}
+
+static const GameFont* fontNamed(const char* name)
+{
+	for (unsigned i = 0; i < sizeof(kFontNames) / sizeof(kFontNames[0]); i++)
+		if (!strcmp(kFontNames[i], name) && gFonts[i].ok)
+			return &gFonts[i];
+	return NULL;
+}
+
+// ---- Speech bubbles (SpeechBubbleFX.RenderOverlay) ----
+
+// A texture of tools/pack_buttons.py's (menu/<name>.t3x, its size in .btn)
+typedef struct {
+	C3D_Tex tex;
+	int     w, h;
+	bool    ok;
+} Glyph;
+
+static Glyph gBubble, gBubbleTip;
+// menu/GameStrings.txt: the lines the game shows (id, text)
+static struct { char id[48]; char text[96]; } gGameStrings[32];
+static int gGameStringCount;
+
+static void loadGlyphNamed(Glyph* g, const char* name)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "menu/%s.btn", name);
+	size_t size;
+	uint16_t* wh = dataReadFile(path, &size);
+	snprintf(path, sizeof(path), "menu/%s.t3x", name);
+	if (wh && size >= 4 && dataLoadTexture(path, &g->tex)) {
+		g->w = wh[0];
+		g->h = wh[1];
+		g->ok = true;
+	}
+	free(wh);
+}
+
+static void freeGlyph(Glyph* g)
+{
+	if (g->ok)
+		C3D_TexDelete(&g->tex);
+	g->ok = false;
+}
+
+static void loadSpeechBubbles(void)
+{
+	loadGlyphNamed(&gBubble, "BubbleRoundedNinePatch");
+	loadGlyphNamed(&gBubbleTip, "BubbleRoundedTip");
+	gGameStringCount = 0;
+	size_t size;
+	char* raw = dataReadFile("menu/GameStrings.txt", &size);
+	char* t = raw ? realloc(raw, size + 1) : NULL;
+	if (!t) {
+		free(raw);
+		return;
+	}
+	t[size] = 0;
+	for (char* line = strtok(t, "\n"); line && gGameStringCount < 32; line = strtok(NULL, "\n")) {
+		char* tab = strchr(line, '\t');
+		if (!tab)
+			continue;
+		*tab = 0;
+		snprintf(gGameStrings[gGameStringCount].id, sizeof(gGameStrings[0].id), "%s", line);
+		snprintf(gGameStrings[gGameStringCount].text, sizeof(gGameStrings[0].text), "%s", tab + 1);
+		gGameStringCount++;
+	}
+	free(t);
+}
+
+static void freeSpeechBubbles(void)
+{
+	freeGlyph(&gBubble);
+	freeGlyph(&gBubbleTip);
+	gGameStringCount = 0;
+}
+
+static const char* gameString(const char* id)
+{
+	for (int i = 0; i < gGameStringCount; i++)
+		if (!strcmp(gGameStrings[i].id, id))
+			return gGameStrings[i].text;
+	return id; // (LocID.GetString: a missing string shows its ID)
+}
+
+// A part of a glyph's texture (sx, sy, sw, sh) drawn over (dx, dy, dw, dh), its alpha times `alpha`
+static void drawGlyphPart(const Glyph* g, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh,
+                          float alpha)
+{
+	if (!g->ok || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0)
+		return;
+	Tex3DS_SubTexture sub = {
+		.width = (u16)sw, .height = (u16)sh,
+		.left = sx / g->tex.width, .right = (sx + sw) / g->tex.width,
+		.top = 1.0f - sy / g->tex.height, .bottom = 1.0f - (sy + sh) / g->tex.height,
+	};
+	C2D_Image img = { (C3D_Tex*)&g->tex, &sub };
+	C2D_ImageTint tint;
+	C2D_AlphaImageTint(&tint, alpha);
+	C2D_DrawImageAt(img, dx, dy, 0.9f, &tint, dw / sw, dh / sh);
+}
+
+// Renderer.WrapString(font, text, 0, width): broken at the last space before a line runs wider than `width`
+static int wrapString(const GameFont* f, const char* text, int width, char lines[][96], int max)
+{
+	int n = 0, len = (int)strlen(text), space = 0, start = 0;
+	char buf[96];
+	for (int i = 0; i < len;) {
+		char ch = text[i];
+		if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+			space = i++;
+			continue;
+		}
+		snprintf(buf, sizeof(buf), "%.*s", i + 1 - start, text + start);
+		if (fontMeasureWidth(f, buf) > (float)width && space - start > 0) {
+			if (n < max)
+				snprintf(lines[n++], 96, "%.*s", space - start, text + start);
+			start = space + 1;
+		}
+		i++;
+	}
+	if (n < max)
+		snprintf(lines[n++], 96, "%s", text + start);
+	return n;
+}
+
+// SideMissionCollectible's and CameoPickup's StateCollected Render: the celebration ("<name> found!", AverageJoe, white
+// over a black outline, centered) over the player who took it, sliding in and fading in half a second after the pickup,
+// out after 4 s (pickupCelebration: its place within the camera's frame and its alpha), at render priority 0: over the
+// scene, under the HUD
+static void drawPickupCelebrations(const Scene* s, float camX, float camY, float drawX, float drawY)
+{
+	const GameFont* f = fontNamed("AverageJoe");
+	if (!f)
+		return;
+	for (int i = 0; i < s->objectCount; i++) {
+		const SceneObject* o = s->objects[i];
+		if (o->kind != OBJ_PICKUP || !o->active)
+			continue;
+		const char* text;
+		float alpha, x, y;
+		if (!pickupCelebration((const Pickup*)o, camX, camY, 0, 0, &text, &alpha, &x, &y) || !(alpha > 0))
+			continue;
+		// (MeasureString: its width, and its tallest glyph's height)
+		int h = 0;
+		for (const unsigned char* c = (const unsigned char*)text; *c; c++) {
+			int gh = *c < 0x80 ? fontGlyphHeight(f, *c) : 0;
+			h = gh > h ? gh : h;
+		}
+		pickupCelebration((const Pickup*)o, camX, camY, fontMeasureWidth(f, text), (float)h, &text, &alpha, &x, &y);
+		u8 a = (u8)(255.0f * alpha);
+		menuDrawTextAligned(f, text, x - drawX, y - drawY, 1, 1, C2D_Color32(255, 255, 255, a), C2D_Color32(0, 0, 0, a));
+	}
+}
+
+// SpeechBubbleFX.RenderOverlay: the bubble (a nine-patch growing with its progress, fading in 4 steps, rising 20 px
+// into place, shaking), its tip under it once 70% open, its text (black, centered, 12 px a line) once open
+static void drawSpeechBubbles(const Scene* s, float drawX, float drawY)
+{
+	const GameFont* f = fontNamed("AverageJoe");
+	for (int i = 0; i < SCENE_MAX_BUBBLES; i++) {
+		const SpeechBubble* b = &s->bubbles[i];
+		if (!b->active || !(b->progress > 0) || !gBubble.ok || !gBubbleTip.ok || !f)
+			continue;
+		// Start: the text wrapped to 66 px, the bubble its width (80 if more than a line) + 14, its lines' height + 5
+		char lines[4][96];
+		int n = wrapString(f, gameString(b->locId), 66, lines, 4);
+		int textW = n == 1 ? (int)fontMeasureWidth(f, lines[0]) : 80;
+		int fullW = textW + 14, fullH = (n > 1 ? n : 1) * 12 + 5;
+		float fade = floorf(fminf(fmaxf(b->progress / 0.5f, 0), 1) * 4.0f) / 4.0f;
+		float rise = fminf(fmaxf(b->progress, 0), 1);
+		float shake = fminf(fmaxf(b->shakeTimer / 0.1f, 0), 1);
+		shake = shake * shake * shake;
+		float vx = b->x - sinf((b->shakeTimer + b->shakeTimer * b->shakeTimer) * 55.0f) * 2.0f * shake;
+		float vy = b->y + (1 - rise) * 20.0f - sinf(shake * (float)M_PI) * 1.0f;
+		vx = floorf(vx);
+		vy = floorf(vy);
+		int w = (int)((float)fullW * b->progress), h = (int)((float)fullH * b->progress);
+		w = w > 28 ? w : 28;
+		h = h > 16 ? h : 16;
+		float bx = vx + (float)(-(w / 2)), by = vy - 8 - (float)h;
+		int my = h / 2 < 8 ? 8 : h / 2 > 14 ? 14 : h / 2; // (its top and bottom margins)
+		const float mx = 14;
+		float sx = bx - drawX, sy = by - drawY;
+		float tw = (float)gBubble.w - 2 * mx, th = (float)gBubble.h - 2 * (float)my;
+		float cw = (float)w - 2 * mx, ch = (float)h - 2 * (float)my;
+		float srcX[3] = { 0, mx, mx + tw }, srcW[3] = { mx, tw, mx }, dstX[3] = { sx, sx + mx, sx + mx + cw }, dstW[3] = { mx, cw, mx };
+		float srcY[3] = { 0, (float)my, (float)my + th }, srcH[3] = { (float)my, th, (float)my };
+		float dstY[3] = { sy, sy + (float)my, sy + (float)my + ch }, dstH[3] = { (float)my, ch, (float)my };
+		for (int r = 0; r < 3; r++)
+			for (int c = 0; c < 3; c++)
+				drawGlyphPart(&gBubble, srcX[c], srcY[r], srcW[c], srcH[r], dstX[c], dstY[r], dstW[c], dstH[r], fade);
+		float tip = fminf(fmaxf((b->progress - 0.7f) / 0.3f, 0), 1);
+		if (tip > 0) {
+			float tipH = (float)(int)((float)gBubbleTip.h * tip);
+			drawGlyphPart(&gBubbleTip, 0, 0, (float)gBubbleTip.w, tipH, vx + (float)(-(gBubbleTip.w / 2)) - drawX,
+			              vy - (float)gBubbleTip.h + 1 - drawY, (float)gBubbleTip.w, tipH, fade);
+		}
+		if (!(b->progress >= 1))
+			continue;
+		float ty = by + (float)my - 2;
+		if (n == 1)
+			ty += 6;
+		for (int k = 0; k < n; k++) {
+			menuDrawTextAligned(f, lines[k], vx - drawX, ty - drawY, 1, 1, C2D_Color32(0, 0, 0, (u8)(255.0f * fade)), 0);
+			ty += 12;
+		}
+	}
+}
+
+// Text in the system font with an outline (the game's outlined fonts aren't ported), centered on (x, y) when
+// centered, else from its top left.
+static void drawOutlinedText(const char* str, float x, float y, float scale, u32 color, u32 outline, bool centered)
+{
+	if (!gTextBuf)
+		gTextBuf = C2D_TextBufNew(512);
+	C2D_TextBufClear(gTextBuf);
+	C2D_Text t;
+	C2D_TextParse(&t, gTextBuf, str);
+	C2D_TextOptimize(&t);
+	float w, h;
+	C2D_TextGetDimensions(&t, scale, scale, &w, &h);
+	if (centered) {
+		x -= w / 2;
+		y -= h / 2;
+	}
+	for (int dy = -1; dy <= 1; dy++)
+		for (int dx = -1; dx <= 1; dx++)
+			if (dx || dy)
+				C2D_DrawText(&t, C2D_WithColor, x + dx * 2, y + dy * 2, 0.6f, scale, scale, outline);
+	C2D_DrawText(&t, C2D_WithColor, x, y, 0.6f, scale, scale, color);
+}
+
+// A text cast's left edge from its point: Renderer.DrawTextAligned centers or right-aligns it on x only
+static float castTextAlign(const CutsceneCast* c, const GameFont* font)
+{
+	float scale = c->data->scale > 0 ? c->data->scale : 1;
+	float w = fontMeasureWidth(font, c->data->text);
+	return c->data->alignment == 1 ? ceilf(w * 0.5f) * scale : c->data->alignment == 2 ? w * scale : 0;
+}
+
+// (the 3DS's screen is narrower than the game's: a boss banner's texts start at least this far from its left edge)
+#define BANNER_TEXT_MARGIN 4.0f
+
+// CutscenePlayer.RenderOverlay: a playing cutscene drawn over everything, its casts placed on the screen (the
+// boss banners: their sprites and text).
+static void drawCutsceneOverlays(const Scene* s, float camX, float camY, float viewX, float viewY)
+{
+	for (int i = 0; i < s->objectCount; i++) {
+		if (sceneKindAt(s, i) != OBJ_CUTSCENE)
+			continue;
+		const SceneObject* o = s->objects[i];
+		if (!o->active)
+			continue;
+		const CutscenePlayer* cp = (const CutscenePlayer*)o;
+		if (!cp->data->renderedAsOverlay || cp->state != 1)
+			continue;
+		// (its texts moved right together, the name and the line under it still lined up, when one would start past
+		// the 3DS screen's left edge: the view, following the player inside the game's wider screen, cuts its left)
+		float textShift = 0;
+		for (int k = 0; k < cp->cs->castCount; k++) {
+			const CutsceneCast* c = &cp->casts[k];
+			const GameFont* font = c->data->kind == CS_CAST_TEXT && c->data->text[0] ? fontNamed(c->data->font) : NULL;
+			if (!font)
+				continue;
+			float left = camX + c->pos.x + c->offset.x - viewX - castTextAlign(c, font);
+			textShift = fmaxf(textShift, BANNER_TEXT_MARGIN - left);
+		}
+		for (int k = 0; k < cp->cs->castCount; k++) {
+			const CutsceneCast* c = &cp->casts[k];
+			if (!c->visible || c->alpha <= 0)
+				continue;
+			float x = camX + c->pos.x + c->offset.x - viewX, y = camY + c->pos.y + c->offset.y - viewY;
+			if (c->data->kind == CS_CAST_ANIMATION && c->anim.set && c->anim.visible) {
+				const AnimSet* set = sheetSet(c->anim.set, OBJECT_PALETTE);
+				if (!set)
+					continue;
+				C2D_ImageTint tint;
+				C2D_PlainImageTint(&tint, C2D_Color32f(1, 1, 1, c->alpha), 0);
+				animDrawFrameTinted(set, 0, animatorFrame(&c->anim), x, y, 0.6f, c->flipped, c->alpha < 1 ? &tint : NULL);
+			} else if (c->data->kind == CS_CAST_TEXT && c->data->text[0]) {
+				const uint8_t* tc = c->data->textColor, *oc = c->data->outlineColor;
+				u32 color = C2D_Color32(tc[0], tc[1], tc[2], (u8)(tc[3] * c->alpha));
+				u32 outline = C2D_Color32(oc[0], oc[1], oc[2], (u8)(oc[3] * c->alpha));
+				const GameFont* font = fontNamed(c->data->font);
+				if (font) {
+					// Renderer.DrawTextAligned: centered or right-aligned on x only (y is the baseline)
+					float scale = c->data->scale > 0 ? c->data->scale : 1;
+					x += textShift - castTextAlign(c, font);
+					fontDraw(font, c->data->text, x, y, scale, color, outline, 0.6f);
+				} else {
+					// (No such font packed: the system font stands in.)
+					float scale = (strstr(c->data->font, "HamatoYoshi") ? 0.85f : 0.5f) * c->data->scale;
+					drawOutlinedText(c->data->text, x, y, scale, color, outline, c->data->alignment == 1);
+				}
+			}
+		}
+	}
+}
+
+// The level complete screen's shake. MainHUD ticks in Scene2d.Tick before Playfield.PostTick, where the camera's
+// PostTick runs its shake: the engine's shakes from that frame on. The game ticks the screen after the scene's tick, so
+// the camera's turn this frame is run here (none in a freeze frame: the scene's PostTick doesn't run then).
+static void completionShake(void* ctx, float x, float y, float duration)
+{
+	Scene* s = (Scene*)ctx;
+	sceneCameraShake(s, x, y, duration);
+	if (s->frozeThisFrame)
+		return;
+	for (int i = 0; i < s->objectCount; i++)
+		if (s->objects[i]->kind == OBJ_CAMERA && s->objects[i]->active && s->objects[i]->initialized) {
+			sceneUpdateCameraShake(s, FRAME_TIME);
+			break;
+		}
+}
+
+// MainHUD.CanShowCompletionHUD: the player is on the ground (or celebrating), and not down with lives left; and no
+// power level popup up (story mode). The engine checks after the frame's message 34 and TickPowerLevelUp, the game
+// before storyPowerLevelUps and hudTick: the frame's new popups, and the one showing as that tick leaves it.
+static bool canShowCompletionHUD(const Player* pl, const Hud* mainHud)
+{
+	const Character* c = &pl->c;
+	if (c->obj.active) {
+		bool ko = c->state == PLAYER_STATE_KO || c->state == PLAYER_STATE_KO + 1;
+		if ((!charIsOnGround(c) && c->state != PLAYER_STATE_LEVEL_CELEBRATION) || (ko && pl->lifeCount > 0))
+			return false;
+	}
+	if (gStory)
+		for (int i = 0; i < pl->powerLevelUps; i++) { // (storyPowerLevelUps' popups, as it shows them)
+			int type = pl->powerLevelUpTypes[i][0], bonus = pl->powerLevelUpTypes[i][1];
+			if (type == POWER_LEVEL_EXTRA_H_P || type == POWER_LEVEL_EXTRA_N_P || type == POWER_LEVEL_EXTRA_LIFE ||
+			    bonus == POWER_BONUS_SPECIAL_ATTACK_AIR || bonus == POWER_BONUS_SPECIAL_ATTACK_DODGE ||
+			    bonus == POWER_BONUS_RADICAL_MODE)
+				return false;
+		}
+	return !hudPowerLevelUpShownAfter(mainHud, FRAME_TIME);
+}
+
+// ---- MainHUD's go arrow (UpdateGoArrow) ----
+// Once an enemy is down, a player in control and the camera free but standing still a while, the HUD flashes an
+// arrow the way the camera path goes (announced by "Go!" the first time after each camera block).
+
+static const char kGoArrowSet[] = "anim/HUD/Go/Go.anm";
+static const float kGoArrowPos[2] = { 396, 73 }; // (the HUD's GoArrow control, on its 480x270 screen)
+
+// Each room's scene has its own MainHUD, so its own arrow.
+typedef struct {
+	Animator anim;
+	bool     canBeDisplayed; // _goArrowCanBeDisplayed: a camera path, no auto scroll (not survival)
+	bool     visible, foundPlayer, unlocked, hasCameraPos, playedVO, killedOneEnemy;
+	float    cameraX, cameraY;
+	float    initialNagTimer, repeatNagTimer;
+	int      repeatNagCount;
+} GoArrow;
+static GoArrow gGo[LEVEL_MAX_ROOMS];
+
+// MainHUD.Reset's, for each room's scene
+static void goArrowReset(const Scene* scenes, int roomCount)
+{
+	const AnimSet* set = dataSet(kGoArrowSet);
+	memset(gGo, 0, sizeof(gGo));
+	for (int r = 0; r < roomCount; r++) {
+		GoArrow* go = &gGo[r];
+		if (set) {
+			animatorInit(&go->anim, set);
+			go->anim.visible = false; // (hidden: its sound isn't heard as it loads)
+			int a = animFind(set, "Go"); // (StartAnim)
+			if (a >= 0)
+				animatorSetAnim(&go->anim, a);
+		}
+		go->unlocked = true;
+		go->initialNagTimer = 3.5f;
+		go->canBeDisplayed = !sceneAutoScroll(&scenes[r]) && scenes[r].camera->waypointCount > 0;
+	}
+	if (set)
+		preloadSheets(set, 0, NULL, 0); // (preloaded with the level)
+}
+
+// The arrow's animation for the camera path where the screen is: up or down where it climbs or drops more than it
+// goes along, else across.
+static const char* goArrowAnim(const GoArrow* go, const StageCamera* cam)
+{
+	const char* anim = "Go";
+	int sx = (int)cam->x, sy = (int)cam->y; // GetScreenZone
+	for (int i = 1; i < cam->waypointCount; i++) {
+		float x0 = cam->waypoints[i - 1][0], y0 = cam->waypoints[i - 1][1];
+		float vx = cam->waypoints[i][0] - x0, vy = cam->waypoints[i][1] - y0;
+		int rx = (int)x0, ry = vy < 0 ? (int)(y0 + vy) : (int)y0, rw = (int)vx, rh = (int)fabsf(vy);
+		if (!(rx < sx + CAMERA_FRAME_W && sx < rx + rw && ry < sy + CAMERA_FRAME_H && sy < ry + rh)) // (Intersects)
+			continue;
+		anim = "Go";
+		float len = sqrtf(vx * vx + vy * vy);
+		if (len > 0) {
+			vx /= len;
+			vy /= len;
+		}
+		if (!(fabsf(vy) >= fabsf(vx)))
+			continue;
+		if (vy < 0)
+			anim = "Goup";
+		else if (go->anim.set && animFind(go->anim.set, "Godown") >= 0)
+			anim = "Godown";
+	}
+	return anim;
+}
+
+static void goArrowUpdate(GoArrow* go, Scene* s, const StageCamera* cam, bool hudBusy, float dt)
+{
+	if (!go->anim.set || !go->canBeDisplayed)
+		return;
+	if (go->visible) // (the HUD's own tick of the arrow)
+		animatorTick(&go->anim, dt);
+	bool foundPlayerBefore = go->foundPlayer, unlockedBefore = go->unlocked;
+	bool hadCameraPos = go->hasCameraPos;
+	float cameraXBefore = go->cameraX, cameraYBefore = go->cameraY;
+	go->foundPlayer = false; // IsAnyPlayerInControl
+	for (int i = 0; i < s->playerCount; i++) {
+		if (playerHasControl(s->players[i]))
+			go->foundPlayer = true;
+		if (s->players[i]->enemiesDefeated > 0)
+			go->killedOneEnemy = true;
+	}
+	go->unlocked = !cam->blocked;
+	go->cameraX = cam->x;
+	go->cameraY = cam->y;
+	go->hasCameraPos = true;
+	if (!foundPlayerBefore && go->foundPlayer && go->killedOneEnemy) {
+		cameraXBefore = go->cameraX;
+		cameraYBefore = go->cameraY;
+		hadCameraPos = true;
+	}
+	if (cutsceneDetectLock(s) || hudBusy) // (a cutscene, or the completion screen)
+		go->unlocked = false;
+	if (go->unlocked && go->foundPlayer && go->killedOneEnemy) {
+		if (!unlockedBefore) {
+			go->initialNagTimer = 0.35f;
+			go->repeatNagTimer = 0;
+			go->playedVO = false;
+		}
+		if (hadCameraPos && (go->cameraX != cameraXBefore || go->cameraY != cameraYBefore)) {
+			go->initialNagTimer = 3.5f;
+			go->repeatNagTimer = 0;
+			go->repeatNagCount = 0;
+		} else {
+			go->initialNagTimer -= dt;
+		}
+		if (go->initialNagTimer <= 0 && !go->visible) {
+			go->repeatNagTimer -= dt;
+			if (go->repeatNagTimer <= 0) {
+				if (!go->playedVO) {
+					audioPlayName("VO\\GoMessage");
+					go->playedVO = true;
+				}
+				go->visible = true;
+				go->anim.visible = true;
+				animatorReplay(&go->anim);
+				// Play: only a different animation starts over
+				const char* anim = goArrowAnim(go, cam);
+				if (strcmp(animatorName(&go->anim), anim) != 0)
+					animatorSetAnim(&go->anim, animFind(go->anim.set, anim));
+				go->repeatNagTimer = 0.7f;
+				if (++go->repeatNagCount >= 3) {
+					go->repeatNagTimer = 3;
+					go->repeatNagCount = 0;
+				}
+			}
+		}
+	} else {
+		go->initialNagTimer = 3.5f;
+		go->repeatNagCount = 0;
+		go->visible = false;
+	}
+	if (go->visible && go->anim.finished)
+		go->visible = false;
+}
+
+static void goArrowDraw(const GoArrow* go, float ox, float oy)
+{
+	if (!go->visible || !go->anim.set)
+		return;
+	const AnimSet* set = sheetSet(go->anim.set, 0); // (its control's palette)
+	if (set)
+		animDrawFrame(set, 0, animatorFrame(&go->anim), ox + kGoArrowPos[0], oy + kGoArrowPos[1], 0.9f, false);
+}
+
+// FootMotorcycle.RenderHUD and Hazard.RenderHUD (WarningIcon.RenderHUD): its warning at the screen's edge on its side
+// (the 3DS screen's edges), at its height.
+static void drawEnemyWarning(const Scene* s, int i, float drawY)
+{
+	ObjectKind kind = sceneKindAt(s, i);
+	if (kind != OBJ_ENEMY && kind != OBJ_HAZARD)
+		return;
+	const SceneObject* o = s->objects[i];
+	const Animator* w = kind == OBJ_ENEMY ? &((const Enemy*)o)->warning : &((const Hazard*)o)->warning;
+	if (!o->active || !w->set || !w->visible)
+		return;
+	const AnimSet* set = sheetSet(w->set, 0);
+	const float cx = s->camera->x + CAMERA_FRAME_W / 2.0f;
+	if (set)
+		animDrawFrame(set, 0, animatorFrame(w), o->pos.x < cx ? 0.0f : 400.0f, o->pos.y - o->pos.z - drawY, 0.9f, false);
+}
+
+static void drawEnemyWarnings(const Scene* s, float drawX, float drawY)
+{
+	for (int i = 0; i < s->objectCount; i++)
+		drawEnemyWarning(s, i, drawY);
+	(void)drawX;
+}
+
+// Throwable.RenderHUD: a falling object's warning marker on the ground under where it warned from (where it was, at
+// its height, then down by how high above the ground it was placed)
+static void drawThrowableMarker(const Scene* s, int i, float drawX, float drawY)
+{
+	if (sceneKindAt(s, i) != OBJ_PROJECTILE)
+		return;
+	const Projectile* p = (const Projectile*)s->objects[i];
+	if (!p->c.obj.active || !p->warningMarkerVisible || !p->marker.set)
+		return;
+	const AnimSet* set = sheetSet(p->marker.set, 0);
+	if (set)
+		animDrawFrame(set, 0, animatorFrame(&p->marker), p->markerPos.x - drawX,
+		              p->markerPos.y - p->markerPos.z + p->markerOffsetY - drawY, 0.9f, false);
+}
+
+static void drawThrowableMarkers(const Scene* s, float drawX, float drawY)
+{
+	for (int i = 0; i < s->objectCount; i++)
+		drawThrowableMarker(s, i, drawX, drawY);
+}
+
+// GameCamera2d.RenderHUD: its HUD (none on a stage's camera), then its fader (ColorFadeFX.Render) over the screen. At
+// the HUD's depth: the HUD drawn after it shows over it, what's under it is covered.
+static void drawCameraFader(const Scene* s)
+{
+	if (s->faderState == FADER_FADED_IN || s->faderColor[3] == 0)
+		return;
+	const uint8_t* fc = s->faderColor;
+	int fa = (int)(sceneFaderIntensity(s) * (fc[3] / 255.0f) * 255.0f);
+	C2D_DrawRectSolid(0, 0, 0.9f, 400, 240, C2D_Color32(fc[0], fc[1], fc[2], (u8)fa));
+}
+
+// MainHUD.Render's RenderGameObjectForHUD: every active object's RenderHUD in the scene's order. The camera is one of
+// them, so its fader is drawn a second time here (Scene2d.Render drew it once already, CurrentCamera.RenderHUD into the
+// HUD view): the game under it darkened twice, the warnings and markers after the camera in the list once, the
+// panels and the HUD menu (drawn after this) not at all.
+static void drawObjectHUDs(const Scene* s, float drawX, float drawY)
+{
+	for (int i = 0; i < s->objectCount; i++) {
+		if (sceneKindAt(s, i) == OBJ_CAMERA && s->objects[i]->active)
+			drawCameraFader(s);
+		drawEnemyWarning(s, i, drawY);
+		drawThrowableMarker(s, i, drawX, drawY);
+	}
+}
+
+// SurvivalPortal.Render's "x<amount>" beside a crystal reward's icon (DrawTextAligned at the front: over the stage)
+static bool survivalPortalIconAt(const SurvivalPortal* p, float* x, float* y, float* z);
+static void drawSurvivalPortalTexts(const Scene* s, float drawX, float drawY)
+{
+	const GameFont* f = fontNamed("NutshellNewsOutline");
+	for (int i = 0; f && i < s->objectCount; i++) {
+		if (sceneKindAt(s, i) != OBJ_SURVIVAL_PORTAL)
+			continue;
+		const SurvivalPortal* p = (const SurvivalPortal*)s->objects[i];
+		float x, y, z;
+		if (!p->obj.active || p->iconAmount < 0 || !p->iconVisible || !p->icon.set || !p->icon.visible ||
+		    !survivalPortalIconAt(p, &x, &y, &z))
+			continue;
+		char text[16];
+		snprintf(text, sizeof(text), "x%d", p->iconAmount);
+		float ox = p->iconAmount < 10 ? 2.0f : -2.0f, oy = 5.0f;
+		menuDrawTextAligned(f, text, x + ox - drawX, y - z + oy - drawY, 0, 1, 0xFFFFFFFF, 0xFF000000);
+	}
+}
+
+// ChromeDome.Render's first-person view (FakeHUD: over the stage, under the HUD): his fist, then his helmet's view and
+// its UI over it, on the camera, flashing with him (TintedFlashEffect: the fist and the helmet)
+static void drawChromeDomeViews(const Scene* s, float drawX, float drawY)
+{
+	for (int i = 0; i < s->objectCount; i++) {
+		if (sceneKindAt(s, i) != OBJ_ENEMY)
+			continue;
+		const SceneObject* o = s->objects[i];
+		ChromeDomeView v;
+		if (!enemyChromeDomeView((const Enemy*)o, s, &v))
+			continue;
+		uint8_t color[4], mode;
+		bool flashing = flashCurrent(&((const Character*)o)->flash, color, &mode) && color[3];
+		// (the color with its amount as the tint, as actorFlash makes it: AlphaBlend's lerp, or Flash mode's color
+		// through anim.c's flash stage, which takes it from the tint)
+		C2D_ImageTint tint;
+		bool tinted = flashing && (mode == FLASH_MODE_ALPHA_BLEND || mode == FLASH_MODE_FLASH);
+		if (tinted)
+			C2D_PlainImageTint(&tint, C2D_Color32(color[0], color[1], color[2], 255), color[3] / 255.0f);
+		const Animator* parts[3] = { v.punch, v.hud, v.hudOverlay };
+		for (int k = 0; k < 3; k++) {
+			const Animator* a = parts[k];
+			const AnimSet* set = a->visible ? sheetSet(a->set, OBJECT_PALETTE) : NULL;
+			if (!set)
+				continue;
+			float x = (k == 0 ? v.x : v.hudX) - drawX, y = (k == 0 ? v.y : v.hudY) - drawY;
+			bool flip = k == 0 && v.flipped, flash = flashing && k < 2;
+			if (flash && mode == FLASH_MODE_FLASH)
+				animBeginFlash(C2D_Color32(color[0], color[1], color[2], 255), color[3] / 255.0f);
+			if (flash && mode == FLASH_MODE_TRAIL)
+				animBeginTrail(color);
+			animDrawFrameTinted(set, 0, animatorFrame(a), x, y, 0.85f, flip, flash && tinted ? &tint : NULL);
+			if (flash && mode == FLASH_MODE_FLASH)
+				animEndFlash();
+			if (flash && mode == FLASH_MODE_TRAIL)
+				animEndTrail();
+		}
+	}
+}
+
+// RadicalModeHUD.Render (radical mode's start, the scene held): (its start) the three trails' four copies each closing
+// in on the player, in their colors, the last first, then the player (its RadicalModeStart, or its frame held in the
+// air); (its flash) the player in the flash's color, then the flash (FX/RadicalMode's Fx<character>) over it. MainHUD
+// draws it before its HUD menu (so under the menu's RadicalMode group: drawRadicalModeGroup), the How To Play after.
+static void drawRadicalModeHUD(const Player* p, float drawX, float drawY, float depth)
+{
+	const __typeof__(p->radicalHud)* r = &p->radicalHud;
+	if (r->state == 0)
+		return;
+	const AnimSet* set = r->player.set ? sheetSet(r->player.set, gPlayerPalette) : NULL;
+	if (!set)
+		return;
+	float x = r->playerX - drawX, y = r->playerY - drawY;
+	uint8_t color[4], mode;
+	if (r->state == 1) {
+		static const float dirs[4][2] = { { 1, 1 }, { 1, -1 }, { -1, -1 }, { -1, 1 } };
+		for (int k = 2; k >= 0; k--) {
+			if (!r->trailVisible[k] || !flashCurrent(&r->trailFlash[k], color, &mode))
+				continue;
+			float off = 48.0f * (r->trailProgress[k] > 0 ? r->trailProgress[k] : 0);
+			animBeginTrail(color);
+			for (int l = 0; l < 4; l++)
+				animDrawFrame(set, 0, animatorFrame(&r->trails[k]), floorf(x + off * dirs[l][0]),
+				              floorf(y + off * dirs[l][1]), depth, r->playerFlipped);
+			animEndTrail();
+		}
+		animDrawFrame(set, 0, animatorFrame(&r->player), floorf(x), floorf(y), depth, r->playerFlipped);
+		if (r->underlay.visible) // (RadicalModePlayerUnderlay: Mondo's skateboard, after him)
+			animDrawFrame(set, 0, animatorFrame(&r->underlay), floorf(x), floorf(y), depth, r->playerFlipped);
+	} else {
+		if (flashCurrent(&r->flashFlash, color, &mode)) {
+			animBeginTrail(color);
+			animDrawFrame(set, 0, animatorFrame(&r->player), floorf(x), floorf(y), depth, r->playerFlipped);
+			animEndTrail();
+		}
+		const AnimSet* fx = r->flashSet && r->flash.visible ? sheetSet(r->flashSet, OBJECT_PALETTE) : NULL;
+		if (fx)
+			animDrawFrame(fx, 0, animatorFrame(&r->flash), floorf(x), floorf(y), depth, false);
+	}
+}
+
+// The HUD menu's RadicalMode group (shown while radical mode's start or flash is), drawn in the menu's order: after the
+// panels, the boss bars and the popups, before the balloon minigame's title. Its background (RadicalModeBackground,
+// black at 192, eased in and out) over all that and what RadicalModeHUD.Render drew before it (MainHUD: the trails),
+// then RadicalModePlayer, RadicalModePlayerUnderlay and RadicalModeFlash as they are (the player plainly, the flash
+// again).
+static void drawRadicalModeGroup(const Player* p, float drawX, float drawY, float depth)
+{
+	const __typeof__(p->radicalHud)* r = &p->radicalHud;
+	if (r->state == 0)
+		return;
+	float bp = r->backgroundShown;
+	C2D_DrawRectSolid(0, 0, depth, 400, 240, C2D_Color32(0, 0, 0, (u8)(int)(192.0f * bp))); // (Color.Lerp: truncated)
+	const AnimSet* set = r->player.set ? sheetSet(r->player.set, gPlayerPalette) : NULL;
+	float x = r->playerX - drawX, y = r->playerY - drawY;
+	if (set) {
+		animDrawFrame(set, 0, animatorFrame(&r->player), floorf(x), floorf(y), depth, r->playerFlipped);
+		if (r->underlay.visible)
+			animDrawFrame(set, 0, animatorFrame(&r->underlay), floorf(x), floorf(y), depth, r->playerFlipped);
+	}
+	const AnimSet* fx = r->flashSet && r->flash.visible ? sheetSet(r->flashSet, OBJECT_PALETTE) : NULL;
+	if (fx)
+		animDrawFrame(fx, 0, animatorFrame(&r->flash), floorf(x), floorf(y), depth, false);
+}
+
+// MainHUD at the level's end: the level complete message gives the completion screen its tally; once the boss's
+// outro is over it shows (when the player can), A has it disappear, then the post-credit cutscene plays.
+// The stage's end (message 75, GameInfo.OnEndStage): the screen fades to black over a second (the context
+// switch: the stage stops ticking meanwhile, and the music fades out with the screen), then the stage unloads,
+// fading its music out over 1.5 s (Stage.Uninit), and the CutsceneContext plays the stage's endings (its general
+// one, then the player's character's if it has them: stages.txt, tools/pack_stagelist.py); once they're over, the
+// context switch to the next arcade stage fades the music out over a second, the screen black, then that stage
+// loads (state 10). After the last stage its endings end with the pizza party, then the context switch goes to the
+// credits (state 11: the stage freed first, then the CreditsMenu loaded and played like a context of its own, then
+// back to the menu: the arcade's leaderboard isn't ported). Holding START a second skips the cutscenes left (CutsceneContext's HoldToSkipControl).
+#define END_STAGE_FADE 1.0f
+#define STORY_BANK "Story" // (the story intro's sounds, tools/pack_story_audio.py; the endings' are in their stage's bank)
+static float gEndStageFade;
+static bool  gContextSwitching, gContextSwitched; // (SwitchToContext from the stage: stageSwitchToContext)
+static Ending* gEnding;
+static HoldToSkip gSkip;
+static char gEndings[3][64]; // CutsceneContext.CutscenesToLoad
+static int gEndingCount, gEndingNext;
+static int gNextStage; // CutsceneContext.NextContext: the next arcade stage's number (0: none)
+static bool gLastLevel; // (StageData.IsLastLevel: its next context the credits)
+static int gStageTotal; // (StageList's stages: CompleteSeason's "All")
+// The player info across an arcade game's stages: its lives and score stay (GamePlayerInfo.StartLevel resets the
+// rest: HP, ninja power, combo, the stage's tally, which a fresh player has already). Set on going to the next
+// stage; any other load starts a new game.
+static struct {
+	bool carry;
+	int  score, lives;
+} gArcadeInfo;
+// GameInfo.ArcadeContinuesLeft (ResetArcade: ArcadeStartingContinueCount for the difficulty, set with the first
+// stage's settings; -1 until then)
+static int gContinuesLeft = -1;
+// GameInfo.ArcadeSessionTime: the arcade game's earlier stages' times (ApplyLevelEndArcadeStats, at a stage's end and
+// the game over), the pause menu's timer counting on from it
+static float gArcadeSessionTime;
+// MainHUD's game over: called (one player in arcade: KO with no lives left), and the 2 s before OnGameOver
+static bool  gCalledGameOver;
+static float gDelayGameOver;
+
+// The stage's line of stages.txt: its endings (for the character) and its arcade successor.
+static void readStageEnd(int stage, const char* character)
+{
+	gEndingCount = gEndingNext = gNextStage = gStageTotal = 0;
+	gLastLevel = false;
+	size_t size;
+	char* text = dataReadFile("stages.txt", &size);
+	if (!text)
+		return;
+	char* t = realloc(text, size + 1);
+	if (!t) {
+		free(text);
+		return;
+	}
+	t[size] = 0;
+	for (char* line = strtok(t, "\n"); line; line = strtok(NULL, "\n")) {
+		char* f[5] = { line, NULL, NULL, NULL, NULL };
+		for (int k = 1; k < 5; k++) {
+			char* tab = f[k - 1] ? strchr(f[k - 1], '\t') : NULL;
+			if (tab) {
+				*tab = 0;
+				f[k] = tab + 1;
+			}
+		}
+		gStageTotal++;
+		if (atoi(f[0]) != stage || !f[3])
+			continue;
+		gNextStage = f[1] ? atoi(f[1]) : 0;
+		if (f[2][0])
+			snprintf(gEndings[gEndingCount++], sizeof(gEndings[0]), "%s", f[2]);
+		if (f[3][0]) // (StageData.GetCharacterEnding)
+			snprintf(gEndings[gEndingCount++], sizeof(gEndings[0]), "%s%s", f[3], character);
+		gLastLevel = f[4] && atoi(f[4]) != 0;
+		if (gLastLevel) // (GameInfo.OnEndStage: the last level's endings end with the pizza party)
+			snprintf(gEndings[gEndingCount++], sizeof(gEndings[0]), "%s", "PizzaParty");
+	}
+	free(t);
+}
+
+// CutsceneContext: the next ending that's there (NULL once they're over).
+static Ending* nextEnding(void)
+{
+	// (its pictures load here, on the black screen: not late loads)
+	bool logging = animSetLateLogging(false);
+	const char* last;
+	int late = animLateLoads(&last);
+	char saved[96];
+	snprintf(saved, sizeof(saved), "%s", last);
+	Ending* e = NULL;
+	dataDecodeBegin(); // (its pictures decoded as the next are read)
+	while (!e && gEndingNext < gEndingCount)
+		e = endingCreate(gEndings[gEndingNext++]);
+	dataDecodeEnd();
+	animSetLateLoads(late, saved);
+	animSetLateLogging(logging);
+	return e;
+}
+
+static void stageSwitchToContext(float duration);
+static void cutsceneContextDoneLoading(void);
+
+static int tickLevelEnd(Scene* s, Player* pl, const Hud* mainHud, CompletionHUD* hud, int state, bool* postCreditStarted,
+                        u32 down, u32 held, int stageIndex, char* const* stagePaths)
+{
+	// (message 74 comes once: not again after the screen has gone, which clears its tally)
+	if (s->levelCompleted && !hud->hasInfo && state == 0) {
+		LevelCompleteInfo info = { s->levelCompleteTime, s->levelCompleteHits, s->levelCompleteStreak, s->levelCompleteKOs };
+		// (GameInfo.CurrentStageData.Index: the stage's number)
+		const char* n = strstr(stagePaths[stageIndex], "Stage_");
+		completionSetInfo(hud, &info, n ? atoi(n + 6) : 1);
+		if (s->story) { // (MainHUD on message 74 in story mode: the stage's completion count and best time saved)
+			storyKeepHero(pl);
+			storyLevelCompleted(n ? atoi(n + 6) : 1, s->levelCompleteTime);
+		}
+		audioPlayMusic(gSettings.completionMusic, "", false, false, 1); // (MainHUD on message 74)
+	}
+	// (MainHUD.Tick switches to the screen at its end, after its state machine has ticked: the screen's constructor
+	// now, its first tick the next frame. None of MainHUD.Tick in a freeze frame: Scene2d.TickFreezeFrame returns
+	// before the HUD's tick, so neither the switch nor the screen's states 4 and 5.)
+	if (s->frozeThisFrame && (state == 0 || state == 4 || state == 5))
+		return state;
+	bool justShown = false;
+	if (s->levelCompletionRequested && canShowCompletionHUD(pl, mainHud)) {
+		if (state != 4) {
+			state = 4;
+			completionShow(hud);
+			justShown = true;
+		}
+		s->levelCompletionRequested = false;
+	}
+	if (state == 4 && !justShown) {
+		if (down & KEY_A)
+			completionConfirm(hud); // (MainHUD.Accept)
+		completionTick(hud, FRAME_TIME, completionShake, s);
+		if (completionIsDisappearing(hud)) {
+			// MainHUD.StateCompletionHUD's destructor resets the screen: it's gone at once (its own disappearing,
+			// a part at a time, never gets to show).
+			completionReset(hud);
+			state = 5;
+			*postCreditStarted = false;
+		}
+	} else if (state == 5) {
+		completionTick(hud, FRAME_TIME, completionShake, s);
+		if (!completionOnScreen(hud) && !*postCreditStarted) {
+			SceneObject* o = s->postCreditCutscene ? sceneFindByName(s, s->postCreditCutscene) : NULL;
+			if (o)
+				sceneSetActive(s, o, true);
+			*postCreditStarted = true;
+		} else if (*postCreditStarted) {
+			SceneObject* o = s->postCreditCutscene ? sceneFindByName(s, s->postCreditCutscene) : NULL;
+			if (!o || !o->active || o->kind != OBJ_CUTSCENE || cutscenePlayerIsDone((CutscenePlayer*)o)) {
+				state = 6; // (message 75: GameInfo.OnEndStage: CutsceneContext.SwitchTo, 1 s black, the music faded)
+				stageSwitchToContext(END_STAGE_FADE);
+			}
+		}
+	} else if (state == 6) {
+		// (faded out, the switch: Stage.Uninit's StopMusic(1.5), the CutsceneContext's load, its first cutscene)
+		if (gContextSwitched) {
+			gContextSwitching = gContextSwitched = false;
+			audioStopMusic(1.5f);
+			readStageEnd(s->stageNumber, pl->pf->internalName);
+			// GameInfo.OnEndStage: the arcade's last level's achievements (ClassicCouch's needs more than one player),
+			// then the story's progress
+			if (gLastLevel && !gStory) {
+				if (gDifficulty == 2)
+					achievementUnlock(ACH_LIKE_THE_OLD_DAYS);
+				if (gContinuesLeft == gSettings.arcadeStartingContinueCount[gDifficulty])
+					achievementUnlock(ACH_MASTER_OF_ONE);
+			}
+			achievementsUpdateStoryProgression(gStageTotal);
+			saveAchievements();
+			gEnding = nextEnding();
+			holdToSkipReset(&gSkip);
+			if (gEnding) {
+				cutsceneContextDoneLoading();
+				state = 8;
+			} else { // (no cutscene: OnEndStage switched to the next context straight away)
+				state = gLastLevel ? 11 : gStory ? 16 : gNextStage > 0 ? 10 : 7;
+			}
+		}
+	} else if (state == 8) {
+		// CutsceneContext.Tick: its player's (StateWaiting's tick starts it; its actions; StateFinished the tick after
+		// they're done), then the hold to skip; done, the next cutscene at once (Init, Reset: waiting), else End
+		endingTick(gEnding, FRAME_TIME);
+		holdToSkipTick(&gSkip, held, FRAME_TIME);
+		if (endingIsDone(gEnding)) {
+			if (gEnding && gEndingNext > 0)
+				cinematicDone(gEndings[gEndingNext - 1]);
+			if (gEndingNext < gEndingCount) {
+				endingDestroy(gEnding);
+				gEnding = nextEnding();
+			}
+			if (!gEnding || endingIsDone(gEnding)) { // (End: SwitchToContext(NextContext, 1 s black, fadeOutMusicEnd))
+				stageSwitchToContext(END_STAGE_FADE);
+				state = 9;
+			}
+		} else if (holdToSkipTriggered(&gSkip)) { // (CutsceneContext.End: the cutscenes left marked done)
+			for (int k = gEnding && gEndingNext > 0 ? gEndingNext - 1 : gEndingCount; k < gEndingCount; k++)
+				cinematicDone(gEndings[k]);
+			stageSwitchToContext(END_STAGE_FADE);
+			state = 9;
+		}
+	} else if (state == 9) {
+		// (the cutscene, no longer ticked, fading out over a second; faded out, the switch: the next context)
+		if (gContextSwitched) {
+			gContextSwitching = gContextSwitched = false;
+			endingDestroy(gEnding);
+			gEnding = NULL;
+			saveAchievements();
+			// (11: the CreditsMenu; 16: story mode's world map, GameInfo.OnEndStage's)
+			state = gLastLevel ? 11 : gStory ? 16 : gNextStage > 0 ? 10 : 7;
+		}
+	} else if (state == 14) { // (OnGameOver: SwitchToContext(GameOverMenu, 1 s black): faded out, the switch)
+		if (gContextSwitched) {
+			gContextSwitching = gContextSwitched = false;
+			saveAchievements();
+			state = 15;
+		}
+	}
+	return state;
+}
+
+// Draws the heightmap over the stage: walls red, raised ground yellow, pits blue.
+static void drawCollision(const Stage* st, float viewX, float viewY)
+{
+	const TstgHeader* h = st->hdr;
+	int ts = h->hmTileSize;
+	for (int ty = (int)viewY / ts; ty <= (int)(viewY + 240) / ts && ty < h->hmHeight; ty++) {
+		for (int tx = (int)viewX / ts; tx <= (int)(viewX + 400) / ts && tx < h->hmWidth; tx++) {
+			int16_t height;
+			uint16_t flags;
+			if (!stageCell(st, tx, ty, &height, &flags))
+				continue;
+			u32 color;
+			if (height >= TSTG_HM_WALL_HEIGHT)
+				color = C2D_Color32(255, 40, 40, 90);
+			else if (height <= TSTG_HM_PIT_HEIGHT)
+				color = C2D_Color32(40, 80, 255, 110);
+			else if (height > 0)
+				color = C2D_Color32(255, 220, 0, (u8)(60 + (height > 120 ? 120 : height)));
+			else
+				continue;
+			C2D_DrawRectSolid(tx * ts - viewX, ty * ts - viewY, 0.9f, ts, ts, color);
+		}
+	}
+}
+
+static int findStageIndex(char* const* paths, int count, const char* needle)
+{
+	for (int i = 0; i < count; i++)
+		if (strstr(paths[i], needle))
+			return i;
+	return 0;
+}
+
+// The level file for a stage: level/<the stage's folder>.lvl.
+// ---- Sound ----
+
+// The scene's random generator for the sounds' picks (the game's shared one).
+static int audioRandInt(void* ctx, const char* site, int start, int end) { return sceneRandomInt(ctx, site, start, end); }
+static float audioRandFloat(void* ctx, const char* site, float start, float end)
+{
+	return sceneRandomFloat(ctx, site, start, end);
+}
+
+static void playSoundHook(const char* name) { audioPlayName(name); }
+static void playHook(int id) { audioPlay(id, -1); }
+static const AudioHooks kAudioHooks = { audioFind, audioIsLooped, playHook, audioStop, audioIsPlaying,
+                                        audioPlayMusic, audioStopMusic, audioCurrentMusic };
+
+// Stage's generic level intro line: whether it's still to come, and its retry delay.
+static bool  gPlayedLevelIntroVO;
+static float gDelayLevelIntroVO = 0.5f;
+
+// ContextManager as a stage starts (DoneLoading once the title card's out): the updates still to come that return
+// before the stage's tick (DoneLoading's own, then _justDoneLoading's). Its LoadingState.FadeIn is gContextLoading.
+static int gContextSkips;
+
+// DoneLoading: StartContextFadeIn (Stage.ContextFadeIn: the stage's music) and RequestFadeIn(0.3): the stage fades in
+// from the title card's black, ContextManager loading until the fade's in.
+static void stageContextDoneLoading(Scene* scene)
+{
+	scenePlayMusic(scene);
+	contextFadeIn(0.3f);
+	gContextLoading = true;
+	gContextSkips = 2;
+}
+
+// SwitchToContext from the stage (its game over's: the stage no longer ticked while it fades out over a second, the music
+// with it; LoadingState.FadeOut), and its last update (faded out: the next context's load)
+static const uint8_t kContextBlack[4] = { 0, 0, 0, 255 };
+
+static void stageSwitchToContext(float duration)
+{
+	contextFadeOut(duration, kContextBlack);
+	gContextFade.requestFadeOut = false;
+	audioStopMusic(duration); // (fadeOutMusic)
+	gContextSwitching = true;
+	gContextSwitched = false;
+}
+
+// The CutsceneContext's DoneLoading (the stage's endings): RequestFadeIn(0.3) from the switch's black, ContextManager
+// loading (the animations' sounds off) until it's in; that update and the next return before the context's tick
+static void cutsceneContextDoneLoading(void)
+{
+	contextFadeIn(0.3f);
+	gContextLoading = true;
+	gContextSkips = 2;
+}
+
+// ContextManager.Tick's part before the stage's: true when it returns first (the stage and its HUD not ticked, a START
+// press then lost): the load's last two updates, and the one after the fade-in's in (LoadingState.None from then on).
+// Otherwise its fade ticks on, paused or not.
+static bool stageContextTick(void)
+{
+	if (gContextSkips > 0) {
+		gContextSkips--;
+		return true;
+	}
+	if (gContextFade.changed && gContextFade.state == FADER_FADED_OUT && gContextSwitching && !gContextFade.requestFadeOut) {
+		gContextSwitched = true; // (SwitchToContext's switch: this update the next context's load)
+		return false;
+	}
+	if (gContextFade.changed && gContextFade.state == FADER_FADED_IN) {
+		gContextFade.requestFadeOut = false;
+		if (gContextLoading) {
+			gContextLoading = false;
+			return true;
+		}
+	}
+	contextFadeTick(FRAME_TIME);
+	return false;
+}
+
+// A level's sounds: its bank (sound/<level>.bnk) and the player character's (sound/<its animation folder>.bnk),
+// every sound's state fresh, and its stage music (Stage.Init: Scene2d.PlayMusic).
+// A level's sound bank: its file's name (level/Stage_01.lvl: Stage_01)
+static void levelBankName(const char* levelPath, char* name, size_t max)
+{
+	const char* base = strrchr(levelPath, '/');
+	base = base ? base + 1 : levelPath;
+	snprintf(name, max, "%.*s", (int)strcspn(base, "."), base);
+}
+
+// The level's sound bank and the character's (its animation folder, anim/Players/<Folder>/<Folder>.anm), the last
+// level's freed first. Done before anything else of the level loads: a bank is one block of several MB, which the
+// last one's hole (with the stage's sheets around it) may not hold.
+static void loadLevelBanks(const char* levelPath, const char* charAnimSet)
+{
+	char name[64], folder[64] = "";
+	levelBankName(levelPath, name, sizeof(name));
+	const char* p = strstr(charAnimSet, "Players/");
+	if (p) {
+		p += 8;
+		snprintf(folder, sizeof(folder), "%.*s", (int)strcspn(p, "/"), p);
+	}
+	// (another level's: its bank goes, the character's stays: their sounds in common are the same)
+	if (!audioBankLoaded(name))
+		audioFreeBanksExcept(folder[0] ? folder : NULL);
+	audioLoadBank(name);
+	if (folder[0])
+		audioLoadBank(folder);
+}
+
+static void startLevelAudio(Scene* s, const char* levelPath, const char* charAnimSet)
+{
+	audioStopMusic(0);
+	char name[64];
+	levelBankName(levelPath, name, sizeof(name));
+	audioResetAll();
+	AudioRandom r = { audioRandInt, audioRandFloat, s };
+	audioSetRandom(&r);
+	loadLevelBanks(levelPath, charAnimSet); // (loaded at the level's start: here only if they didn't fit then)
+	char txt[96];
+	snprintf(txt, sizeof(txt), "sound/%s.txt", name);
+	size_t size;
+	char* raw = dataReadFile(txt, &size);
+	if (raw) {
+		char t[256];
+		size_t n = size < sizeof(t) - 1 ? size : sizeof(t) - 1;
+		memcpy(t, raw, n);
+		t[n] = 0;
+		free(raw);
+		char music[64] = "", intro[64] = "";
+		char* m = strstr(t, "music=");
+		char* i = strstr(t, "musicIntro=");
+		char* skip = strstr(t, "skipGenericIntroVO=");
+		// Stage.Reset: the generic intro line plays at the stage's chance (the draw is the game's, played or not)
+		gPlayedLevelIntroVO = (skip && skip[19] == '1') ||
+		                      sceneRandomInt(s, "Stage.Reset", 0, 100) > gSettings.levelIntroChangeToPlay;
+		gDelayLevelIntroVO = 0.5f;
+		if (m)
+			sscanf(m + 6, "%63[^\r\n]", music);
+		if (i)
+			sscanf(i + 11, "%63[^\r\n]", intro);
+		snprintf(s->music, sizeof(s->music), "%s", music);
+		snprintf(s->musicIntro, sizeof(s->musicIntro), "%s", intro);
+		// (it starts once the title card is over: Stage.ContextFadeIn's Scene2d.PlayMusic)
+	}
+}
+
+static void levelPathFor(const char* stagePath, char* out, size_t size)
+{
+	const char* end = strrchr(stagePath, '/');
+	const char* start = end;
+	while (start && start > stagePath && start[-1] != '/')
+		start--;
+	if (!end || !start)
+		snprintf(out, size, "level/none.lvl");
+	else
+		snprintf(out, size, "level/%.*s.lvl", (int)(end - start), start);
+}
+
+// The 3DS shows a 400x240 window of the game camera's 480x270 frame: centered, sliding toward an edge
+// only as far as needed to keep the player's sprite in view. (A 3DS-only presentation choice; gameplay
+// uses the full frame, as in the original.)
+typedef struct {
+	float slideX, slideY; // unrounded top-left within the frame
+	float x, y;           // the view actually drawn, in whole pixels
+} ScreenView;
+
+// Character.Position's setter: its shadow's floor (and a rider's board's) the body's floor height, or with the body
+// off (a cutscene's player) the playfield's height where it is
+static float shadowFloorHeight(const Character* c)
+{
+	if (c->bodyEnabled || !c->scene || !c->scene->map)
+		return c->floorHeight;
+	return (float)physicsHeightAt(c->scene->map, c->obj.pos.x, c->obj.pos.y, NULL);
+}
+
+static void viewUpdate(ScreenView* v, const StageCamera* cam, const Stage* st, const Player* pl, bool snap)
+{
+	float wantX = cam->x + (CAMERA_FRAME_W - 400) / 2.0f, wantY = cam->y + (CAMERA_FRAME_H - 240) / 2.0f;
+	if (pl) { // (before the player's in: the camera frame's middle)
+		const Vec3 p = pl->c.obj.pos;
+		float x = p.x, feet = p.y - shadowFloorHeight(&pl->c), head = p.y - p.z - VIEW_HEAD_ROOM;
+		if (x - VIEW_SIDE_ROOM < wantX) wantX = x - VIEW_SIDE_ROOM;
+		if (x + VIEW_SIDE_ROOM > wantX + 400) wantX = x + VIEW_SIDE_ROOM - 400;
+		if (feet + VIEW_FEET_ROOM > wantY + 240) wantY = feet + VIEW_FEET_ROOM - 240;
+		if (head < wantY) wantY = head;
+	}
+	wantX = fminf(fmaxf(wantX, cam->x), cam->x + CAMERA_FRAME_W - 400);
+	wantY = fminf(fmaxf(wantY, cam->y), cam->y + CAMERA_FRAME_H - 240);
+	// (the slide is the window's place in the frame: the camera's own moves, its cuts too, carry it at once, so it never
+	// shows what the game's camera doesn't)
+	float k = snap ? 1.0f : 1.0f - expf(-VIEW_FOLLOW * FRAME_TIME);
+	v->slideX += (wantX - cam->x - v->slideX) * k;
+	v->slideY += (wantY - cam->y - v->slideY) * k;
+	// Whole pixels only, so the 1:1 art never shimmers.
+	v->x = roundf(fminf(fmaxf(cam->x + v->slideX, 0), fmaxf(st->hdr->playfieldW - 400.0f, 0)));
+	v->y = roundf(fminf(fmaxf(cam->y + v->slideY, 0), fmaxf(st->hdr->playfieldH - 240.0f, 0)));
+}
+
+// GameObject2d.IsInsidePit as drawing sees it (Actor2d: its body's; Player: in a cutscene without a body, under the
+// ground), unless the stage doesn't draw the pits (DisablePitRendering)
+static bool actorInsidePit(const Character* c)
+{
+	if (c->scene && c->scene->disablePitRendering)
+		return false;
+	if (c->obj.kind == OBJ_PLAYER && !c->bodyEnabled && c->state == PLAYER_STATE_CUTSCENE)
+		return c->obj.pos.z < 0;
+	return c->col.insidePit;
+}
+
+// The tinted flash (hurt flash, death flash and dim) on an actor. Only its AlphaBlend mode, lerp(sprite, color, alpha),
+// maps onto the 3DS's tint as is; Flash mode goes through anim.c's luminance stage.
+static void actorFlash(const TintedFlash* f, StageActor* out)
+{
+	uint8_t color[4], mode;
+	bool flashing = flashCurrent(f, color, &mode);
+	if (flashing && mode == FLASH_MODE_ALPHA_BLEND && color[3]) {
+		out->tinted = true;
+		out->tint = C2D_Color32(color[0], color[1], color[2], 255);
+		out->tintBlend = color[3] / 255.0f;
+	} else if (flashing && mode == FLASH_MODE_FLASH && color[3]) {
+		// Flash mode (the hurt, heal and super jump flashes): each pixel toward min(its lightness + the color, 1)
+		// (anim.c animBeginFlash).
+		out->tinted = true;
+		out->flashMode = true;
+		out->tint = C2D_Color32(color[0], color[1], color[2], 255);
+		out->tintBlend = color[3] / 255.0f;
+	} else if (flashing && mode == FLASH_MODE_TRAIL) { // (the specials' flash: anim.c animBeginTrail)
+		out->trailMode = true;
+		memcpy(out->trailColor, color, 4);
+	}
+}
+
+// A character as drawn by Character.Render: its animator (unless hidden or blinking), its weapon over it,
+// and its shadow.
+static bool characterActor(const Character* c, int row, bool shadow, StageActor* out)
+{
+	if (!c->visible || c->invisibleFromBlinking || !c->anim.visible)
+		return false;
+	const AnimSet* set = sheetSet(c->anim.set, row);
+	if (!set)
+		return false;
+	*out = (StageActor){
+		.set = set,
+		.frame = animatorFrame(&c->anim),
+		.x = c->obj.pos.x + c->animOffset.x, .y = c->obj.pos.y + c->animOffset.y, .z = c->obj.pos.z + c->animOffset.z,
+		.flipX = c->obj.flipped,
+		.scale = c->scale, // (Character.Scale: the animator and its equipment)
+		.rotation = c->animRotation,
+		.layer = c->renderLayer,
+		.inPit = actorInsidePit(c),
+		.shadow = shadow && c->shadowVisible && !charHasFlyingVehicle(c), // (a hover board's rider: none)
+		.floorHeight = shadowFloorHeight(c),
+	};
+	if (c->hasEquip && c->equip.visible && (out->overlaySet = sheetSet(c->equip.set, OBJECT_PALETTE))) {
+		out->overlayFrame = animatorFrame(&c->equip);
+		if (out->shadow) { // (RenderShadowLayers: _shadowEquipment, its weapon's silhouette with its own)
+			out->shadowEquipSet = out->overlaySet;
+			out->shadowEquipFrame = out->overlayFrame;
+		}
+	}
+	// (the hover board stage: every shadow of the level's default type a reticle)
+	if (out->shadow && c->scene && c->scene->allowSpawningOverPits)
+		actorShadowBlob(c, out, true);
+	// (Character._overlayAnimator, when it's shown: its own frame from the character's sheets)
+	if (c->overlay.visible && c->overlay.set && (out->charOverlaySet = sheetSet(c->overlay.set, row))) {
+		out->charOverlayFrame = animatorFrame(&c->overlay);
+		out->charOverlayDX = c->overlayOffset.x;
+		out->charOverlayDY = c->overlayOffset.y - c->overlayOffset.z;
+	}
+	if (c->animShade[0] | c->animShade[1] | c->animShade[2]) // (Animator.AnimColor: a cutscene's ColorFade, its main frame only)
+		out->multiply = C2D_Color32(255 - c->animShade[0], 255 - c->animShade[1], 255 - c->animShade[2], 255);
+	actorFlash(&c->flash, out);
+	return true;
+}
+
+// Survival: a mutated player (Player.Render's ShouldRenderMutation part: PlayerMutation.Render, BebopMutation.Render)
+// drawn as its mutation: that animator where the player is, facing its way, in its own flash, its outline in the hero's
+// menu color pulsing, the outline trail under it; its shadow (PlayerMutation.RenderShadow: the mutation's frame where
+// the player's would be; the player's own isn't drawn while mutated). Bebop's gun glow is the second actor (`glow`,
+// priority 0 of Render(): over everything). Returns false when the player is drawn as itself.
+static bool mutationActor(const Player* p, StageActor* a, StageActor* glow, bool* hasGlow)
+{
+	*hasGlow = false;
+	static const TchrCharacter* lastChr;
+	static uint8_t menu[4];
+	if (p->chr != lastChr) {
+		lastChr = p->chr;
+		if (!p->chr || !frontendCharMenuColor(p->chr->name, menu))
+			menu[0] = menu[1] = menu[2] = menu[3] = 255;
+	}
+	PlayerMutationDraw d;
+	if (!playerMutationDraw(p, menu, &d))
+		return false;
+	const AnimSet* set = d.anim->visible ? sheetSet(d.anim->set, OBJECT_PALETTE) : NULL; // (its CurrentAnimationTextureID 1)
+	if (!set)
+		return true; // (nothing of it shows: nor does the player)
+	const Character* c = &p->c;
+	*a = (StageActor){
+		.set = set,
+		.frame = animatorFrame(d.anim),
+		.x = c->obj.pos.x + c->animOffset.x, .y = c->obj.pos.y + c->animOffset.y, .z = c->obj.pos.z + c->animOffset.z,
+		.flipX = c->obj.flipped,
+		.layer = c->renderLayer,
+		.inPit = actorInsidePit(c),
+		.shadow = c->shadowVisible,
+		.floorHeight = shadowFloorHeight(c),
+		.outline = true,
+		.outlineColor = C2D_Color32(d.outline[0], d.outline[1], d.outline[2], 255),
+		.outlineGhostCount = d.ghostCount,
+	};
+	for (int k = 0; k < d.ghostCount; k++)
+		a->outlineGhosts[k] = (__typeof__(a->outlineGhosts[0])){ d.ghosts[k].frame, d.ghosts[k].x, d.ghosts[k].y,
+		                                                       d.ghosts[k].flipped,
+		                                                       C2D_Color32(d.ghosts[k].color[0], d.ghosts[k].color[1],
+		                                                                   d.ghosts[k].color[2], 255) };
+	actorFlash(d.flash, a);
+	const AnimSet* gs = d.blastFX ? sheetSet(d.blastFX->set, OBJECT_PALETTE) : NULL;
+	if (gs) {
+		*glow = (StageActor){ .set = gs, .frame = animatorFrame(d.blastFX), .x = d.blastX, .y = d.blastY, .z = 0,
+		                      .layer = "HUD" };
+		*hasGlow = true;
+	}
+	return true;
+}
+
+// A rider's board (Character.RenderFlat): where the shadow is, plus its offset (RefreshVehicleAnimationForRender,
+// which is what places the board for the game too).
+static void boardActor(Character* c, int row, StageActor* a)
+{
+	float floor = charHasFlyingVehicle(c) ? 0 : fmaxf(shadowFloorHeight(c), 0); // (a hover board's shadow: floor height 0)
+	if (!charVehicleRefreshForRender(c, c->obj.pos.x, c->obj.pos.y - floor))
+		return;
+	const CharVehicle* v = &c->vehicle;
+	if (!(a->boardSet = sheetSet(v->anim.set, row)))
+		return;
+	a->boardFrame = animatorFrame(&v->anim);
+	a->boardX = v->animPos[0];
+	a->boardY = v->animPos[1];
+	a->boardFlipX = v->animFlipped;
+	if (a->shadow && !charHasFlyingVehicle(c)) { // (RenderShadowLayers: the shadow's source the board for a pass)
+		a->shadowVehicleSet = a->boardSet;
+		a->shadowVehicleFrame = a->boardFrame;
+		a->shadowVehicleFlipX = a->boardFlipX;
+	}
+	// (Character.RenderFlat: its back spark first, its FX's animator shown for that draw only)
+	const FX* sp = v->sparkBack;
+	if (sp && sp->obj.active && sp->anim.set && (a->boardSparkSet = sheetSet(sp->anim.set, FX_PALETTE))) {
+		a->boardSparkFrame = animatorFrame(&sp->anim);
+		a->boardSparkX = sp->obj.pos.x;
+		a->boardSparkY = sp->obj.pos.y - sp->obj.pos.z;
+	}
+}
+
+// Rectangle.Raycast: the segment from (x0, y0) to (x1, y1) touches the rectangle
+static bool segmentTouchesRect(float x0, float y0, float x1, float y1, Rect r)
+{
+	float t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
+	const float p[4] = { -dx, dx, -dy, dy };
+	const float q[4] = { x0 - (float)r.x, (float)(r.x + r.w) - x0, y0 - (float)r.y, (float)(r.y + r.h) - y0 };
+	for (int i = 0; i < 4; i++) {
+		if (p[i] == 0) {
+			if (q[i] < 0)
+				return false;
+			continue;
+		}
+		float t = q[i] / p[i];
+		if (p[i] < 0) {
+			if (t > t1)
+				return false;
+			if (t > t0)
+				t0 = t;
+		} else {
+			if (t < t0)
+				return false;
+			if (t < t1)
+				t1 = t;
+		}
+	}
+	return true;
+}
+
+// Laser.StateAttack's Render: for each character the beam's sprite rays (300 pixels down its angle, 32 left and 40
+// right of it) cross, the beam's frame below that character's depth again, just behind the character, so the beam
+// shows in front of what's behind them. The actors go after out[n] (the laser's own); returns the last one's index.
+static int laserBeamActors(const Scene* s, const StaticHazard* h, const AnimSet* set, StageActor* out, int n, int max)
+{
+	const Vec3 P = h->obj.pos;
+	const TanmFrame* f = &h->anim.set->frames[animatorFrame(&h->anim)];
+	float dx = (float)cos((double)h->data->beamAngle), dy = (float)sin((double)h->data->beamAngle); // (Vector2FromAngle)
+	if (fabsf(dx) < 1e-7f)
+		dx = 0;
+	if (fabsf(dy) < 1e-7f)
+		dy = 0;
+	float sy = P.y - P.z, lx = P.x - 32, rx = P.x + 40;
+	for (int i = 0; i < s->objectCount && n + 1 < max; i++) {
+		const SceneObject* o = s->objects[i];
+		if (!o->active || (o->kind != OBJ_PLAYER && o->kind != OBJ_ENEMY && o->kind != OBJ_BREAKABLE))
+			continue;
+		const Character* c = (const Character*)o;
+		if (!c->anim.set)
+			continue;
+		const TanmFrame* cf = &c->anim.set->frames[animatorFrame(&c->anim)];
+		Rect r = { cf->rectX, cf->rectY, cf->rectW, cf->rectH }; // (Animator.GetCurrentFrameRect)
+		if (o->flipped)
+			r.x = -r.w - r.x;
+		r.x += (int)(o->pos.x + c->animOffset.x);
+		r.y += (int)((o->pos.y + c->animOffset.y) - (o->pos.z + c->animOffset.z));
+		if (!segmentTouchesRect(lx, sy, lx + dx * 300, sy + dy * 300, r) &&
+		    !segmentTouchesRect(rx, sy, rx + dx * 300, sy + dy * 300, r))
+			continue;
+		if (o->pos.y < P.y) // (the game asserts this doesn't happen)
+			continue;
+		float rows = roundf(o->pos.y - P.y + (float)f->rectY);                          // (the source's first row)
+		float size = roundf((float)f->rectH - (o->pos.y - P.y - (float)f->rectY) + P.z); // (its size, both ways)
+		float top = sy + (float)f->rectY + (float)f->rectH - size;                       // (where it's drawn)
+		float w = fminf(fmaxf(size, 0), (float)f->rectW), hgt = fminf(fmaxf(size, 0), (float)f->rectH);
+		if (w <= 0 || hgt <= 0)
+			continue;
+		float originY = top - (float)f->rectY - rows; // (the frame placed so that row lands at top)
+		float depth = o->pos.y - 0.0001f;
+		n++;
+		out[n] = (StageActor){ .set = set, .frame = animatorFrame(&h->anim), .x = P.x, .y = depth, .z = depth - originY,
+		                       .layer = c->renderLayer, .clipped = true, .clipL = P.x + (float)f->rectX, .clipT = top,
+		                       .clipR = P.x + (float)f->rectX + w, .clipB = top + hgt };
+	}
+	return n;
+}
+
+// Everything in the scene to draw, in its list order.
+// The warning icons placed in a stage (WarningRightFX: the board stages' "something's coming"), pinned by the game
+// to its 480-wide camera frame's edge; the 3DS's 400-wide view of the frame (ScreenView, where it is this frame)
+// shows them as far from its own edge (drawing only)
+static float warningScreenX(const Scene* s, float x)
+{
+	float cx = s->camera->x;
+	return x > cx + CAMERA_FRAME_W / 2.0f ? x - (cx + CAMERA_FRAME_W) + (gViewX + 400.0f) : x - cx + gViewX;
+}
+
+// The kinds sceneActors draws (its cases below: objects of the others aren't read)
+#define KIND_BIT(k) (1u << (k))
+_Static_assert(OBJ_SURVIVAL_PORTAL < 32, "the drawn kinds are a 32-bit mask");
+static const uint32_t kDrawnKinds =
+	KIND_BIT(OBJ_PLAYER) | KIND_BIT(OBJ_ENEMY) | KIND_BIT(OBJ_BREAKABLE) | KIND_BIT(OBJ_LEATHERHEAD_TRAP) |
+	KIND_BIT(OBJ_FIRE_LINK_PARTICLE) | KIND_BIT(OBJ_VACUUM_PORTAL) | KIND_BIT(OBJ_MOUSER_FACTORY) |
+	KIND_BIT(OBJ_BAXTER_LASER) | KIND_BIT(OBJ_FROG_COASTER) | KIND_BIT(OBJ_HAZARD) | KIND_BIT(OBJ_PROJECTILE) |
+	KIND_BIT(OBJ_FX) | KIND_BIT(OBJ_PARTICLEFX) | KIND_BIT(OBJ_BASICANIM) | KIND_BIT(OBJ_PICKUP) |
+	KIND_BIT(OBJ_STATIC_HAZARD) | KIND_BIT(OBJ_SPAWN_COORDINATOR) | KIND_BIT(OBJ_AUTOSCROLL) | KIND_BIT(OBJ_SPAWNER) |
+	KIND_BIT(OBJ_SURVIVAL_PORTAL);
+
+// (survival's, game_survival.inl's: a survival dimension drawn, its foreground's fade, its stage)
+static bool         gSurvActive;
+static float        gSurvForegroundAlpha;
+static const Stage* gSurvStage;
+static bool survForegroundLayer(const Stage* st, const char* layer);
+
+// SurvivalPortal.Render's icons: where the reward's icon (and its "x<amount>") floats, its anchor 0 (facing as the
+// portal), up and down by its floating step; ICON_WITH_AMOUNT_OFFSET's X with an amount (its text's at AMOUNT_OFFSET)
+static bool survivalPortalIconAt(const SurvivalPortal* p, float* x, float* y, float* z)
+{
+	const SceneObject* o = &p->obj;
+	if (!o->visibleOnScreen || !p->visible || !p->anim.set || !p->anim.visible)
+		return false;
+	const TanmFrame* fr = &p->anim.set->frames[animatorFrame(&p->anim)];
+	float ax = 0, ay = 0;
+	if (fr->anchorCount > 0) {
+		ax = (float)p->anim.set->anchors[fr->anchorFirst].x;
+		ay = (float)p->anim.set->anchors[fr->anchorFirst].y;
+	}
+	*x = o->pos.x + (o->flipped ? -ax : ax);
+	*y = o->pos.y + (float)p->floatingIconStep; // (Vector3.UnitY * step: down the screen)
+	*z = o->pos.z - ay;
+	return true;
+}
+
+// ParticleFX.Render: each live particle drawn on its own (they sort by their own Y), added at out[n]; returns the new n
+static int particleActors(const ParticleFX* pfx, StageActor* out, int n, int max)
+{
+	for (int k = 0; k < pfx->systemCount; k++) {
+		const ParticleSystem* sys = &pfx->systems[k];
+		for (int j = 0; j < sys->particleCount && n < max; j++) {
+			const Particle* pt = &sys->particles[j];
+			if (!pt->active || pt->shouldRelease || !particleVisible(pt) || !pt->anim.set)
+				continue;
+			const AnimSet* set = sheetSet(pt->anim.set, FX_PALETTE);
+			if (!set)
+				continue;
+			Vec3 pos = particlePosition(sys, pt);
+			out[n++] = (StageActor){ .set = set, .frame = animatorFrame(&pt->anim), .x = pos.x, .y = pos.y, .z = pos.z,
+			                         .flipX = pt->animFlipX, .flipY = pt->animFlipY, .rotation = pt->animRotation,
+			                         .layer = particlePriority(pt) };
+		}
+	}
+	return n;
+}
+
+static __attribute__((noinline)) StageActor* actorSlotAgain(StageActor* out, int n) { return out + n; }
+
+// The draw list's entry n, checked. On the console (Stage 15, the PizzaMonster ground below, three times at the same
+// spot) its address came out as the list's plus &gPriorityDY: the multiply's result (n * the entry's size) never
+// reached the add, a value no code path gives. Not the game's doing, but tied to the instructions there, so: the
+// address made opaque to the compiler (it can't drop the check) and, out of the list, worked out again (out of line)
+// and noted in the playtest log.
+static inline StageActor* actorSlot(StageActor* out, int n, int max)
+{
+	StageActor* p = out + n;
+	__asm__ volatile("" : "+r"(p));
+	uintptr_t off = (uintptr_t)p - (uintptr_t)out;
+	if (off >= (uintptr_t)max * sizeof *out || off % sizeof *out) {
+		StageActor* again = actorSlotAgain(out, n);
+		playlogNote("GUARD sceneActors: entry %d came out at %p, not %p (the list at %p)", n, (void*)p, (void*)again,
+		            (void*)out);
+		p = again;
+	}
+	return p;
+}
+
+// An actor drawn plainly: its frame alone, untinted, unscaled, unturned, opaque (stageDraw's actor drawing comes down to
+// fadeEnd and animDrawFrameTinted with no tint), with nothing else to draw (no shadow, board, overlays, afterimages)
+static bool actorPlain(const StageActor* a)
+{
+	return !a->underlaySet && !a->overlaySet && !a->charOverlaySet && !a->rankSet && !a->vfxSet && !a->boardSet &&
+	       !a->boardSparkSet && !a->shadow && !(a->alpha > 0 && a->alpha < 1) && !a->colorFade && !a->ghostCount &&
+	       !a->outlineGhostCount && !a->outline && !a->hidden && !a->clipped && !a->flipY && (a->scale <= 0 || a->scale == 1) &&
+	       a->rotation == 0 && !a->multiply && !a->tinted && !a->flashMode && !a->trailMode;
+}
+
+static int sceneActors(const Scene* s, StageActor* out, int max)
+{
+	int n = 0;
+	for (int i = 0; i < s->objectCount && n < max; i++) {
+		if (!(kDrawnKinds & KIND_BIT(sceneKindAt(s, i))))
+			continue;
+		const SceneObject* o = s->objects[i];
+		if (!o->active)
+			continue;
+		const int marvelFirst=n;
+		StageActor* a = &out[n];
+		bool ok = false;
+		switch (o->kind) {
+		case OBJ_PLAYER: {
+			const Player* p = (const Player*)o;
+			const int row = coopPalette(p);
+			// Player.RenderSurvivalGameOver: survival's game over lightmote (its overlay animator, where the mote is, in
+			// its palette), at its priority less 1e-5 (just in front of it)
+			if (p->survivalGameOverActive && p->lightmote.set && p->lightmote.visible && n + 1 < max) {
+				const AnimSet* ls = sheetSet(p->lightmote.set, row);
+				if (ls) {
+					float sy = p->c.obj.pos.y + 0.001f;
+					out[n++] = (StageActor){ .set = ls, .frame = animatorFrame(&p->lightmote), .x = p->lightmotePos.x,
+					                         .y = sy, .z = sy - (p->lightmotePos.y - p->lightmotePos.z),
+					                         .flipX = p->c.obj.flipped, .layer = p->c.renderLayer };
+					a = &out[n];
+				}
+			}
+			StageActor glow;
+			bool hasGlow = false;
+			if (playerIsMutationApplied(p) && mutationActor(p, a, &glow, &hasGlow)) {
+				// (drawn as its mutation; its VFX layer still drawn where it is, in its palette: Player.Render)
+				ok = a->set != NULL;
+				if (ok && p->vfxLayer.visible && (a->vfxSet = sheetSet(p->vfxLayer.set, row))) {
+					a->vfxFrame = animatorFrame(&p->vfxLayer);
+					a->vfxBehind = p->vfxBehind;
+				}
+				if (ok && hasGlow && n + 1 < max) {
+					n++;
+					out[n] = glow;
+					a = &out[n];
+				}
+				break;
+			}
+			ok = characterActor(&p->c, row, true, a);
+			if (ok && playerIsMutationApplied(p)) // (ShouldRenderPrimaryShadow: none while mutated, the morph's frames)
+				a->shadow = false;
+			// (squished, state 81: AnimatorOrientation Flat, drawn in the flat pass at _squishedRenderPriority, the
+			// main ground's layer: under every standing thing)
+			if (ok && p->drawFlat)
+				a->layer = "BG/Main Ground";
+			if (ok)
+				boardActor((Character*)&p->c, DEFAULT_PALETTE, a);
+			// (OverlayComponent.Render: the player's texture, its palette row: Mondo's skateboard in his costume)
+			if (ok && p->underlayVisible && (a->underlaySet = sheetSet(p->underlay.set, row))) {
+				a->underlayFrame = animatorFrame(&p->underlay);
+				a->underlayOver = p->underlayOver;
+			}
+			// Character.Render: the special trail's afterimages.
+			if (ok) {
+				PlayerTrailGhost g[3];
+				int ng = playerTrailGhosts(p, g, 3);
+				for (int k = 0; k < ng; k++)
+					a->ghosts[k] = (__typeof__(a->ghosts[0])){ g[k].frame, g[k].x, g[k].y, g[k].flipped,
+					                                           C2D_Color32(g[k].color[0], g[k].color[1], g[k].color[2], g[k].color[3]) };
+				a->ghostCount = ng;
+			}
+			// Player.Render: the VFX layer, at the player's animation position and palette.
+			// (Player.Render: the VFX layer in the player's texture too)
+			if (ok && p->vfxLayer.visible && (a->vfxSet = sheetSet(p->vfxLayer.set, row))) {
+				a->vfxFrame = animatorFrame(&p->vfxLayer);
+				a->vfxBehind = p->vfxBehind;
+				// (in the infinite ninja power flash, the flash's own draw of it)
+				a->vfxTinted = p->c.flash.active && p->c.flash.anim == &p->infiniteNinjaPowerFlash;
+			}
+			break;
+		}
+		case OBJ_ENEMY: {
+			// (its CurrentAnimationTextureID: its ShaderPaletteIndex, or survival's rank's)
+			ok = characterActor((const Character*)o, ((const Enemy*)o)->paletteIndex, true, a);
+			int selfIndex = n; // (its own actor, for what's set on it below)
+			{ // Knucklehead.RenderShadow: its drop's shadow, drawn with its animator stopped too (Character.RenderShadow
+			  // asks ShouldRenderShadow, not the animator's Visible), at its floor, in Dropactive's frame
+				const Character* kc = (const Character*)o;
+				bool pinned;
+				int over;
+				if (enemyKnuckleheadShadow((const Enemy*)o, &pinned, &over)) {
+					if (!ok && kc->visible && !kc->invisibleFromBlinking && !kc->anim.visible && kc->shadowVisible &&
+					    o->visibleOnScreen && kc->anim.set) {
+						const AnimSet* ks = sheetSet(kc->anim.set, ((const Enemy*)o)->paletteIndex);
+						if (ks) {
+							*a = (StageActor){ .set = ks, .frame = animatorFrame(&kc->anim), .x = o->pos.x, .y = o->pos.y,
+							                   .z = o->pos.z, .hidden = true, .shadow = true,
+							                   .floorHeight = shadowFloorHeight(kc), .layer = kc->renderLayer };
+							ok = true;
+						}
+					}
+					// (only _shadow's: _shadowEquipment, the walker's, keeps the object position the Position setter gave
+					// it, up where the walker is: stage.c's drawShadow)
+					if (ok && pinned) {
+						a->hasShadowZ = true;
+						a->shadowZ = kc->floorHeight;
+						a->floorHeight = kc->floorHeight;
+					}
+					if (ok && over >= 0) { // (GetDrawArguments: the override animation at the current frame, clamped)
+						const TanmAnim* oa = &kc->anim.set->anims[over];
+						int k = kc->anim.frame < (int)oa->frameCount ? kc->anim.frame : (int)oa->frameCount - 1;
+						a->hasShadowFrame = oa->frameCount > 0;
+						a->shadowFrame = oa->firstFrame + (uint32_t)(k > 0 ? k : 0);
+						// (_shadowEquipment's: the equipment's own Dropactive, at the equipment animator's frame)
+						int eo = a->shadowEquipSet && kc->equip.set ? animFind(kc->equip.set, "Dropactive") : -1;
+						if (eo >= 0 && kc->equip.set->anims[eo].frameCount > 0) {
+							const TanmAnim* ea = &kc->equip.set->anims[eo];
+							int ek = kc->equip.frame < (int)ea->frameCount ? kc->equip.frame : (int)ea->frameCount - 1;
+							a->shadowEquipFrame = ea->firstFrame + (uint32_t)(ek > 0 ? ek : 0);
+						}
+					}
+				}
+			}
+			if (ok)
+				a->overlayBehind = enemyEquipmentBehind((const Enemy*)o); // (EquipmentRenderInFront)
+			{ // Enemy.RenderCustomOverlay: survival's rank armor (its OverlayComponent: shown, the enemy drawn)
+				const Enemy* re = (const Enemy*)o;
+				if (ok && !a->hidden && re->rankOverlaySet && re->rankOverlay.visible &&
+				    (a->rankSet = sheetSet(re->rankOverlaySet, re->rankOverlayPalette)))
+					a->rankFrame = animatorFrame(&re->rankOverlay);
+			}
+			if (ok && ((const Character*)o)->textureFade > 0) { // (Character.SetTextureColor: survival's boss fade)
+				float fade = ((const Character*)o)->textureFade;
+				if (fade >= 1) {
+					a->hidden = true; // (its shadow stays: the color is only its animators')
+					a->overlaySet = NULL;
+					a->charOverlaySet = NULL;
+				} else {
+					a->alpha = 1 - fade;
+					a->colorFade = true;
+				}
+			}
+			{ // PizzaMonster.Render: its ground animation (where it last played it) at its priority - 1e-5, just in front of
+			  // it (its flash's copy at its own priority, behind that: hidden)
+				bool gf;
+				Vec3 gp;
+				const Animator* g = enemyPizzaMonsterGround((const Enemy*)o, &gf, &gp);
+				const AnimSet* gs = g && o->visibleOnScreen ? sheetSet(g->set, ((const Enemy*)o)->data->e.shaderPaletteIndex) : NULL;
+				if (gs && n + 1 < max) {
+					if (ok)
+						n++;
+					float gy = o->pos.y + 1e-5f * gPriorityDY;
+					StageActor* ga = actorSlot(out, n, max);  // (see actorSlot: where the console crashed)
+					*ga = (StageActor){ .set = gs, .frame = animatorFrame(g), .x = gp.x, .y = gy, .z = gy - (gp.y - gp.z),
+					                    .flipX = gf };
+					if (!ok) { // (the monster itself isn't drawn: the ground animation in its place)
+						ok = true;
+					}
+					a = ga;
+				}
+			}
+			{ // Shredder.Render (a clone): its aura's copies first, tinted its color (the Trail flash), under it
+				float off[4][2], al[4];
+				uint32_t rgba;
+				int na = ok ? enemyShredderCloneAura((const Enemy*)o, off, al, 4, &rgba) : 0;
+				for (int k = 0; k < na && n + 1 < max; k++) {
+					StageActor copy = *a;
+					copy.x += off[k][0];
+					copy.y -= 0.001f * (float)(k + 1); // (2D offsets: along X and up the screen)
+					copy.z -= off[k][1];
+					copy.alpha = al[k];
+					copy.shadow = false;
+					copy.overlaySet = NULL;
+					copy.charOverlaySet = NULL;
+					copy.tinted = true;
+					copy.tint = C2D_Color32(rgba & 0xff, (rgba >> 8) & 0xff, (rgba >> 16) & 0xff, 255);
+					copy.tintBlend = (float)((rgba >> 24) & 0xff) / 255.0f;
+					copy.flashMode = false;
+					n++;
+					out[n] = out[n - 1];
+					out[n - 1] = copy;
+					a = &out[n];
+				}
+			}
+			if (ok)
+				boardActor((Character*)o, ((const Enemy*)o)->data->e.shaderPaletteIndex, a);
+			// SuperShredder.Render (Character's): his dash's trail
+			if (ok) {
+				extern int enemySuperShredderTrailGhosts(const Enemy* e, PlayerTrailGhost* out, int max);
+				PlayerTrailGhost g[3];
+				int ng = enemySuperShredderTrailGhosts((const Enemy*)o, g, 3);
+				if (!ng) { // (MouserModel3's jump attack: Character.Render's trail)
+					extern int enemyMouserModel3TrailGhosts(const Enemy* e, PlayerTrailGhost* out, int max);
+					ng = enemyMouserModel3TrailGhosts((const Enemy*)o, g, 3);
+				}
+				for (int k = 0; k < ng; k++)
+					a->ghosts[k] = (__typeof__(a->ghosts[0])){ g[k].frame, g[k].x, g[k].y, g[k].flipped,
+					                                           C2D_Color32(g[k].color[0], g[k].color[1], g[k].color[2], g[k].color[3]) };
+				if (ng)
+					a->ghostCount = ng;
+			}
+			// FootArbalest.Render: its bolt (the ammo animator) over its crossbow, where and as the crossbow is
+			const Character* ac = (const Character*)o;
+			const AnimSet* ammoSet = ok && ac->ammo && ac->ammo->visible && !a->hidden ? sheetSet(ac->ammo->set, OBJECT_PALETTE) : NULL;
+			if (ammoSet && n + 1 < max) {
+				StageActor bolt = { .set = ammoSet, .frame = animatorFrame(ac->ammo), .x = a->x, .y = a->y + 0.002f, .z = a->z,
+				                    .flipX = a->flipX, .alpha = a->alpha, .scale = a->scale, .layer = a->layer,
+				                    .tinted = a->tinted, .tint = a->tint, .tintBlend = a->tintBlend, .flashMode = a->flashMode };
+				n++;
+				out[n] = bolt;
+				a = &out[n];
+			}
+			// The Tenderizer's gunner (its passenger animator), over it where it is, never flipped
+			Character* pc = (Character*)o;
+			const AnimSet* paSet = ok && pc->boxAnimator && pc->boxAnimator->visible && !enemyIsMouserModel3((const Enemy*)o)
+			                           ? sheetSet(pc->boxAnimator->set, OBJECT_PALETTE) : NULL;
+			if (paSet && n + 1 < max) {
+				Vec3 pp = { pc->obj.pos.x + pc->animOffset.x, pc->obj.pos.y + pc->animOffset.y, pc->obj.pos.z + pc->animOffset.z };
+				pc->boxAnimPos[0] = pp.x; // (Render: _passengerAnimator.SetPosition)
+				pc->boxAnimPos[1] = pp.y - pp.z;
+				n++;
+				out[n] = (StageActor){ .set = paSet, .frame = animatorFrame(pc->boxAnimator), .x = pp.x, .y = pp.y + 0.001f, .z = pp.z };
+				a = &out[n];
+			}
+			// Enemy.Render: the dizzy stars at the frame's "Dizzy" anchor (Bebop dazed or down, a spear-dizzied Foot).
+			const Enemy* en = (const Enemy*)o;
+			const Character* ec = &en->c;
+			const AnimSet* dzSet = ok && en->hasDizzyFX ? sheetSet(en->dizzyFX.set, FX_PALETTE) : NULL;
+			if (dzSet && n + 1 < max) {
+				const TanmFrame* fr = &ec->anim.set->frames[animatorFrame(&ec->anim)];
+				for (uint32_t k = 0; k < fr->anchorCount; k++) {
+					const TanmAnchor* an = &ec->anim.set->anchors[fr->anchorFirst + k];
+					if (strcmp(animString(ec->anim.set, an->name), "Dizzy") != 0)
+						continue;
+					float ax = ec->obj.pos.x + ec->animOffset.x + (ec->obj.flipped ? -an->x : an->x);
+					float ay = (ec->obj.pos.y + ec->animOffset.y) - (ec->obj.pos.z + ec->animOffset.z) + an->y;
+					n++;
+					// (_dizzyFX.Render(): priority 0, in front of everything, the foreground too)
+					out[n] = (StageActor){ .set = dzSet, .frame = animatorFrame(&en->dizzyFX), .x = ax,
+					                       .y = ec->obj.pos.y + 0.01f, .z = ec->obj.pos.y + 0.01f - ay, .layer = "HUD" };
+					a = &out[n];
+					break;
+				}
+			}
+			// TriceratonEnforcer.Render / Zorax.Render: its shield over it (a damaged one tinted red)
+			{
+				const Animator* sa;
+				Vec3 sp;
+				bool sf;
+				float dmg;
+				const AnimSet* shSet = ok && en->shield && enemyShieldDraw(en, &sa, &sp, &sf, &dmg)
+				                           ? sheetSet(sa->set, en->data->e.shaderPaletteIndex) : NULL;
+				if (shSet && n + 1 < max) {
+					const uint8_t* tc = gSettings.enforcerShieldDamageTintShaderColor;
+					// (Color.WithAlpha(damage): FNA's float color truncated to a byte; the flash's amount that over 255)
+					int a8 = (int)(dmg * 255.0f);
+					n++;
+					out[n] = (StageActor){ .set = shSet, .frame = animatorFrame(sa), .x = sp.x, .y = sp.y + 0.001f, .z = sp.z,
+					                       .flipX = sf, .layer = a->layer, .tinted = dmg > 0,
+					                       .tint = C2D_Color32(tc[0], tc[1], tc[2], 255), .tintBlend = (float)a8 / 255.0f,
+					                       .flashMode = true };
+					a = &out[n];
+					// (and again over that, in the same flash, with EnforcerShieldDamageTextureModulateColor at that alpha,
+					// which Renderer.DrawTexture multiplies whole by the alpha again (FNA's Color * float, each channel
+					// truncated): premultiplied, that red times the alpha added, what's behind kept times 1 - its square)
+					const uint8_t* mc = gSettings.enforcerShieldDamageTextureModulateColor;
+					float s = (float)a8 / 255.0f;
+					u32 red = C2D_Color32((u8)(mc[0] * s), (u8)(mc[1] * s), (u8)(mc[2] * s), (u8)(a8 * s));
+					if (red && n + 1 < max) { // (all of it 0: nothing added, nothing taken)
+						n++;
+						out[n] = out[n - 1];
+						out[n].y += 0.0001f;
+						out[n].z += 0.0001f;
+						out[n].multiply = red;
+						a = &out[n];
+					}
+				}
+			}
+			// MouserModel3.Render: its arms (ArmObject.Render: the arm tile so many times back toward it, the claw at the tip)
+			{
+				const Animator* arm;
+				Vec3 ap;
+				bool af;
+				int tiles, tw;
+				const AnimSet* amSet = ok && enemyIsMouserModel3(en) && enemyMouserModel3Arms(en, &arm, &ap, &af, &tiles, &tw)
+				                           ? sheetSet(arm->set, en->data->e.shaderPaletteIndex) : NULL;
+				int tile = amSet ? animFind(arm->set, "Arm") : -1;
+				if (amSet) {
+					float step = (float)tw * (af ? -1.0f : 1.0f);
+					for (int k = 0; k < tiles && tile >= 0 && n + 1 < max; k++) {
+						n++;
+						out[n] = (StageActor){ .set = amSet, .frame = arm->set->anims[tile].firstFrame,
+						                       .x = ap.x - step * (float)(k + 1), .y = ap.y, .z = ap.z, .flipX = af };
+					}
+					if (n + 1 < max) {
+						n++;
+						out[n] = (StageActor){ .set = amSet, .frame = animatorFrame(arm), .x = ap.x, .y = ap.y, .z = ap.z, .flipX = af };
+					}
+					a = &out[n];
+				}
+			}
+			// RoadkillRodney's lasso (LassoObject.Render): its rope tiles from his hand (his first anchor, as it is
+			// now) toward where it was thrown, and its tip when it missed.
+			const AnimSet* lsSet = ok && en->lasso.set && en->lasso.visible && en->lassoTileWidth > 0
+			                           ? sheetSet(en->lasso.set, en->data->e.shaderPaletteIndex) : NULL;
+			if (lsSet) {
+				const TanmFrame* fr = &ec->anim.set->frames[animatorFrame(&ec->anim)];
+				float ax = 0, ay = 0;
+				if (fr->anchorCount > 0) {
+					ax = (float)ec->anim.set->anchors[fr->anchorFirst].x;
+					ay = (float)ec->anim.set->anchors[fr->anchorFirst].y;
+				}
+				float lx = ec->obj.pos.x + (ec->obj.flipped ? -ax : ax), ly = ec->obj.pos.y - 0.001f, lz = ec->obj.pos.z - ay;
+				float step = (float)en->lassoTileWidth * (en->lassoFlipped ? -1.0f : 1.0f);
+				int frame = animatorFrame(&en->lasso);
+				int tip = animFind(en->lasso.set, "LassoTipTile");
+				int tipFrame = tip >= 0 ? (int)en->lasso.set->anims[tip].firstFrame +
+				                          (frame - (int)en->lasso.set->anims[en->lasso.anim].firstFrame) : -1;
+				int count = en->lassoTileCount + (en->lassoMiss && tipFrame >= 0 ? 1 : 0);
+				for (int k = 0; k < count && n + 1 < max; k++) {
+					n++;
+					out[n] = (StageActor){ .set = lsSet, .frame = k < en->lassoTileCount ? frame : tipFrame,
+					                       .x = lx + step * (float)k, .y = ly, .z = lz, .flipX = en->lassoFlipped };
+				}
+				a = &out[n];
+			}
+			// Bebop's blast charging at his gun (his first anchor), over him; Wingnut's trails, volleys and smoke
+			// where it puts them.
+			const Animator* fx = enemyBossOverlay((const Enemy*)o);
+			const AnimSet* fxSet = fx ? sheetSet(fx->set, OBJECT_PALETTE) : NULL;
+			if (ok && fxSet && n + 1 < max) {
+				float fx2, fy2;
+				bool ffx, ffy;
+				n++;
+				if (enemyBossOverlayPlacement((const Enemy*)o, &fx2, &fy2, &ffx, &ffy)) {
+					// (Baxter's shield, Character's overlay animator: its priority - 1e-5, just in front, in his flash;
+					// Wingnut's effects: his priority + 0.01, well behind him)
+					bool shield = enemyBossOverlayBehind((const Enemy*)o);
+					float fy = o->pos.y + (shield ? 1e-5f : -0.01f) * gPriorityDY;
+					out[n] = (StageActor){ .set = fxSet, .frame = animatorFrame(fx), .x = fx2, .y = fy,
+					                       .z = fy - fy2, .flipX = ffx, .flipY = ffy, .layer = a->layer };
+					if (shield)
+						actorFlash(&((const Character*)o)->flash, &out[n]);
+				} else {
+					Vec3 p = charProjectileSpawnPosition((const Character*)o);
+					// (Bebop.Render's _blastFXAnim.Render(): priority 0, in front of everything)
+					out[n] = (StageActor){ .set = fxSet, .frame = animatorFrame(fx), .x = p.x, .y = p.y + 0.01f, .z = p.z + 0.01f,
+					                       .layer = "HUD" };
+				}
+				a = &out[n];
+			}
+			// StatueOfTyranny.RenderShadow: through its shadow mask (ForceShadowFromPit), its arms' shadows and its own
+			// through its Tiara Laser only
+			bool statue = enemyStatueLayer(en, 0, &(float){ 0 }, &(float){ 0 }, &(float){ 0 }) != NULL;
+			if (ok && statue) {
+				StageActor* self = &out[selfIndex];
+				self->shadow = self->shadow && enemyStatueBodyShadow(en);
+				self->shadowFromPit = true;
+				self->shadowMask = gStatueMask.ok ? &gStatueMask : NULL;
+			}
+			// StatueOfTyranny.Render: its back arm (at its own place, behind it), then over it Krang, the antenna, its effect
+			// and its front arm (at its own place); its arms flash with it (TintedFlashEffect.Render(arm.Animator): its own
+			// flash, not the layer's before)
+			const StageActor* body = &out[selfIndex];
+			for (int k = 0; ok && k < 5 && n + 1 < max; k++) {
+				float lx, ly, lz;
+				const Animator* la = enemyStatueLayer(en, k, &lx, &ly, &lz);
+				bool arm = k == 0 || k == 4;
+				const AnimSet* ls = la && la->visible ? sheetSet(la->set, arm ? en->data->e.shaderPaletteIndex : OBJECT_PALETTE) : NULL;
+				if (!ls)
+					continue;
+				if (!arm) { // (its own priority, just over it)
+					lz = ly - lz;
+					ly = o->pos.y + 0.001f * (float)k;
+					lz = ly - lz;
+				}
+				n++;
+				out[n] = (StageActor){ .set = ls, .frame = animatorFrame(la), .x = lx, .y = ly, .z = lz, .flipX = o->flipped,
+				                       .layer = a->layer, .tinted = arm && body->tinted, .tint = body->tint,
+				                       .tintBlend = body->tintBlend, .flashMode = body->flashMode };
+				if (arm) { // (an arm: a BasicShadowAnimatedGameObject, its shadow's floor never set: 0)
+					out[n].shadow = true;
+					out[n].floorHeight = 0;
+					out[n].shadowFromPit = true;
+					out[n].shadowMask = gStatueMask.ok ? &gStatueMask : NULL;
+				}
+				a = &out[n];
+			}
+			// SuperShredder.Render: his back effect just under him, his front one just over him (where he is)
+			for (int k = 0; ok && k < 2 && n + 1 < max; k++) {
+				const Animator* la = enemySuperShredderLayer(en, k);
+				const AnimSet* ls = la ? sheetSet(la->set, en->data->e.shaderPaletteIndex) : NULL;
+				if (!ls)
+					continue;
+				float ly = o->pos.y + (k == 0 ? -0.001f : 0.001f);
+				n++;
+				out[n] = (StageActor){ .set = ls, .frame = animatorFrame(la), .x = o->pos.x, .y = ly, .z = o->pos.z + (ly - o->pos.y),
+				                       .flipX = o->flipped, .layer = a->layer };
+				a = &out[n];
+			}
+			// FootBlimp.Render: its "Overlay" animation's frame (the one it's on), over the stage on the Foreground layer
+			if (ok && en->blimp && n + 1 < max) {
+				int ov = animFind(ec->anim.set, "Overlay");
+				if (ov >= 0 && ec->anim.frame < (int)ec->anim.set->anims[ov].frameCount) {
+					n++;
+					out[n] = *a;
+					out[n].frame = ec->anim.set->anims[ov].firstFrame + (uint32_t)ec->anim.frame;
+					out[n].layer = "Foreground";
+					out[n].shadow = false;
+					out[n].overlaySet = NULL;
+					out[n].charOverlaySet = NULL;
+					a = &out[n];
+				}
+			}
+			break;
+		}
+		case OBJ_BREAKABLE: {
+			const Breakable* b = (const Breakable*)o;
+			ok = characterActor(&b->c, OBJECT_PALETTE, true, a);
+			if (ok && a->shadow && b->data->b.shadowType == 2) // (ClassShadowType Blob: the moving turrets)
+				actorShadowBlob(&b->c, a, false);
+			// BalloonMiniGame.Render: its balloon at the pump's first anchor (unflipped), growing as the pump's hurt
+			const AnimSet* bs = ok && b->data->b.isBalloon && b->balloon.visible ? sheetSet(b->balloon.set, OBJECT_PALETTE) : NULL;
+			if (bs && n + 1 < max) {
+				const TanmFrame* fr = &b->c.anim.set->frames[animatorFrame(&b->c.anim)];
+				float ax = 0, ay = 0;
+				if (fr->anchorCount > 0) {
+					ax = (float)b->c.anim.set->anchors[fr->anchorFirst].x;
+					ay = (float)b->c.anim.set->anchors[fr->anchorFirst].y;
+				}
+				float k = b->c.maxHP > 0 ? 1.0f - (float)b->c.hp / (float)b->c.maxHP : 1.0f;
+				n++;
+				out[n] = (StageActor){ .set = bs, .frame = animatorFrame(&b->balloon), .x = o->pos.x + ax, .y = o->pos.y + 0.01f,
+				                       .z = o->pos.z - ay, .scale = 1.0f + 1.0f * k };
+				a = &out[n];
+			}
+			break;
+		}
+		case OBJ_LEATHERHEAD_TRAP: {
+			const LeatherheadTrap* t = (const LeatherheadTrap*)o;
+			const AnimSet* set = t->anim.visible ? sheetSet(t->anim.set, OBJECT_PALETTE) : NULL;
+			if ((ok = set != NULL))
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&t->anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+				                   .flipX = o->flipped, .layer = t->data->renderPriority };
+			break;
+		}
+		case OBJ_FIRE_LINK_PARTICLE: {
+			const FireLinkParticle* fl = (const FireLinkParticle*)o;
+			const AnimSet* set = fl->anim.visible ? sheetSet(fl->anim.set, OBJECT_PALETTE) : NULL;
+			if ((ok = set != NULL))
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&fl->anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+				                   .flipX = o->flipped };
+			break;
+		}
+		case OBJ_VACUUM_PORTAL: {
+			const VacuumPortal* vp = (const VacuumPortal*)o;
+			const AnimSet* set = vp->anim.visible ? sheetSet(vp->anim.set, OBJECT_PALETTE) : NULL;
+			if ((ok = set != NULL))
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&vp->anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+				                   .flipX = o->flipped, .layer = vp->data->renderPriority };
+			break;
+		}
+		case OBJ_MOUSER_FACTORY: {
+			// MouserFactory.Render: the conveyor's tiles, its hooks going round (along one side, back along the other),
+			// then its gears at either end; all on its render priority, at its 2D position
+			const MouserFactory* mf = (const MouserFactory*)o;
+			const LvlExotic* d = mf->data;
+			float sx = o->pos.x, sy = o->pos.y - o->pos.z;
+			const AnimSet* cs = sheetSet(mf->conveyor.set, OBJECT_PALETTE);
+			for (int k = -1; cs && k < d->size + 1 && n < max; k++)
+				out[n++] = (StageActor){ .set = cs, .frame = animatorFrame(&mf->conveyor),
+				                         .x = sx + (float)(mf->gearLeftRenderWidth + k * mf->conveyorRenderWidth), .y = o->pos.y,
+				                         .z = o->pos.y - sy, .layer = d->renderPriority };
+			const AnimSet* hs = sheetSet(mf->hook.set, OBJECT_PALETTE);
+			float start = mf->hookPositionStartX + mf->progress * d->spacing;
+			for (int k = 0; hs && k < mf->hookAmount && n + 1 < max; k++) {
+				float hx = start + (float)k * d->spacing;
+				if (!(hx < mf->hookPositionBoundX))
+					continue;
+				float y1 = sy + (d->moveRight ? d->hookPositionBottomY : d->hookPositionTopY);
+				float y2 = sy + (d->moveRight ? d->hookPositionTopY : d->hookPositionBottomY);
+				out[n++] = (StageActor){ .set = hs, .frame = animatorFrame(&mf->hook), .x = hx, .y = o->pos.y, .z = o->pos.y - y1,
+				                         .layer = d->renderPriority };
+				out[n++] = (StageActor){ .set = hs, .frame = animatorFrame(&mf->hook),
+				                         .x = mf->hookPositionBoundX - (hx - mf->hookPositionStartX), .y = o->pos.y,
+				                         .z = o->pos.y - y2, .layer = d->renderPriority };
+			}
+			const AnimSet* gl = sheetSet(mf->gearLeft.set, OBJECT_PALETTE);
+			if (gl && n < max)
+				out[n++] = (StageActor){ .set = gl, .frame = animatorFrame(&mf->gearLeft), .x = sx, .y = o->pos.y,
+				                         .z = o->pos.y - sy, .layer = d->renderPriority };
+			const AnimSet* gr = sheetSet(mf->gearRight.set, OBJECT_PALETTE);
+			if (gr && n < max)
+				out[n++] = (StageActor){ .set = gr, .frame = animatorFrame(&mf->gearRight), .x = mf->rightGearX, .y = o->pos.y,
+				                         .z = o->pos.y - mf->rightGearY, .layer = d->renderPriority };
+			break;
+		}
+		case OBJ_BAXTER_LASER: {
+			// StaticHazard.Render (BaxterLaser: its overlay over it)
+			BaxterLaser* bl = (BaxterLaser*)o;
+			const AnimSet* set = bl->c.anim.visible ? sheetSet(bl->c.anim.set, OBJECT_PALETTE) : NULL;
+			const AnimSet* os = bl->overlay.visible ? sheetSet(bl->overlay.set, OBJECT_PALETTE) : NULL;
+			if (set) {
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&bl->c.anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+				                   .flipX = o->flipped };
+				ok = true;
+				if (os && n + 1 < max)
+					a = &out[++n];
+				else
+					os = NULL;
+			}
+			if (os) {
+				// (RenderOverlayUnder false: its priority + 1e-5, just behind it)
+				float oy = o->pos.y - 1e-5f * gPriorityDY;
+				*a = (StageActor){ .set = os, .frame = animatorFrame(&bl->overlay), .x = o->pos.x, .y = oy,
+				                   .z = o->pos.z - (o->pos.y - oy), .flipX = o->flipped };
+				ok = true;
+			}
+			break;
+		}
+		case OBJ_FROG_COASTER: {
+			const FrogCoaster* fc = (const FrogCoaster*)o;
+			ok = characterActor(&fc->c, OBJECT_PALETTE, false, a);
+			if (ok)
+				a->layer = fc->data->renderPriority;
+			break;
+		}
+		case OBJ_HAZARD: {
+			// The parked cars rolling out, and the manholes (flat on the floor, on their layer)
+			const Hazard* h = (const Hazard*)o;
+			// (one drawn alone that's too far left or right to be seen: not made, as stageDraw would leave it out; most
+			// of Stage 15's are, all the way along)
+			const Character* hc = &h->c;
+			if (!h->isExpandable && !h->hasOverlay && !h->hasEmbers && !hc->hasEquip && hc->anim.set &&
+			    !stageReachesScreen(o->pos.x + hc->animOffset.x,
+			                        stageFrameReach(hc->anim.set, animatorFrame(&hc->anim), hc->animRotation != 0) *
+			                            (hc->scale > 1 ? hc->scale : 1),
+			                        gViewX - s->shakeOffsetX)) // (where stageDraw has the view)
+				break;
+			// (an ExpandableHazard's row, drawn as nothing but its frame: only its copies from the first to the last that
+			// reach the screen, the others being what stageDraw would leave out; none, not made. Stage 15's 91 rows are
+			// 360 copies, most of them far off the screen all along.)
+			int from = 0, to = h->isExpandable ? h->expandSize - 1 : 0;
+			if (h->isExpandable && !h->hasOverlay && !h->hasEmbers && !hc->hasEquip && !hc->overlay.visible &&
+			    hc->anim.set) {
+				float reach = stageFrameReach(hc->anim.set, animatorFrame(&hc->anim), hc->animRotation != 0) *
+				              (hc->scale > 1 ? hc->scale : 1);
+				float x0 = o->pos.x + hc->animOffset.x, viewX = gViewX - s->shakeOffsetX;
+				from = -1;
+				for (int k = 0; k < h->expandSize; k++)
+					if (stageReachesScreen(k ? x0 + (float)(k * h->expandSpacing) : x0, reach, viewX)) {
+						if (from < 0)
+							from = k;
+						to = k;
+					}
+				if (from < 0)
+					break;
+			}
+			ok = characterActor(hc, OBJECT_PALETTE, h->data->hasShadow && !h->isExpandable, a);
+			if (ok)
+				a->layer = h->data->renderPriority;
+			// ExpandableHazard.Render: its row, so many apart (its own Render: no shadow). Drawn plainly (Stage 15's
+			// spikes: 100-250 copies on the screen at once in places), one actor for them all (StageActor.repeat): one
+			// item to sort and set up, its copies drawn one after another in its place, as their own items would be.
+			if (ok && h->isExpandable) {
+				const StageActor first = *a;
+				if (from > 0)
+					a->x = first.x + (float)(from * h->expandSpacing);
+				if (to > from && actorPlain(a)) {
+					a->repeat = (uint16_t)(to - from + 1);
+					a->repeatFrom = (uint16_t)from;
+					a->repeatSpacing = h->expandSpacing;
+					a->repeatX = first.x;
+				} else {
+					for (int k = from + 1; k <= to && n + 1 < max; k++) {
+						n++;
+						out[n] = first;
+						out[n].x = first.x + (float)(k * h->expandSpacing);
+						a = &out[n];
+					}
+				}
+			}
+			// LavaPit.Render: its cover, then its embers, just under it (where it last placed them)
+			const Animator* under[2] = { h->hasOverlay ? &h->overlay : NULL, h->hasEmbers ? &h->embers : NULL };
+			for (int k = 0; ok && k < 2 && n + 1 < max; k++) {
+				const AnimSet* us = under[k] && under[k]->visible ? sheetSet(under[k]->set, OBJECT_PALETTE) : NULL;
+				if (!us)
+					continue;
+				n++;
+				out[n] = (StageActor){ .set = us, .frame = animatorFrame(under[k]), .x = h->overlayPos.x,
+				                       .y = h->overlayPos.y - 0.011f + 0.001f * (float)k, .z = h->overlayPos.z,
+				                       .flipX = h->c.obj.flipped, .layer = h->data->renderPriority };
+				a = &out[n];
+			}
+			break;
+		}
+		case OBJ_PROJECTILE: {
+			// Projectile.RenderShadow: the level's default shadow (none where that's a reticle: a stage spawning over pits),
+			// flipped as it is, from its shadow animation if it has one (GetDrawArguments: the same frame, clamped)
+			const Projectile* pj = (const Projectile*)o;
+			// (Projectile.Render: its trail's particles first, whether or not it's shown itself)
+			if (pj->hasTrail) {
+				n = particleActors(&pj->trail, out, n, max);
+				if (n >= max)
+					break;
+				a = &out[n];
+			}
+			ok = characterActor((const Character*)o, OBJECT_PALETTE, pj->data->hasShadow && !s->allowSpawningOverPits, a);
+			if (ok)
+				a->flipY = pj->verticalFlipped; // (its Animator.VerticalFlipped: aimed down, or up with CanFlipVertical)
+			if (ok && a->shadow) {
+				a->shadowFlipY = pj->verticalFlipped;
+				if (pj->shadowOverrideAnim >= 0) {
+					const TanmAnim* sa = &pj->c.anim.set->anims[pj->shadowOverrideAnim];
+					int k = pj->c.anim.frame < (int)sa->frameCount ? pj->c.anim.frame : (int)sa->frameCount - 1;
+					a->hasShadowFrame = sa->frameCount > 0;
+					a->shadowFrame = sa->firstFrame + (uint32_t)(k > 0 ? k : 0);
+				}
+			}
+			// SplinterSuperFlyingKick.Render: its motion trail's afterimages, under it
+			if (ok) {
+				extern int projectileMotionTrailGhosts(const Projectile* p, PlayerTrailGhost* out, int max);
+				PlayerTrailGhost g[3];
+				int ng = projectileMotionTrailGhosts((const Projectile*)o, g, 3);
+				for (int k = 0; k < ng; k++)
+					a->ghosts[k] = (__typeof__(a->ghosts[0])){ g[k].frame, g[k].x, g[k].y, g[k].flipped,
+					                                           C2D_Color32(g[k].color[0], g[k].color[1], g[k].color[2], g[k].color[3]) };
+				a->ghostCount = ng;
+			}
+			break;
+		}
+		case OBJ_FX: {
+			// (on its render priority's layer: the warnings over the foreground, some effects behind the actors)
+			const FX* fx = (const FX*)o;
+			int fi = (int)(fx - gLevel.fxs);
+			const char* layer = fi >= 0 && fi < (int)gLevel.lh->fxCount ? gLevel.fxLayers[fi] : NULL;
+			const AnimSet* set = fx->anim.visible && !fx->flat ? sheetSet(fx->anim.set, FX_PALETTE) : NULL;
+			if ((ok = set != NULL))
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&fx->anim),
+				                   .x = fx->anim.set == gWarningData && s->camera ? warningScreenX(s, o->pos.x) : o->pos.x,
+				                   .y = o->pos.y, .z = o->pos.z, .flipX = o->flipped, .alpha = fx->alpha, .layer = layer };
+			break;
+		}
+		case OBJ_PARTICLEFX:
+			n = particleActors((const ParticleFX*)o, out, n, max);
+			break;
+		case OBJ_BASICANIM: {
+			// A decoration or cutscene puppet: as its object is (where cutscenes move it, shown or not).
+			const BasicAnim* b = (const BasicAnim*)o;
+			int bi = (int)(b - gLevel.basicAnims);
+			const char* layer=b->marvelVisualBound?b->marvelLayerName:
+			    (bi>=0&&bi<(int)gLevel.lh->basicAnimCount?gLevel.basicLayers[bi]:NULL);
+			const AnimSet* set=NULL;
+			if (layer&&b->anim.set&&b->anim.visible) {
+				if (!b->marvelVisualBound) set=sheetSet(b->anim.set,gLevel.basicRows[bi]);
+				else if (b->marvelBodyView&&b->marvelBodyView->blob==b->anim.set->blob&&
+				         b->anim.anim>=0&&animLoadRequiredVariantClip(b->marvelBodyView,(unsigned)b->anim.anim,b->marvelVariant))
+					set=b->marvelBodyView;
+				else ((BasicAnim*)b)->marvelVisualFault=true;
+			}
+			// BasicShadowAnimatedGameObject.PostTick: its shadow lies on the floor under its detection zone (or the
+			// overridden height).
+			float floor = 0;
+			if (s->marvelOriginalSourceCount && !b->marvelVisualBound)
+				set=NULL; // real product owner must supply all Basic visual bindings, never stock fallback.
+			if (set && b->data->hasShadow && b->marvelVisualBound) {
+				if (b->marvelShadowCurrent) floor=b->marvelShadowFloor;
+			} else if (set && b->data->hasShadow) {
+				if (b->data->shadowFloorHeightOverride > -1)
+					floor = b->data->shadowFloorHeightOverride;
+				else if (s->map) {
+					const Rect* z = &b->data->shadowDetectionZone;
+					uint16_t flags;
+					bool empty;
+					floor = physicsFindFloor(s->map, (BodyBox){ z->x, z->y, z->w, z->h }, o->pos.x, o->pos.y, &flags, &empty);
+				}
+			}
+			// (SurvivalManager.SetForegroundAlpha: a foreground decoration at the manager's alpha too)
+			float alpha = b->alpha;
+			if (gSurvActive && gSurvStage && survForegroundLayer(gSurvStage, layer))
+				alpha *= gSurvForegroundAlpha;
+			if (set && alpha <= 0 && !(b->marvelVisualBound&&b->data->hasShadow))
+				set = NULL;
+			if ((ok = set != NULL))
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&b->anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+				                   .flipX = o->flipped, .alpha = alpha < 1 ? alpha : 0, .layer = layer,
+				                   .shadow = b->data->hasShadow, .floorHeight = floor, .scale = b->scale,
+				                   .colorFade = true, .variant = b->marvelVisualBound?b->marvelVariant:gLevel.basicVariants[bi] };
+			if (ok && b->marvelVisualBound) {
+				a->marvelOriginalFlat=b->marvelFlatDraw;
+				a->marvelOriginalBasicColor=true;
+				a->marvelDrawOffsetX=b->marvelAnimationOffset.x;
+				a->marvelDrawOffsetY=b->marvelAnimationOffset.y;
+				a->marvelDrawOffsetZ=b->marvelAnimationOffset.z;
+				unsigned srcA=(unsigned)(fminf(fmaxf(b->alpha,0),1)*255.f+.5f);
+				float factor=(float)srcA/255.f;
+				a->marvelComposedColor=C2D_Color32((uint8_t)(b->marvelAnimRGBA[0]*factor),
+				    (uint8_t)(b->marvelAnimRGBA[1]*factor),(uint8_t)(b->marvelAnimRGBA[2]*factor),(uint8_t)(srcA*factor));
+				a->hidden=srcA==0;
+				if (b->data->hasShadow) {
+					// No stock silhouette in original Blob room. PostTick state and actual resource lease are required.
+					a->shadow=b->marvelShadowCurrent&&b->marvelBlobSet&&
+					    animLoadRequiredVariantClip((AnimSet*)b->marvelBlobSet,b->marvelBlobClip,0);
+					if (b->marvelShadowCurrent&&!a->shadow) ((BasicAnim*)b)->marvelVisualFault=true;
+					if (a->shadow) {
+						const float air=fmaxf(o->pos.z-fmaxf(floor,0),0);
+						a->shadowDX=b->marvelShadowPosition.x-o->pos.x;
+						a->shadowDY=b->marvelShadowPosition.y-o->pos.y;
+						a->shadowBlobSet=b->marvelBlobSet;
+						a->shadowBlobFrame=b->marvelBlobFrame;
+						a->shadowBlobScale=.75f+.25f*(1.f-fminf(air/80.f,1.f));
+					}
+				}
+			}
+			break;
+		}
+		case OBJ_SURVIVAL_PORTAL: {
+			// SurvivalPortal.Render: the portal in its tier's palette (SetTier: CurrentAnimationTextureID), then over it
+			// its icon and mini icon (priority 2e-5 in front: their palette 0, a crystal's the dimension's), its overlay
+			// (3e-5 in front, the portal's palette)
+			const SurvivalPortal* p = (const SurvivalPortal*)o;
+			const AnimSet* set = p->visible && p->anim.visible ? sheetSet(p->anim.set, p->tier) : NULL;
+			if ((ok = set != NULL))
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&p->anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+				                   .flipX = o->flipped };
+			float ix, iy, iz;
+			if (ok && survivalPortalIconAt(p, &ix, &iy, &iz)) {
+				const Animator* icons[2] = { &p->icon, &p->miniIcon };
+				bool shown[2] = { p->iconVisible, p->miniIconVisible };
+				for (int k = 0; k < 2 && n + 1 < max; k++) {
+					const Animator* ic = icons[k];
+					if (!shown[k] || !ic->set || !ic->visible)
+						continue;
+					int row = p->iconSet == SURV_ICONS_CRYSTAL && gSurvival ? survivalCrystalPalette(gSurvival->info) : 0;
+					const AnimSet* is = sheetSet(ic->set, row);
+					if (!is)
+						continue;
+					float dx = k == 0 && p->iconAmount >= 0 ? (p->iconAmount < 10 ? -7.0f : -11.0f) : 0;
+					n++;
+					// (its depth just in front of the portal's; its height made up for it, where the game draws it)
+					out[n] = (StageActor){ .set = is, .frame = animatorFrame(ic), .x = ix + dx, .y = o->pos.y + 0.002f,
+					                       .z = iz - (iy - o->pos.y) + 0.002f, .flipX = o->flipped };
+					a = &out[n];
+				}
+			}
+			const AnimSet* os = ok && p->overlay.set && p->overlay.visible ? sheetSet(p->overlay.set, p->tier) : NULL;
+			if (os && n + 1 < max) {
+				n++;
+				out[n] = (StageActor){ .set = os, .frame = animatorFrame(&p->overlay), .x = o->pos.x, .y = o->pos.y + 0.003f,
+				                       .z = o->pos.z + 0.003f, .flipX = o->flipped };
+				a = &out[n];
+			}
+			break;
+		}
+		case OBJ_PICKUP: {
+			// A pickup (and an opened box's steam, over it); flashing, it's drawn in its flash palette (a crystal shard
+			// otherwise in its dimension's crystal palette).
+			const Pickup* p = (const Pickup*)o;
+			int row = pickupShouldRenderFlash(p) ? p->data->flashPalette
+			          : pickupIsCrystalShard(p)  ? p->crystalPalette
+			                                     : p->data->shaderPaletteIndex;
+			const AnimSet* set = p->visible && p->anim.visible ? sheetSet(p->anim.set, row) : NULL;
+			if ((ok = set != NULL)) {
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&p->anim), .x = o->pos.x + p->animOffset.x,
+				                   .y = o->pos.y + p->animOffset.y, .z = o->pos.z + p->animOffset.z, .flipX = o->flipped,
+				                   .layer = p->foreground ? "Foreground" : NULL };
+				// FlyingPizza.RenderShadow (CrystalShardPickup's, CameoPickup's): on screen, the level's default shadow
+				// (none where that's a reticle) on the floor under it: its body's, or with the body off the playfield's
+				// height where it is. At the pickup's position (_shadow.ObjectPosition: the Position setter's), not the
+				// sprite's (a crystal shard's 8 up, a shaking one's)
+				if (p->data->hasShadow && o->visibleOnScreen && !s->allowSpawningOverPits) {
+					a->shadow = true;
+					a->shadowDX = -p->animOffset.x;
+					a->shadowDY = -p->animOffset.y;
+					a->hasShadowZ = true;
+					a->shadowZ = o->pos.z;
+					if (s->map && p->bodyEnabled) {
+						const Rect* b = &p->data->collisionBox;
+						uint16_t flags;
+						bool empty;
+						a->floorHeight = physicsFindFloor(s->map, (BodyBox){ b->x, b->y, b->w, b->h }, o->pos.x, o->pos.y,
+						                                  &flags, &empty);
+					} else if (s->map) {
+						a->floorHeight = (float)physicsHeightAt(s->map, o->pos.x, o->pos.y, NULL);
+					}
+				}
+			}
+			if (ok && p->steam.visible && n + 1 < max) {
+				const AnimSet* ss = sheetSet(p->steam.set, p->data->shaderPaletteIndex);
+				if (ss) {
+					n++;
+					out[n] = (StageActor){ .set = ss, .frame = animatorFrame(&p->steam), .x = o->pos.x, .y = o->pos.y + 0.01f,
+					                       .z = o->pos.z };
+					a = &out[n];
+				}
+			}
+			break;
+		}
+		case OBJ_STATIC_HAZARD: {
+			// StaticHazard.Render: its overlay just under it, facing as it does (which the overlay keeps from now on)
+			StaticHazard* h = (StaticHazard*)o;
+			const AnimSet* set = h->anim.visible ? sheetSet(h->anim.set, OBJECT_PALETTE) : NULL;
+			const AnimSet* os = h->overlay.visible ? sheetSet(h->overlay.set, OBJECT_PALETTE) : NULL;
+			if (os) {
+				h->overlayFlipped = o->flipped;
+				// (StaticHazard.Render: RenderOverlayUnder, its priority - 1e-5, just in front of it)
+				float oy = o->pos.y + 1e-5f * gPriorityDY;
+				*a = (StageActor){ .set = os, .frame = animatorFrame(&h->overlay), .x = o->pos.x, .y = oy,
+				                   .z = o->pos.z + (oy - o->pos.y), .flipX = o->flipped };
+				ok = true;
+				if (set && n + 1 < max)
+					a = &out[++n];
+				else
+					set = NULL;
+			}
+			if (set) {
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&h->anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+				                   .flipX = o->flipped };
+				ok = true;
+			}
+			if (set && h->data->isLaser && h->state == STATIC_HAZARD_ATTACK)
+				n = laserBeamActors(s, h, set, out, n, max);
+			break;
+		}
+		case OBJ_SPAWN_COORDINATOR: {
+			// The scenery an enemy spawns through (a window, a bush); its overlay (the shards) just behind it.
+			const SpawnCoordinator* sc = (const SpawnCoordinator*)o;
+			const AnimSet* set = sc->anim.set && sc->anim.visible ? sheetSet(sc->anim.set, OBJECT_PALETTE) : NULL;
+			// (on its own layer: the grates the Mousers break through on Stage 5's wall, behind the characters)
+			const char* layer = sc->data->renderPriority[0] ? sc->data->renderPriority : NULL;
+			if ((ok = set != NULL))
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&sc->anim), .x = o->pos.x, .y = o->pos.y,
+				                   .z = o->pos.z, .flipX = o->flipped, .layer = layer };
+			// (AnimatedSpawnCoordinator.Render: its overlay, whenever it shows, at its priority - 1e-5: just in front)
+			if (sc->overlay.set && sc->overlay.visible && n + 1 < max) {
+				const AnimSet* os = sheetSet(sc->overlay.set, OBJECT_PALETTE);
+				if (os) {
+					if (ok)
+						n++;
+					float oy = o->pos.y + 1e-5f * gPriorityDY;
+					out[n] = (StageActor){ .set = os, .frame = animatorFrame(&sc->overlay), .x = o->pos.x,
+					                       .y = oy, .z = o->pos.z + (oy - o->pos.y), .flipX = o->flipped, .layer = layer };
+					a = &out[n];
+					ok = true;
+				}
+			}
+			break;
+		}
+		case OBJ_AUTOSCROLL: {
+			// The scrolling backdrop: each layer's sprites, on the layer's render priority
+			ScrollSpriteDraw d[AUTOSCROLL_MAX_LAYERS * SCROLL_LAYER_MAX_SPRITES];
+			int nd = autoScrollSprites((const AutoScroll*)o, d, (int)(sizeof(d) / sizeof(d[0])));
+			for (int k = 0; k < nd && n < max; k++) {
+				const AnimSet* set = sheetSet(d[k].set, OBJECT_PALETTE);
+				if (set)
+					out[n++] = (StageActor){ .set = set, .frame = d[k].frame, .x = d[k].x, .y = d[k].y, .layer = d[k].priority };
+			}
+			break;
+		}
+		case OBJ_SPAWNER: {
+			// (in its own palette row, on its own layer: the Foot jumping in over Stage 4's fence, behind it)
+			const AnimatedSpawner* sp = (const AnimatedSpawner*)o;
+			const AnimSet* set = sp->anim.visible ? sheetSet(sp->anim.set, sp->data->shaderPaletteIndex) : NULL;
+			if ((ok = set != NULL)) {
+				*a = (StageActor){ .set = set, .frame = animatorFrame(&sp->anim), .x = o->pos.x, .y = o->pos.y,
+				                   .z = o->pos.z, .flipX = o->flipped,
+				                   .layer = sp->data->renderPriority[0] ? sp->data->renderPriority : NULL };
+				// BasicShadowAnimatedGameObject.RenderShadow (ShadowEnabled): on the floor under its detection zone, or
+				// at its override height
+				if (sp->data->shadowEnabled) {
+					a->shadow = true;
+					if (sp->data->shadowFloorHeightOverride > -1) {
+						a->floorHeight = sp->data->shadowFloorHeightOverride;
+					} else if (s->map) {
+						const Rect* z = &sp->data->shadowDetectionZone;
+						uint16_t flags;
+						bool empty;
+						a->floorHeight = physicsFindFloor(s->map, (BodyBox){ z->x, z->y, z->w, z->h }, o->pos.x, o->pos.y,
+						                                  &flags, &empty);
+					}
+				}
+				// AnimatedSpawner.Render: its equipment over it, where it is, while both show
+				const AnimSet* es = sp->hasEquip && sp->equip.visible ? sheetSet(sp->equip.set, OBJECT_PALETTE) : NULL;
+				if (es && n + 1 < max) {
+					n++;
+					out[n] = (StageActor){ .set = es, .frame = animatorFrame(&sp->equip), .x = o->pos.x, .y = o->pos.y + 0.0001f,
+					                       .z = o->pos.z + 0.0001f, .flipX = sp->data->horizontalFlip, .layer = out[n - 1].layer };
+					a = &out[n];
+				}
+			}
+			break;
+		}
+		default:
+			break;
+		}
+		if (ok)
+			n++;
+		if (s->marvelOriginalSourceCount)
+			for (int k=marvelFirst;k<n;++k) {
+				out[k].marvelActualObject=o;
+				out[k].marvelSourceOrdinalPlusOne=o->marvelSourceOrdinalPlusOne;
+				out[k].marvelSourceDrawSuborder=(uint16_t)(2*(k-marvelFirst)+(out[k].marvelOriginalFlat?0:1));
+			}
+	}
+	return n;
+}
+
+// ---- Play ----
+
+typedef struct {
+	void*                blob;
+	const TchrHeader*    hdr;
+	const TchrCharacter* chars;
+} Characters;
+
+static bool loadCharacters(Characters* c)
+{
+	size_t size;
+	c->blob = dataReadFile("characters.bin", &size);
+	c->hdr = c->blob;
+	if (!c->blob || size < sizeof(TchrHeader) || c->hdr->magic != TCHR_MAGIC || c->hdr->version != TCHR_VERSION ||
+	    size < sizeof(TchrHeader) + c->hdr->count * sizeof(TchrCharacter)) {
+		free(c->blob);
+		c->blob = NULL;
+		return false;
+	}
+	c->chars = (const TchrCharacter*)(c->hdr + 1);
+	return true;
+}
+
+static bool loadAttacks(void** blob, AttackList* attacks)
+{
+	size_t size;
+	uint8_t* atk = *blob = dataReadFile("attacks.bin", &size);
+	if (!atk || size < 12 || size < 12 + ((const uint32_t*)atk)[2] * sizeof(AttackStats)) {
+		free(atk);
+		*blob = NULL;
+		return false;
+	}
+	*attacks = (AttackList){ (const AttackStats*)(atk + 12), (int)((const uint32_t*)atk)[2] };
+	return true;
+}
+
+// ---- The recorder build's Record and Play the recording (make RECORDER=1; see recorder.h) ----
+//
+// Every stage's load starts a log of the frames the game ticks. Record marks the frame it's picked at; the next pause
+// ends the recording, the log so far kept as the take. Play the recording loads the take's stage again as it started
+// (the same picks, the random generator, the arcade's carried score and lives, story mode's save), runs its frames
+// unseen and silent up to the mark, plays the rest on screen, then pauses where the recording did. The bottom screen
+// says what it's doing; a fingerprint of the game's state every half second tells if the replay went its own way.
+#ifdef INPUT_RECORDER
+
+// What a stage's load starts from (the random generator's: before the load, and after the title card)
+typedef struct {
+	int      stageIndex, character, palette, difficulty, continuesLeft;
+	bool     carry, disableShake;
+	int      score, lives;
+	Random   rngAtLoad, rngAtStart;
+	SaveGame save;
+} RecStart;
+
+enum { REC_OFF, REC_RECORDING, REC_FAST, REC_PLAYING };
+
+static struct {
+	RecLog    live;         // (the stage's frames since its load)
+	RecLog    take;         // (the recording: a live log up to where it ended)
+	uint32_t  takeFrom;     // (the take's frame Record was picked at)
+	bool      takePaused;   // (it ended with a pause, the replay too; else with the stage)
+	uint32_t  recordFrom;   // (the recording's, while it's on)
+	int       state;
+	bool      playLoad;     // (the next load is the take's replay)
+	RecCursor cursor;       // (the take, as it's replayed)
+	uint32_t  frame;        // (the frames ticked since the load)
+	int       idleTicks;    // (the sounds' clock's ticks since the last frame, the game halted)
+	Random    rngAfter;     // (the random generator after the last frame)
+	bool      shakeAfter;   // (gDisableCameraShake then)
+	int       desyncFrame;  // (the replay's first fingerprint not the take's: after that frame; -1: none)
+	bool      loadDiffered; // (the replay's random generator after the title card wasn't the take's)
+	char      message[48];  // (the bottom screen's line, a while)
+	int       messageFrames;
+	u64       fastShown;    // (the fast-forward's progress, last shown)
+} gRec;
+
+static bool recReplaying(void) { return gRec.state == REC_FAST || gRec.state == REC_PLAYING; }
+
+static void recMessage(const char* text)
+{
+	snprintf(gRec.message, sizeof(gRec.message), "%s", text);
+	gRec.messageFrames = 10 * 60;
+}
+
+// "m:ss" of a frame count
+static void recTime(uint32_t frames, char* out, size_t size)
+{
+	unsigned s = frames / 60;
+	snprintf(out, size, "%u:%02u", s / 60, s % 60);
+}
+
+// The replay over (its end, START, a load, the game's end): the game the player's again
+static void recStopReplay(const char* why)
+{
+	if (!recReplaying())
+		return;
+	audioMuteOutput(false);
+	gRec.state = REC_OFF;
+	char t[16], text[48];
+	recTime((uint32_t)(gRec.desyncFrame >= 0 ? gRec.desyncFrame : 0), t, sizeof(t));
+	if (gRec.loadDiffered)
+		snprintf(text, sizeof(text), "%s (off from the start)", why);
+	else if (gRec.desyncFrame >= 0)
+		snprintf(text, sizeof(text), "%s (off from %s on)", why, t);
+	else
+		snprintf(text, sizeof(text), "%s", why);
+	recMessage(text);
+	playlogNote("recorder: %s, replay frame %u of %u, desync %d, load %s", why, gRec.cursor.frame, gRec.take.frames,
+	            gRec.desyncFrame, gRec.loadDiffered ? "differed" : "same");
+}
+
+// The recording's end (the pause, or its stage's end): the live log so far kept as the take
+static void recEndRecording(bool paused)
+{
+	if (gRec.state != REC_RECORDING)
+		return;
+	gRec.state = REC_OFF;
+	char t[16], text[48];
+	if (gRec.frame <= gRec.recordFrom) {
+		recMessage("Nothing recorded");
+	} else if (gRec.live.full || !recLogCopy(&gRec.take, &gRec.live)) {
+		recMessage("Out of memory: not recorded");
+	} else {
+		gRec.takeFrom = gRec.recordFrom;
+		gRec.takePaused = paused;
+		recTime(gRec.take.frames - gRec.takeFrom, t, sizeof(t));
+		snprintf(text, sizeof(text), "Recorded %s", t);
+		recMessage(text);
+		playlogNote("recorder: recorded frames %u to %u, %u runs, %d events (%d with the generator), %.1f KB",
+		            gRec.takeFrom, gRec.take.frames, (unsigned)gRec.take.runCount, gRec.take.eventCount,
+		            gRec.take.rngCount, recLogBytes(&gRec.take) / 1024.0f);
+	}
+}
+
+// A stage's load starting (before anything of it): a recording ends with its stage; the take's replay starts from
+// what the take's load did; every load's start kept in a new live log
+static void recLoadStart(int* stageIndex, int* character)
+{
+	recEndRecording(false);
+	bool replay = gRec.playLoad && gRec.take.start;
+	gRec.playLoad = false;
+	recStopReplay("Replay stopped: the stage ended");
+	if (replay) {
+		const RecStart* t = gRec.take.start;
+		*stageIndex = t->stageIndex;
+		*character = t->character;
+		gPlayerPalette = t->palette;
+		gDifficulty = t->difficulty;
+		gContinuesLeft = t->continuesLeft;
+		gArcadeInfo.carry = t->carry;
+		gArcadeInfo.score = t->score;
+		gArcadeInfo.lives = t->lives;
+		gDisableCameraShake = t->disableShake;
+		gRandom = t->rngAtLoad;
+		if (gStory)
+			*saveGet() = t->save;
+		recCursorStart(&gRec.cursor, &gRec.take);
+		gRec.state = REC_FAST; // (from the load's end: recLoadDone)
+		gRec.desyncFrame = -1;
+		gRec.loadDiffered = false;
+		gRec.messageFrames = 0;
+	}
+	RecStart* s = recLogReset(&gRec.live, sizeof(RecStart)); // (zeroed)
+	if (s) {
+		s->stageIndex = *stageIndex;
+		s->character = *character;
+		s->palette = gPlayerPalette;
+		s->difficulty = gDifficulty;
+		s->continuesLeft = gContinuesLeft;
+		s->carry = gArcadeInfo.carry;
+		s->score = gArcadeInfo.score;
+		s->lives = gArcadeInfo.lives;
+		s->disableShake = gDisableCameraShake;
+		s->rngAtLoad = gRandom;
+		if (gStory)
+			s->save = *saveGet();
+	}
+	gRec.frame = 0;
+}
+
+// The load done (the title card played, the stage's music on): its first frame next
+static void recLoadDone(bool loaded)
+{
+	RecStart* s = gRec.live.start;
+	if (recReplaying()) {
+		const RecStart* t = gRec.take.start;
+		if (!loaded) {
+			recStopReplay("Replay stopped: the stage didn't load");
+		} else {
+			// (a load that went otherwise: the generator as the take's had it all the same, the replay may still hold)
+			if (memcmp(&gRandom, &t->rngAtStart, sizeof(Random))) {
+				gRec.loadDiffered = true;
+				gRandom = t->rngAtStart;
+			}
+			if (gRec.takeFrom > 0) {
+				gRec.state = REC_FAST;
+				audioMuteOutput(true);
+				gRec.fastShown = 0;
+			} else {
+				gRec.state = REC_PLAYING;
+			}
+		}
+	}
+	if (s)
+		s->rngAtStart = gRandom;
+	gRec.rngAfter = gRandom;
+	gRec.shakeAfter = gDisableCameraShake;
+	gRec.idleTicks = 0;
+}
+
+// A frame the game ticks, its input (the player's, or the take's with what happened before it in the take): logged
+// with what happened before it (the game halted meanwhile)
+static void recFrameInput(RecInput* in, Scene* scene)
+{
+	if (recReplaying()) {
+		const RecEvent* ev;
+		RecInput taken;
+		if (recCursorNext(&gRec.cursor, &ev, &taken)) {
+			gRec.idleTicks = 0;
+			if (ev) {
+				for (int i = 0; i < ev->idleTicks; i++)
+					audioTick(FRAME_TIME);
+				gRec.idleTicks = ev->idleTicks;
+				if (ev->shake >= 0) { // (as the pause menu's Options left it)
+					gDisableCameraShake = ev->shake != 0;
+					scene->disableCameraShake = gDisableCameraShake;
+				}
+				if (ev->rng >= 0)
+					gRandom = gRec.take.rngs[ev->rng];
+			}
+			*in = taken;
+		} else {
+			recStopReplay("Replay done");
+		}
+	}
+	bool rngChanged = memcmp(&gRandom, &gRec.rngAfter, sizeof(Random)) != 0;
+	int shake = gDisableCameraShake != gRec.shakeAfter ? gDisableCameraShake : -1;
+	if (gRec.idleTicks || rngChanged || shake >= 0)
+		recLogAddEvent(&gRec.live, gRec.idleTicks, shake, rngChanged ? &gRandom : NULL);
+	gRec.idleTicks = 0;
+	recLogAddFrame(&gRec.live, in);
+	gRec.frame++;
+}
+
+// The game's state in a number: the random generator's place, every object's kind, place and activity, the player's
+static uint32_t recFingerprint(const Scene* s, const Player* pl)
+{
+	uint32_t h = 2166136261u;
+#define REC_MIX(v) (h = (h ^ (uint32_t)(v)) * 16777619u)
+	REC_MIX(gRandom.mti);
+	REC_MIX(gRandom.mt[gRandom.mti % 624]);
+	REC_MIX(s->objectCount);
+	for (int i = 0; i < s->objectCount; i++) {
+		const SceneObject* o = s->objects[i];
+		uint32_t p[3];
+		memcpy(p, &o->pos, sizeof(p));
+		REC_MIX(o->kind);
+		REC_MIX(o->active);
+		REC_MIX(p[0]);
+		REC_MIX(p[1]);
+		REC_MIX(p[2]);
+	}
+	REC_MIX(pl->c.hp);
+	REC_MIX(pl->c.state);
+	REC_MIX(pl->score);
+	REC_MIX(pl->lifeCount);
+#undef REC_MIX
+	return h;
+}
+
+// The frame ticked: its fingerprint (every REC_PRINT_EVERY frames; a replay's checked against the take's), the
+// fast-forward on screen once it's at the mark
+static void recFrameDone(const Scene* scene, const Player* pl)
+{
+	if (gRec.frame % REC_PRINT_EVERY == 0) {
+		uint32_t print = recFingerprint(scene, pl);
+		recLogAddPrint(&gRec.live, print);
+		int i = (int)(gRec.frame / REC_PRINT_EVERY) - 1;
+		if (recReplaying() && gRec.desyncFrame < 0 && i < gRec.take.printCount && gRec.take.prints[i] != print) {
+			gRec.desyncFrame = (int)gRec.frame - 1;
+			playlogNote("recorder: the replay's fingerprint differs after frame %d", gRec.desyncFrame);
+		}
+	}
+	gRec.rngAfter = gRandom;
+	gRec.shakeAfter = gDisableCameraShake;
+	if (gRec.state == REC_FAST && gRec.cursor.frame >= gRec.takeFrom) {
+		gRec.state = REC_PLAYING;
+		audioMuteOutput(false);
+		consoleClear();
+	}
+}
+
+// The frame's buttons for the menus and the pause: during a replay only START (which stops it), and at the take's
+// end the pause it ended with
+static u32 recLoopDown(u32 down)
+{
+	if (!recReplaying())
+		return down;
+	if (down & KEY_START) {
+		recStopReplay("Replay stopped");
+		return KEY_START;
+	}
+	if (gRec.cursor.frame >= gRec.take.frames) {
+		bool pause = gRec.takePaused;
+		recStopReplay("Replay done");
+		return pause ? KEY_START : 0;
+	}
+	return 0;
+}
+
+// The fast-forward's progress on the bottom screen (and a moment for the other threads now and then)
+static void recShowFast(void)
+{
+	u64 now = svcGetSystemTick();
+	if (gRec.fastShown && now - gRec.fastShown < 250 * CPU_TICKS_PER_MSEC)
+		return;
+	gRec.fastShown = now;
+	printf("\x1b[1;1HGetting to the recording: %u%%\x1b[K", (unsigned)(gRec.cursor.frame * 100ull / gRec.takeFrom));
+	svcSleepThread(1000000);
+}
+
+// The bottom screen's line for the recorder (false: none). The replay on screen has none: the bottom screen stays blank
+// while it's filmed (its messages wait until it's over)
+static bool recStatusLine(char* out, size_t size)
+{
+	char t[16];
+	if (gRec.state == REC_RECORDING) {
+		recTime(gRec.frame - gRec.recordFrom, t, sizeof(t));
+		snprintf(out, size, "REC %s  (pause to stop)", t);
+	} else if (gRec.state == REC_PLAYING) {
+		return false;
+	} else if (gRec.messageFrames > 0) {
+		gRec.messageFrames -= 15;
+		snprintf(out, size, "%s", gRec.message);
+	} else {
+		return false;
+	}
+	return true;
+}
+
+static void recFree(void)
+{
+	recStopReplay("Replay stopped");
+	recLogFree(&gRec.live);
+	recLogFree(&gRec.take);
+	memset(&gRec, 0, sizeof(gRec));
+}
+#endif
+
+// ---- Pause menu ----
+
+enum { MENU_RESUME,
+#ifdef INPUT_RECORDER
+       MENU_RECORD, MENU_PLAY,
+#endif
+       MENU_STAGE, MENU_CHARACTER, MENU_DIFFICULTY, MENU_OVERLAY, MENU_STATS, MENU_SWEEP, MENU_QUIT,
+       MENU_COUNT };
+
+typedef struct {
+	bool open;
+	int  item;
+	int  stage, character, difficulty; // the choices shown, applied with A (the stage loaded again)
+} PauseMenu;
+
+// The difficulties as the game names them (mnuEasy, mnuNormal, mnuHard)
+static const char* const kDebugDifficulty[3] = { "Chill (easy)", "Okay (normal)", "Gnarly (hard)" };
+
+static void printPauseMenu(const PauseMenu* m, char* const* stagePaths, int stageCount, const Characters* chars,
+                           bool overlay, bool stats)
+{
+	consoleClear();
+	printf("TMN3DS  -  Paused\n\n");
+	for (int i = 0; i < MENU_COUNT; i++) {
+		printf("%s ", i == m->item ? "\x1b[33m>" : " ");
+		switch (i) {
+		case MENU_RESUME:    printf("Resume"); break;
+#ifdef INPUT_RECORDER
+		case MENU_RECORD:    printf("Record (until you pause)"); break;
+		case MENU_PLAY:
+			if (gRec.take.start) {
+				char t[16];
+				recTime(gRec.take.frames - gRec.takeFrom, t, sizeof(t));
+				printf("Play the recording (%s)", t);
+			} else {
+				printf("Play the recording (none yet)");
+			}
+			break;
+#endif
+		case MENU_STAGE:    printf("Stage      < %s >", stageCount ? stagePaths[m->stage] + 6 : "none"); break;
+		case MENU_CHARACTER: printf("Character  < %s >", chars->chars[m->character].name); break;
+		case MENU_DIFFICULTY: printf("Difficulty < %s >", kDebugDifficulty[m->difficulty]); break;
+		case MENU_OVERLAY:   printf("Collision overlay  %s", overlay ? "on" : "off"); break;
+		case MENU_STATS:     printf("Debug stats        %s", stats ? "on" : "off"); break;
+		case MENU_SWEEP:     printf("Memory sweep (every stage)"); break;
+		case MENU_QUIT:      printf("Quit to main menu"); break;
+		}
+		printf("\x1b[0m\n");
+	}
+	printf("\x1b[26;1HUp/Down choose   Left/Right change\nA select   B back   START resume");
+}
+
+// The CreditsMenu (after the last stage's endings, the stage freed): loaded behind the black, then played (MenuAccept
+// held: fast), then a second's black before the menu.
+// The port's stereoscopic 3D: the top screen's right eye (the stage's frames, while the 3D slider is up); the other
+// frames are the plain picture (frameBegin2D: 3D off for them)
+static C3D_RenderTarget* gTopRight;
+
+static void frameBegin2D(void)
+{
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	gfxSet3D(false);
+}
+
+// A context's start in the game's own loops (the credits, a cutscene): after its load, the switch that led to it
+// finished (a front end's: its audio tick; the stage's: its audio tick and frame), then DoneLoading's fade in
+static void gameContextStart(C3D_RenderTarget* top)
+{
+	frontendFinishSwitch();
+	frontendFinishGameSwitch(top);
+	contextFadeReset();
+	contextFadeOut(0, kContextBlack);
+	gContextSwitching = gContextSwitched = false;
+	cutsceneContextDoneLoading();
+}
+
+// The context's end done (its switch's last update): what follows isn't one of these
+static void gameContextEnd(void)
+{
+	if (gContextSwitched) // (its loop drew its switch's last update)
+		frontendSwitchDrawn();
+	gContextSwitching = gContextSwitched = false;
+	gContextLoading = false;
+	gContextSkips = 0;
+}
+
+static void drawContextFade(void)
+{
+	if (gContextFade.state != FADER_FADED_IN) {
+		const uint8_t* cc = gContextFade.color;
+		C2D_DrawRectSolid(0, 0, 1, 400, 240, C2D_Color32(cc[0], cc[1], cc[2], (u8)(contextFadeIntensity() * 255.0f)));
+	}
+}
+
+// CreditsMenu, its own context: its music asked for as it loads (Reset), DoneLoading's fade in; at its end (stopped,
+// 2 s on) SwitchToContext(next, 1 s, black), the credits held under the fade
+static void creditsBottomDraw(const void* ctx) // (the bottom screen's picture: the sky, the game screen's middle)
+{
+	creditsDrawSky(ctx, -(float)(CAMERA_FRAME_W - 320) / 2, -(float)(CAMERA_FRAME_H - 240) / 2);
+}
+
+static void playCredits(C3D_RenderTarget* top)
+{
+	Credits* c = creditsCreate();
+	gameContextStart(top);
+	if (c && !bottomPictureShow(C2D_Color32(0, 0, 0, 255), creditsBottomDraw, c))
+		playlogNote("bottom screen: no picture for the credits");
+	while (c && aptMainLoop()) {
+		hidScanInput();
+		bool skipTick = stageContextTick();
+		if (!skipTick && !gContextSwitching) {
+			creditsTick(c, FRAME_TIME, (hidKeysHeld() & KEY_A) != 0);
+			if (creditsIsDone(c))
+				stageSwitchToContext(1);
+		}
+		if (!gContextSwitched) // (the switch's last update: its audio tick after the next context's load)
+			audioTick(FRAME_TIME);
+		frameBegin2D();
+		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+		C2D_SceneBegin(top);
+		creditsDraw(c);
+		// (MenuBase's ButtonDisplay, CreditsMenu's Accept (holding it speeds the credits up): at the 3DS screen's bottom
+		// right, as the menus' and the completion screen's prompts)
+		drawAcceptPrompt(400.0f - CAMERA_FRAME_W, 240.0f - CAMERA_FRAME_H);
+		drawContextFade();
+		C3D_FrameEnd(0);
+		bottomPictureFade(frontendBottomShown()); // (the bottom screen's picture with the fade)
+		if (gContextSwitched)
+			break;
+	}
+	gameContextEnd();
+	bottomPictureDone();
+	creditsDestroy(c);
+}
+
+// A cutscene in the CutsceneContext (holding START a second skips it): DoneLoading's fade in, its player's ticks (its
+// first starts it), then End: SwitchToContext(next, 1 s, black, the music faded), the cutscene held under the fade.
+static void playCutscene(C3D_RenderTarget* top, Ending* e)
+{
+	HoldToSkip skip;
+	holdToSkipReset(&skip);
+	gameContextStart(top);
+	while (aptMainLoop()) {
+		hidScanInput();
+#ifdef SURVIVAL_TEST
+		testScreen("cutscene");
+#endif
+		u32 held = hidKeysHeld();
+		bool skipTick = stageContextTick();
+		if (!skipTick && !gContextSwitching) {
+			endingTick(e, FRAME_TIME);
+			holdToSkipTick(&skip, held, FRAME_TIME);
+			if (endingIsDone(e) || holdToSkipTriggered(&skip

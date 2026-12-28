@@ -1,0 +1,4882 @@
+
+
+===== SOURCE egr-stage/experiments/marvel/stage01_boot.h BYTE 911 =====
+ARVEL_NY_LOAD_SCENE, /* actual typed load, setter loads authored Playfield */
+    MARVEL_NY_ATTACH_ROOM_INFO,
+    MARVEL_NY_SCENE_INIT_PREAMBLE, /* active Scene, flatten, native views/Context/collision/pool init */
+    MARVEL_NY_REGISTRY_CLEAR,
+    MARVEL_NY_PLAYFIELD_INIT, /* stock overlay insert, forward layer Init/visibility/tile/height setup */
+    MARVEL_NY_HUD_INIT_AND_DEVICE_HOOK,
+    MARVEL_NY_SCENE_RESET_PREAMBLE, /* through active pointer, immediately before registry clear */
+    MARVEL_NY_GROUPS_AND_HUD_RESET,
+    MARVEL_NY_PLAYFIELD_RESET, /* actual distinct reverse Reset, reverse PostReset, visibility */
+    MARVEL_NY_SCENE_RESET_TAIL, /* damage/collision/scene reset, real guarded SpawnPlayers, camera/HUD */
+    MARVEL_NY_SCENE_LATCH_CAMERAS_INFO_INIT, /* initialized=true, UpdateCameras, SceneInfo.Init */
+    MARVEL_NY_REGISTER_FIRST_ROOM, /* path, SceneID=0, append sole room */
+    MARVEL_NY_LOSE_FOCUS,
+    MARVEL_NY_STAGE_RESET_PREAMBLE, /* Context.Reset, OnBeforeResetStage, clear switch/exit fields */
+    MARVEL_NY_SWITCH_ACTIVE_NO_FOCUS, /* active scene, adjust cameras, groups */
+    MARVEL_NY_REGAIN_FOCUS_PREFIX, /* Context.RegainFocus only */
+    MARVEL_NY_REGAIN_FOCUS_TAIL, /* HUD.RegainFocus, real Playfield.PostTick(0), Room.RegainFocus */
+    MARVEL_NY_STAGE_RESET_TAIL, /* initialize VO latch from actual host/skip flag, set presence */
+    MARVEL_NY_PRODUCT_LOSE_FOCUS_PREFIX, /* actual source Context.LoseFocus literal inherited base */
+    MARVEL_NY_PRODUCT_LOSE_FOCUS_TAIL /* after reverse original actors: actual HUD then SceneInfo */
+} MarvelStage01Step;
+
+typedef enum MarvelStage01ActorOp {
+    MARVEL_NY_ATTACH_REGISTRY, /* native set_Scene, including registry Register */
+    MARVEL_NY_ACTOR_REGAIN_FOCUS, MARVEL_NY_ACTOR_POST_REGAIN_FOCUS
+} MarvelStage01ActorOp;
+
+typedef struct MarvelStage01Ops {
+    void *world;
+    /* True means the requested native operation really completed. These steps
+     * are phase-specific, so do not call the full Scene.Init/Reset/etc twice.
+     * For UNLOAD, LOAD, REGISTER_FIRST_ROOM path is the authored room. */
+    bool (*step)(void *, MarvelStage01Step, const char *path);
+    bool (*describe)(void *, MarvelStage01WorldData *);
+    size_t (*object_count)(void *);
+    bool (*object_at)(void *, size_t, MarvelStage01Object *);
+    bool (*actor)(void *, MarvelStage01ActorOp, MarvelStage01Id);
+    /* Stock StageRoom.Entrances[object.Name] update and first entrance as default. */
+    bool (*entrance)(void *, MarvelStage01Id, const char *name, bool is_default);
+    /* Attach the two per-camera-block implementations to the existing objects.
+     * Runs after original authored objects are bound and before their Init;
+     * must not invoke Init/Reset, dispatch #35/#36, append or reorder anything. */
+    bool (*bind_hooks)(void *, MarvelStage01Id intro, MarvelStage01Id city,
+                       MarvelStage01Id camera, MarvelStage01Id waypoint,
+                       MarvelStage01Id room_intro, MarvelStage01Id first_cast_target);
+} MarvelStage01Ops;
+
+typedef struct MarvelStage01Boot {
+    bool native_initialized, focused, failed;
+    MarvelStage01Step failed_step;
+    MarvelStage01Id intro, city, camera, waypoint, room_intro, first_cast_target;
+} MarvelStage01Boot;
+
+extern const char marvel_stage01_scene_path[];
+extern const char marvel_stage01_illustration_path[];
+
+/* Call as true native Stage.Init after StageList/CutsceneContext has handed
+ * off to Stage for local, non-prologue Story. The caller owns that transition;
+ * in particular this seam does not advance or skip the chapter illustration. */
+bool marvel_stage01_boot(MarvelStage01Boot *, const MarvelStage01Ops *);
+/* Call as true native Stage.Reset following the initial Init above. */
+bool marvel_stage01_first_focus(MarvelStage01Boot *, const MarvelStage01Ops *);
+
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/verify_product_main_menu_init.c BYTE 0 =====
+/* Pure host source contract fixture; actual typed MainMenu, no live native
+ * renderer, user/controller edge, title audio, EULA, Story or selection. */
+#include "marvel_product_main_menu_init.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static bool menu(void*u,uint64_t id,const MarvelFrontendMenu*m){return u&&id&&m&&m->count==38;}
+static bool ctl(void*u,const MarvelNativeMenuControl*c){return u&&c&&c->live;}
+static bool ctx(void*u,uint64_t id,const MarvelNativeMenuTree*t){return u&&id==4&&t&&t->live;}
+static bool dash(void*u,uint64_t id,bool b){return u&&id==4&&b;}
+static bool arrow(void*u,uint64_t id,const char*k,uint64_t*r){assert(u&&id==4);*r=!strcmp(k,"HUD\\ArrowLeft")?5:!strcmp(k,"HUD\\ArrowRight")?6:0;return *r!=0;}
+static bool ownsarrow(void*u,uint64_t id,const char*k,uint64_t r){uint64_t v;return arrow(u,id,k,&v)&&r==v;}
+static bool state(void*u,MarvelProductMainMenuSettings*s){
+ assert(u);*s=(MarvelProductMainMenuSettings){.language=0,.language_count=13,.filter=0,.display_mode=1,.display_width=640,.display_height=480,.game_width=480,.game_height=270,.game_scale=1.33333f,.volume={1,1,1,1},.subtitles=true,.vibration=true,.shaking=true,.damage_numbers=true,.vsync=true};return true;}
+static bool language(void*u,size_t i,const char**n){static const char*names[]={"English","French","Japanese","German","Chinese","Spanish","SpanishLATAM","Italian","PortugueseBR","Korean","ChineseTrad","Russian","Ukranian"};assert(u&&i<13);*n=names[i];return true;}
+static bool style(void*u,const MarvelProductMainMenuStyle*s){return u&&!strcmp(s->font,"Groundhog")&&s->source_case==2&&s->shadow_y==1;}
+static bool button(void*u,uint64_t id,const char*f,uint32_t text,uint32_t line,uint32_t grad,float x,float y,unsigned c){return u&&id==4&&!strcmp(f,"PommeTilt")&&text==0xffffffff&&line==0xff000000&&!grad&&!x&&y==1&&c==2;}
+static bool reset(void*u,uint64_t id,MarvelNativeMenuTree*t){return ctx(u,id,t);}
+static bool save(void*u,unsigned*s){assert(u);*s=255;return true;}
+static bool version(void*u,const char**s){assert(u);*s="1.0.0.12208";return true;}
+static bool ver(void*u,uint64_t id,const char*s){return u&&id&&s&&!strcmp(s,"1.0.0.12208");}
+static bool color(void*u,uint64_t id,uint32_t c){return u&&id&&!c;}
+static bool press(void*u,uint64_t id,float a,float b){return u&&id&&a>=0&&a<=1&&b>=0&&b<=1;}
+int main(int argc,char**argv){
+ assert(argc==2);FILE*f=fopen(argv[1],"rb");assert(f&&!fseek(f,0,SEEK_END));size_t n=ftell(f);rewind(f);uint8_t*b=malloc(n);assert(b&&fread(b,1,n,f)==n);fclose(f);
+ MarvelFrontendNode nodes[128];MarvelFrontendField fields[1024];MarvelFrontendMenu m={.nodes=nodes,.fields=fields,.capacity=128,.field_capacity=1024};
+ const char*k="Menu\\Project\\MainMenu";assert(marvel_cooked_frontend_menu_read((MarvelCookedBytes){(const uint8_t*)k,strlen(k)},(MarvelCookedBytes){b,n},&m));
+ uint64_t seq=10;int fixture=1;MarvelNativeMenuTree t={0};MarvelNativeMenuArtOps a={.ctx=&fixture,.owns_loaded_menu=menu,.init_control_base=ctl,.init_control_derived=ctl,.owns_control=ctl};
+ assert(marvel_native_menu_tree_init(&t,&m,1,&seq,&a));
+ MarvelProductMainMenuInit p={0};MarvelProductMainMenuInitOps o={&fixture,ctx,ctx,dash,arrow,ownsarrow,state,language,style,button,reset,save,version,ver,color,press};
+ assert(marvel_product_main_menu_init(&p,&o,4,&t,&seq)&&p.count==30&&p.items[4].hidden&&p.items[2].type==MARVEL_MAIN_NOTIFICATION_ITEM);
+ assert(p.items[9].type==MARVEL_MAIN_NOTIFICATION_ITEM&&p.items[10].type==MARVEL_MAIN_NOTIFICATION_ITEM);
+ assert(p.items[14].value_count==21&&p.items[14].value==20&&!p.items[14].values_wrap);
+ assert(!strcmp(p.items[24].choices[0].raw,"480x270")&&!p.items[24].enabled);
+ assert(marvel_product_main_menu_reset_title(&p)&&marvel_product_main_menu_init_owns(&p)&&p.title->visible&&!p.main_group->visible);
+ bool input=false;assert(marvel_product_main_menu_title_visual_tick(&p,.016f,&input)&&input);
+ p.delay_tick=true;assert(marvel_product_main_menu_title_enter_again(&p)&&p.delay_tick&&p.title_timer==0);float timer=p.title_timer;assert(marvel_product_main_menu_title_visual_tick(&p,.016f,&input)&&input&&!p.delay_tick&&p.title_timer==timer+.016f);
+ free(b);puts("actual typed MainMenu 38 controls, source dynamic 30 items/17 options, title reset/alpha/delay source contract PASS (host fixtures)");return 0;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/verify_source_boot_context_manager.c BYTE 0 =====
+/* HOST unit fixture only. Links exact existing native contextFade functions
+ * (extract ContextFade gContextFade through contextFadeIntensity from
+ * source/scene.c for dependency-isolated host test). Mocked worker/current
+ * registry proves sequencing, not actual native context/input/consent. */
+#include "marvel_stage01_source_boot_context_manager.h"
+#include "scene.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct Fixture {
+    MarvelBootContextManager m;
+    MarvelSourceBootFrontendFields fields;
+    uint64_t serial,worker,registered,ticket;
+    MarvelSourceBootKind target;
+    unsigned ticks,starts,fadeins,messages,hides,music,debug,overlays,dlc;
+    bool ready,transition;
+} Fixture;
+static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+static bool globals(void*u,const MarvelSourceBootFrontendFields*f){Fixture*x=u;return f==&x->fields&&f->ready;}
+static bool occurrence(void*u,const MarvelBootContextRequest*q){
+    Fixture*x=u;
+    if(q->initial)return q->target==MARVEL_BOOT_LOGO&&q->source_context==0&&q->duration==0;
+    return x->transition&&q->source_context==x->registered&&q->from==MARVEL_BOOT_LOGO&&q->target==MARVEL_BOOT_VIDEO&&q->duration==.5f;
+}
+static bool music(void*u,float d){Fixture*x=u;assert(d==0||d==.5f);x->music++;return true;}
+static bool start(void*u,const MarvelBootContextRequest*q,uint64_t*w){
+    Fixture*x=u;assert(!x->ready&&w);x->worker=100+x->starts;x->target=q->target;x->ticket=q->ticket;
+    *w=x->worker;x->starts++;return true;
+}
+static bool observe(void*u,uint64_t w,MarvelBootContextLoadObservation*out){
+    Fixture*x=u;assert(w==x->worker);*out=(MarvelBootContextLoadObservation){.worker=w,.alive=!x->ready,
+        .stopped=x->ready,.source_tick_cutscene_finished=x->ready,.actual_context=x->ready?x->registered:0};return true;
+}
+static bool registered(void*u,MarvelSourceBootKind k,uint64_t id,uint64_t t){Fixture*x=u;return x->registered==id&&x->target==k&&x->ticket==t;}
+static bool fin(void*u,uint64_t id){Fixture*x=u;assert(id==x->registered);x->fadeins++;return true;}
+static bool vis(void*u,bool b){Fixture*x=u;assert(!b);x->hides++;return true;}
+static bool msg(void*u){Fixture*x=u;x->messages++;return true;}
+static bool frame(void*u,uint64_t v,float dt){(void)u;return v&&dt>=0;}
+static bool debug(void*u,float dt){Fixture*x=u;(void)dt;x->debug++;return true;}
+static bool overlays(void*u,float dt){Fixture*x=u;(void)dt;x->overlays++;return true;}
+static bool popup(void*u,float dt,MarvelBootContextTickGates*g){(void)u;(void)dt;*g=(MarvelBootContextTickGates){.game_active=true};return true;}
+static bool tick(void*u,MarvelSourceBootKind k,uint64_t id,uint64_t v,float dt){
+    Fixture*x=u;(void)v;(void)dt;assert(id==x->registered&&k==x->target&&x->m.loading_state!=0);x->ticks++;
+    if(x->transition&&k==MARVEL_BOOT_LOGO&&!x->m.request_pending){
+        uint8_t black[4]={0,0,0,255};assert(marvel_boot_context_manager_switch_video(&x->m,id,x->fields.opening_video,x->fields.main_menu,.5f,black,false,true));
+    }
+    return true;
+}
+static bool pause_(void*u){(void)u;assert(0);return false;}
+static bool dlc(void*u,float dt){Fixture*x=u;(void)dt;x->dlc++;return true;}
+int main(void){
+    Fixture x={0};
+    x.fields=(MarvelSourceBootFrontendFields){.entry=key("original fixture Logo"),.logo=key("original fixture Logo"),
+        .main_menu=key("original fixture Main"),.opening_video=key("fixture actual video"),.ready=true};
+    MarvelBootContextManagerOps o={.ctx=&x,.owns_global_boot=globals,.owns_switch_occurrence=occurrence,.fade_original_music=music,
+        .begin_actual_load=start,.observe_actual_load=observe,.owns_actual_registered=registered,.source_virtual_context_fade_in=fin,
+        .source_loading_animation_visible=vis,.source_send_message14=msg,.owns_frame_visit=frame,.tick_debug_prefix=debug,
+        .tick_loading_overlays=overlays,.tick_popup_and_read_gates=popup,.tick_registered_context=tick,.source_pause_current_context=pause_,.tick_dlc_tail=dlc};
+    contextFadeReset();
+    assert(marvel_boot_context_manager_prepare(&x.m,&o,&x.fields,&x.serial));
+    assert(x.music==1&&x.m.loading_state==0&&x.m.request_pending&&!x.m.current);
+    assert(marvel_boot_context_manager_tick(&x.m,1,.1f)&&x.starts==1&&x.ticks==0);
+    assert(marvel_boot_context_manager_tick(&x.m,2,1000.f)&&x.ticks==0&&x.messages==0);
+    x.registered=1;x.ready=true;
+    assert(marvel_boot_context_manager_owns_entry(&x.m,MARVEL_BOOT_LOGO,1,x.ticket));
+    assert(marvel_boot_context_manager_tick(&x.m,3,0.f)&&x.messages==1&&x.fadeins==1&&x.hides==1&&x.ticks==0&&x.m.loading_state==4);
+    assert(marvel_boot_context_manager_tick(&x.m,4,.5f)&&x.m.loading_state==4&&x.ticks==0); /* justDoneLoading */
+    assert(marvel_boot_context_manager_tick(&x.m,5,.3f)&&x.m.loading_state==4&&x.ticks==1); /* actual nonzero gate, even while fade reaches clear */
+    assert(marvel_boot_context_manager_tick(&x.m,6,.1f)&&x.m.loading_state==5&&x.ticks==1); /* clear edge returns */
+    assert(marvel_boot_context_manager_tick(&x.m,7,.1f)&&x.ticks==2);
+    x.transition=true;x.ready=false;
+    assert(marvel_boot_context_manager_tick(&x.m,8,.1f)&&x.m.request_pending&&x.starts==1&&x.music==2&&x.ticks==3);
+    const uint64_t requested=x.m.next.ticket;
+    assert(requested&&x.m.loading_state==0&&x.m.next.target==MARVEL_BOOT_VIDEO);
+    /* Exact source state 0 skips old current subtype before and on the
+       cover edge, while the native FadeFX still advances. Next normal
+       manager visit dispatches the unchanged pending source ticket. */
+    assert(marvel_boot_context_manager_tick(&x.m,9,.25f)&&x.starts==1&&x.ticks==3&&gContextFade.state==FADER_FADING_OUT);
+    assert(marvel_boot_context_manager_tick(&x.m,10,.25f)&&x.starts==1&&x.ticks==3&&gContextFade.state==FADER_FADED_OUT&&gContextFade.changed&&x.m.next.ticket==requested);
+    assert(marvel_boot_context_manager_tick(&x.m,11,0.f)&&x.starts==2&&x.m.worker&&x.ticks==3&&x.ticket==requested&&x.music==2);
+    x.registered=2;x.ready=true;
+    assert(marvel_boot_context_manager_tick(&x.m,12,0.f)&&x.messages==2&&x.m.current==2&&x.m.current_kind==MARVEL_BOOT_VIDEO);
+    assert(!marvel_boot_context_manager_owns_entry(&x.m,MARVEL_BOOT_LOGO,1,1));
+    assert(!marvel_boot_context_manager_switch_main(&x.m,2,x.fields.main_menu,0,(const uint8_t[]){0,0,0,255},false,true));
+    puts("PASS source ContextManager fixture exact load/clear/tick boundaries (not native boot)");
+}
+
+
+===== SOURCE egr-stage/include/anim_format.h BYTE 0 =====
+// On-disk layout of TMN3DS animation sets (.anm), produced by tools/pack_anims.py.
+// All values are little-endian. Sections follow the header in the order listed in TanmHeader.
+#pragma once
+#include <stdint.h>
+
+#define TANM_MAGIC   0x4D4E4154u /* "TANM" */
+#define TANM_VERSION 3
+#define TANM_MARVEL_VERSION 4 /* opt-in original Marvel Animator metadata */
+#define TANM_NONE    0xFFFFFFFFu
+
+enum {
+	TANM_ANIM_CYCLE_ON_LAST_FRAME = 1 << 0,
+	TANM_ANIM_FREEZE_ON_ALLOWED   = 1 << 1,
+	TANM_ANIM_APART               = 1 << 2, // on sheets of its own, left out of a whole-set preload (pack_anims.py)
+};
+
+enum {
+	TANM_FRAME_FREEZABLE = 1 << 0,
+};
+
+enum {
+	TANM_MSG_EVENT = 0, // data is an event string such as "EndOfAntic" or "SpawnFX:..."
+	TANM_MSG_SOUND = 1, // data is a sound id
+	TANM_MSG_MARVEL_CUSTOM = 2, // v4 only: typed original custom message; data is its exact Value string
+};
+
+#define TANM_DIRECT 0xFF // (a sheet's palette group: none, it's a direct color sheet)
+
+typedef struct {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t sheetCount;    // u32 string offsets: .t3x paths relative to romfs:/
+	uint16_t paletteRows;   // the game's palette rows (a character's colors: the row it's drawn in picks), or 0
+	uint16_t paletteGroups; // 0: sheets are direct color. Otherwise sheets are palette indices (L8 or L4, index 0
+	                        // clear) and max(paletteRows, 1) * paletteGroups * 256 RGBA8 colors (as drawn) follow the
+	                        // sheet table, then each sheet's group (u8, TANM_DIRECT: a direct color sheet), padded to 4
+	                        // bytes: a sheet is drawn through its group's palette in the row drawn (without rows, the
+	                        // set's own colors: the same in every row)
+	uint16_t variantCount;  // texture variants (alternate texture sets selected at runtime)
+	uint16_t animCount;     // TanmAnim[]
+	uint32_t frameCount;    // TanmFrame[]
+	uint32_t pieceCount;    // TanmPiece[]
+	uint32_t boxCount;      // TanmBox[]
+	uint32_t anchorCount;   // TanmAnchor[]
+	uint32_t msgCount;      // TanmMsg[]
+	uint32_t stringBytes;   // NUL-terminated string blob; offsets index into it
+	// After the sheet table (and palettes, if any) comes TanmFrameImage[variantCount * frameCount], indexed [variant * frameCount + frame].
+	// v4 only: after TanmMsg[], before the original string blob, append
+	// TanmMarvelClipMeta[animCount] then TanmMarvelMsgMeta[msgCount].
+	// All preceding table layouts remain unchanged; no metadata inferred
+	// from v3 padding, flags, clip names or custom string aliases.
+} TanmHeader;
+
+typedef struct {
+	uint32_t name;          // string offset
+	uint32_t firstFrame;
+	uint16_t frameCount;
+	uint16_t flags;         // TANM_ANIM_*
+} TanmAnim;
+
+typedef struct {
+	float    duration;      // seconds
+	uint32_t boxFirst;      // attackCount attack boxes, then vulnCount vulnerability boxes
+	uint32_t anchorFirst;
+	uint32_t msgFirst;
+	uint8_t  attackCount;
+	uint8_t  vulnCount;
+	uint8_t  anchorCount;
+	uint8_t  msgCount;
+	uint16_t flags;         // TANM_FRAME_*
+	// The frame's rectangle as the game defines it (before packing trims it): offset from the origin
+	// (the game truncates the float offset) and size. Used for on-screen visibility.
+	int16_t  rectX, rectY, rectW, rectH;
+	uint16_t reserved;
+} TanmFrame;
+
+typedef struct {
+	uint32_t pieceFirst;    // TANM_NONE when the frame draws nothing
+	uint16_t pieceCount;
+	uint16_t reserved;
+} TanmFrameImage;
+
+// A rectangle of a sheet drawn at (offX, offY) relative to the object's origin, unflipped.
+// When flipped horizontally the piece is mirrored and drawn at x = -(offX + w).
+typedef struct {
+	uint16_t sheet;
+	uint16_t x, y, w, h;
+	int16_t  offX, offY;
+	uint16_t reserved;
+} TanmPiece;
+
+typedef struct {
+	uint32_t name;
+	int16_t  x, y, w, h;    // relative to the object's origin, unflipped
+} TanmBox;
+
+typedef struct {
+	uint32_t name;
+	float    x, y;
+} TanmAnchor;
+
+typedef struct {
+	uint32_t kind;          // TANM_MSG_*
+	uint32_t data;          // string offset
+} TanmMsg;
+
+enum { TANM_MARVEL_MSG_ONLY_ONCE = 1u };
+
+typedef struct {
+	int32_t loopFrame;     // exact authored forward wrap frame, not a timer
+} TanmMarvelClipMeta;
+
+typedef struct {
+	uint32_t flags;        // OnlyTriggerOnce (suppress after original first loop)
+	int32_t customType;    // full original CustomMessageTypes numeric value
+} TanmMarvelMsgMeta;
+
+_Static_assert(sizeof(TanmMarvelClipMeta) == 4, "TanmMarvelClipMeta layout");
+_Static_assert(sizeof(TanmMarvelMsgMeta) == 8, "TanmMarvelMsgMeta layout");
+_Static_assert(sizeof(TanmHeader) == 40, "TanmHeader layout");
+_Static_assert(sizeof(TanmAnim) == 12, "TanmAnim layout");
+_Static_assert(sizeof(TanmFrame) == 32, "TanmFrame layout");
+_Static_assert(sizeof(TanmFrameImage) == 8, "TanmFrameImage layout");
+_Static_assert(sizeof(TanmPiece) == 16, "TanmPiece layout");
+_Static_assert(sizeof(TanmBox) == 12, "TanmBox layout");
+_Static_assert(sizeof(TanmAnchor) == 12, "TanmAnchor layout");
+_Static_assert(sizeof(TanmMsg) == 8, "TanmMsg layout");
+
+
+===== SOURCE egr-stage/include/level_format.h BYTE 0 =====
+// GENERATED by tools/level_format.py: the level data format (romfs:/tmn3ds/levels/*.lvl). Don't edit.
+#pragma once
+#include <stdint.h>
+
+#include "../source/gametypes.h"
+
+#define LVL_MAGIC   0x4C564C54u /* "TLVL" */
+#define LVL_VERSION 16
+
+// File: LvlHeader, then the sections at the offsets it gives.
+typedef struct {
+	uint32_t magic, version;
+	uint32_t attackCount, attacksOffset;          // LvlAttack[]
+	uint32_t objectCount, objectsOffset;          // LvlObject[] in the game's scene order
+	uint32_t enemyCount, enemiesOffset;           // LvlEnemy[]
+	uint32_t camBlockCount, camBlocksOffset;      // LvlCamBlock[]
+	uint32_t waveCount, wavesOffset;              // LvlWave[]
+	uint32_t endBlockCount, endBlocksOffset;      // LvlWave[] (end-of-block activations: group, startActive)
+	uint32_t groupCount, groupsOffset;            // LvlGroup[]
+	uint32_t groupMemberCount, groupMembersOffset; // int32 object indices
+	uint32_t settingsOffset;                      // GameSettings (source/settings.h)
+	uint32_t playerClassCount, playerClassesOffset; // LvlPlayerClass[]: each playable character's class settings
+	uint32_t poolCount, poolsOffset;              // LvlPool[]
+	uint32_t spawnerCount, spawnersOffset;        // LvlSpawner[]
+	uint32_t equipPairCount, equipPairsOffset;    // LvlEquipPair[]
+	uint32_t projectileCount, projectilesOffset;  // LvlProjectile[]
+	uint32_t breakableCount, breakablesOffset;    // LvlBreakable[]
+	uint32_t trigger3DCount, trigger3DsOffset;    // LvlTrigger3D[]
+	uint32_t fxCount, fxOffset;                   // LvlFX[]
+	uint32_t particleFXCount, particleFXOffset;   // LvlParticleFX[]
+	uint32_t particleProjectCount, particleProjectsOffset;   // LvlParticleProject[]
+	uint32_t emitterInstanceCount, emitterInstancesOffset;   // LvlEmitterInstance[]
+	uint32_t emitterPatternCount, emitterPatternsOffset;     // LvlEmitterPattern[]
+	uint32_t particleInstanceCount, particleInstancesOffset; // LvlParticleInstance[]
+	uint32_t particlePatternCount, particlePatternsOffset;   // LvlParticlePattern[]
+	uint32_t basicAnimCount, basicAnimsOffset;    // LvlBasicAnim[]
+	uint32_t cutsceneCount, cutscenesOffset;      // LvlCutscene[]
+	uint32_t cutsceneCastCount, cutsceneCastsOffset;     // LvlCutsceneCast[]
+	uint32_t cutsceneActionCount, cutsceneActionsOffset; // LvlCutsceneAction[]
+	uint32_t cutscenePlayerCount, cutscenePlayersOffset; // LvlCutscenePlayer[]
+	uint32_t bossCount, bossesOffset;             // LvlBoss[]
+	uint32_t pickupCount, pickupsOffset;          // LvlPickup[]
+	uint32_t cutsceneVOCount, cutsceneVOsOffset;  // LvlCutsceneVO[]
+	uint32_t stringsOffset;
+	uint32_t spawnCoordinatorCount, spawnCoordinatorsOffset; // LvlSpawnCoordinator[]
+	uint32_t hazardCount, hazardsOffset;          // LvlHazard[]
+	uint32_t autoScrollCount, autoScrollsOffset;  // LvlAutoScroll[]
+	uint32_t sequencerCount, sequencersOffset;    // LvlSequencer[]
+	uint32_t arrangementCount, arrangementsOffset; // LvlArrangement[]
+	uint32_t vehicleSpawnerCount, vehicleSpawnersOffset; // LvlVehicleSpawner[]
+	uint32_t staticHazardCount, staticHazardsOffset; // LvlStaticHazard[]
+	uint32_t roomCount, roomsOffset;              // LvlRoom[] (a stage's scenes; 0: one, all the objects)
+	uint32_t roomExitCount, roomExitsOffset;      // LvlRoomExit[]
+	uint32_t exoticCount, exoticsOffset;          // LvlExotic[]
+	uint32_t textureCount, texturesOffset;        // LvlTexture[]
+	uint32_t howToPlayCount, howToPlayOffset;     // LvlHowToPlaySequence[]
+	uint32_t survivalPortalCount, survivalPortalsOffset; // LvlSurvivalPortal[]
+	uint32_t survivalOffset;                      // LvlSurvival (a survival dimension's: its settings, camera blocks, waves), or 0
+} LvlHeader;
+
+// LvlObject.kind
+enum {
+	LVL_OBJ_OTHER, LVL_OBJ_ENEMY, LVL_OBJ_CAMBLOCK, LVL_OBJ_CAMERA, LVL_OBJ_PLAYER_SPAWN, LVL_OBJ_BUMPER, LVL_OBJ_SPAWNER,
+	LVL_OBJ_PROJECTILE, LVL_OBJ_BREAKABLE, LVL_OBJ_TRIGGER3D, LVL_OBJ_FX, LVL_OBJ_PARTICLEFX, LVL_OBJ_BASICANIM,
+	LVL_OBJ_CUTSCENE_PLAYER, LVL_OBJ_PICKUP, LVL_OBJ_SPAWN_COORDINATOR, LVL_OBJ_HAZARD, LVL_OBJ_AUTOSCROLL,
+	LVL_OBJ_SEQUENCER, LVL_OBJ_ARRANGEMENT, LVL_OBJ_VEHICLE_SPAWNER, LVL_OBJ_STATIC_HAZARD, LVL_OBJ_ROOM_EXIT,
+	LVL_OBJ_ROOM_ENTRANCE, LVL_OBJ_BALLOON_COORDINATOR, LVL_OBJ_LEATHERHEAD_TRAP, LVL_OBJ_FROG_COASTER,
+	LVL_OBJ_VACUUM_PORTAL, LVL_OBJ_MOUSER_FACTORY, LVL_OBJ_FIRE_LINK_PARTICLE, LVL_OBJ_TEXTURE,
+	LVL_OBJ_HOWTOPLAY_SEQUENCE, LVL_OBJ_SURVIVAL_PORTAL,
+};
+
+// LvlHowToPlayEvent.movementTarget besides a level object's index: the sequence's players
+enum { HOWTOPLAY_TARGET_P1 = -2, HOWTOPLAY_TARGET_P2 = -3 };
+
+// LvlCutsceneCast.kind, LvlCutsceneAction.kind and its easing
+enum { CS_CAST_GAMEOBJECT, CS_CAST_PLAYER, CS_CAST_ANIMATION, CS_CAST_TEXT };
+enum {
+	CS_WAIT, CS_PLAY_ANIMATION, CS_EASING_TRANSLATION, CS_TELEPORT, CS_SET_VISIBILITY, CS_SET_HORIZONTAL_FLIP,
+	CS_SET_COLLISIONS, CS_SPAWN_PLAYER, CS_SHAKE_CAMERA, CS_ALPHA_FADE, CS_HOP, CS_FADE_AMBIENT_COLORS, CS_PAUSE_ANIMATION,
+	CS_PLAY_SFX, CS_PLAY_VOICE_OVER, CS_STOP_MUSIC, CS_PLAY_MUSIC, CS_CAMERA_FADE, CS_ZOOM_ANIMATION,
+	CS_REFRESH_PLAYER_CASTS, CS_DESPAWN, CS_SET_ACTIVE, CS_SPAWN_GAMEOBJECT, CS_COLOR_FADE, CS_LEVEL_COMPLETE,
+	CS_SURVIVAL_SPAWN_IN, CS_SURVIVAL_GENERATE_PORTALS, CS_WAIT_ANIMATION_FINISH,
+	// Source-owned Marvel metadata. Never dispatch through the stock cutscene action iterator.
+	CS_MARVEL_SPAWN_PLAYER, CS_MARVEL_TRANSLATE, CS_MARVEL_FOLLOW_PATH, CS_MARVEL_TELEPORT,
+	CS_MARVEL_WAIT, CS_MARVEL_SET_ACTIVE, CS_MARVEL_SET_VISIBILITY, CS_MARVEL_PLAY_SFX_TYPED,
+	CS_MARVEL_PLAY_ANIMATION_TYPED, CS_MARVEL_VO_FROM_LIST_TYPED, CS_MARVEL_ALPHA_FADE,
+	CS_MARVEL_COLOR_FADE, CS_MARVEL_PLAY_MUSIC_TYPED, CS_MARVEL_SCREEN_FADE,
+	CS_MARVEL_SET_ALPHA, CS_MARVEL_SET_ANIM_COLOR,
+    CS_MARVEL_SHAKE_CAMERA, CS_MARVEL_HOP, CS_MARVEL_CAMERA_FADE, CS_MARVEL_DESPAWN,
+    CS_MARVEL_SET_HORIZONTAL_FLIP, CS_MARVEL_WAIT_ANIMATION_FINISH, CS_MARVEL_STOP_MUSIC,
+    CS_MARVEL_SET_INITIAL_POSITION,
+};
+enum { EASE_LINEAR, EASE_SINE, EASE_QUADRATIC, EASE_CUBIC, EASE_QUARTIC, EASE_QUINTIC, EASE_ELASTIC, EASE_BOUNCE, EASE_BACK,
+       EASE_STEP };
+enum { EASE_IN_OUT, EASE_IN, EASE_OUT };
+
+// A list of pool paths (GameSettings' randomized FX lists).
+typedef struct {
+	int32_t count;
+	char    paths[8][32];
+} LvlPathList;
+
+// A TintedFlashAnimation: one color per delay seconds (mode: TintedFlashMode).
+typedef struct {
+	float   delay;
+	int32_t mode;
+	int32_t count;
+	uint8_t colors[256][4];
+} LvlFlash;
+
+// LvlObject.flags for every object: pooled objects (after the scene's) aren't in the scene until spawned.
+enum { LVL_OBJ_POOLED = 0x100 };
+
+// LvlObject.flags for bumpers
+enum { LVL_BUMPER_PERMIT_AIR_ENEMIES = 1, LVL_BUMPER_DISABLE_REPULSE_X = 2, LVL_BUMPER_DISABLE_REPULSE_Y = 4,
+       LVL_BUMPER_PERMIT_PROJECTILES = 8 };
+
+typedef struct {
+	char     type[32];
+	char     name[64];
+	int32_t  kind;            // LVL_OBJ_*
+	int32_t  data;            // index into the kind's table, or -1 (a player spawn point: its player index; LVL_OBJ_OTHER,
+	                          // a survival background's TextureGameObject: its stage sprite)
+	float    pos[3];
+	int32_t  startActive;
+	Rect     box;             // bumpers: collision box
+	int32_t  flags;           // bumpers: LVL_BUMPER_*
+} LvlObject;
+
+typedef struct {
+	int32_t firstMember, memberCount;
+} LvlGroup;
+
+// Character.EquipmentAnimationPairs: playing animation `anim` plays `equipmentAnim` on the weapon.
+typedef struct {
+	char anim[32], equipmentAnim[32];
+} LvlEquipPair;
+
+// Trigger3D: a zone that sets off its targets (falling light rigs...) when a player walks into it.
+#define LVL_TRIGGER3D_MAX_TARGETS 8
+typedef struct {
+	Rect    zone;                   // Zone (the instance's, else the class's), from the object's position
+	Range   depth;                  // Depth, from the object's Y
+	int32_t onlyWhenVisibleOnScreen;
+	int32_t targetCount;
+	int32_t targets[LVL_TRIGGER3D_MAX_TARGETS]; // level object indices
+} LvlTrigger3D;
+
+
+typedef struct {
+	char     name[48];
+	char     anim[48];
+	char     animLoop[48];
+	char     animRecovery[48];
+	int32_t  cls;
+	int32_t  attackerEffect;
+	int32_t  damageType;
+	int32_t  hitDirectionType;
+	int32_t  damageProperties;
+	int32_t  nextMovingAttack;
+	int32_t  nextStationaryAttack;
+	int32_t  projectileAttack;
+	float    attackerVerticalImpulseOnHit;
+	float    attackerHorizontalSpeedFactorOnHit;
+	float    damage;
+	float    damagePlayer;
+	float    damageMutationFallback;
+	float    hurtDuration;
+	Impulse  pushbackImpulse;
+	float    freezeDuration;
+	int32_t  multiHitCount;
+	float    multiHitDelay;
+	Impulse  knockdownHorizontalImpulse;
+	Impulse  knockdownVerticalImpulse;
+	float    knockdownGroundBounceFactor;
+	Impulse  knockdownGroundHorizontalBounceOverride;
+	Impulse  knockdownGroundVerticalBounceOverride;
+	float    knockdownVerticalRepositionHeight;
+	Range    depth;
+	float    cameraShakeIntensity[2];
+	float    cameraShakeDuration;
+	int32_t  multiHitInfinite;
+	int32_t  multiHitBossOnly;
+	int32_t  isShieldBreaker;
+	int32_t  isKnockdown;
+	int32_t  isKnockdownThrown;
+	int32_t  isLauncher;
+	int32_t  canBeBlocked;
+	int32_t  isHeavyHit;
+	float    homingRadius;
+	float    homingLength;
+	Impulse  displacement;
+	int32_t  keepCurrentSpeedDuringAntic;
+	int32_t  displacementStopOnImpact;
+	int32_t  shouldChangeTargetOnStart;
+	int32_t  shouldFaceTarget;
+	float    dizzyDuration;
+	int32_t  canInitiateGrab;
+	int32_t  isCancelable;
+	int32_t  isUsingNinjaPower;
+	float    vacuumRadius;
+	float    vacuumForce;
+	int32_t  isJumpCancellable;
+	char     projectilePath[64];
+	float    projAcceleration[3];
+	float    projSpeed[3];
+	float    projMaxSpeed[3];
+	int32_t  applyGameGravityAndMaxSpeed;
+	int32_t  isProjectileDirFromMaxSpeed;
+	int32_t  canFriendlyFire;
+	int32_t  canHurtOwner;
+} LvlAttack;
+_Static_assert(sizeof(LvlAttack) == 536, "LvlAttack layout");
+
+typedef struct {
+	float    gravityAcceleration;
+	float    gravityMaxSpeed;
+	float    jumpGravityAcceleration;
+	float    walkSpeed;
+	float    walkAcceleration;
+	float    runSpeed;
+	float    runAcceleration;
+	char     idleAnim[32];
+	char     runAnim[32];
+	char     turnAnim[32];
+	Rect     collisionBox;
+	int32_t  cameraMarginX;
+	int32_t  cameraMarginY;
+	Range    vulnerabilityBoxDepth;
+	int32_t  maxHP;
+	int32_t  flashOnHurt;
+	int32_t  shakeOnHurt;
+	int32_t  canKnockdown;
+	int32_t  knockdownGrantInvulnerability;
+	int32_t  canBeGrabbed;
+	int32_t  canGrab;
+	int32_t  applyPushbackOnKO;
+	int32_t  canCollideWithCamera;
+	int32_t  hasPermanentArmor;
+	int32_t  knockdownThreshold;
+	int32_t  juggleHitLimit;
+	float    knockdownImpulseScale;
+	float    knockdownPostRecoveryIgnoreDuration;
+	float    pushbackSpeedFactor;
+	float    hurtDurationFactor;
+	float    hitSparkWallOffsetZ;
+	Impulse  groundHorizontalBounce;
+	Impulse  groundVerticalBounce;
+	Impulse  thrownBounceHorizontalBounce;
+	Impulse  thrownBounceVerticalBounce;
+	float    grabReach[2];
+	float    grabZone[2];
+	float    grabVictimOffset[2];
+	float    preDeathDuration;
+	int32_t  hasPreDeathFX;
+	int32_t  hasDeathFX;
+	char     preDeathFXPath[48];
+	int32_t  preDeathFXInheritFlip;
+	char     deathFXPath[48];
+	int32_t  deathFXInheritFlip;
+	char     hurtSound[48];
+	char     knockdownSound[48];
+	char     bounceSound[48];
+	char     deathSound[48];
+	char     blockSound[48];
+	float    height;
+	int32_t  ignoreAutoScrollWithoutVehicle;
+	int32_t  vehicleStartingType;
+	char     vehicleRunStartAnim[32];
+	char     vehicleRunAnim[32];
+	char     vehicleRunToIdleAnim[32];
+} LvlCharClass;
+_Static_assert(sizeof(LvlCharClass) == 744, "LvlCharClass layout");
+
+typedef struct {
+	float    position;
+	float    value;
+	float    tangentIn;
+	float    tangentOut;
+	int32_t  continuity;
+} LvlCurveKey;
+_Static_assert(sizeof(LvlCurveKey) == 20, "LvlCurveKey layout");
+
+typedef struct {
+	int32_t  pool;
+	Range    delayRange;
+} LvlBlimpSpawn;
+_Static_assert(sizeof(LvlBlimpSpawn) == 12, "LvlBlimpSpawn layout");
+
+typedef struct {
+	int32_t  kind;
+	int32_t  boss;
+	char     equipmentAnimSet[96];
+	int32_t  firstEquipPair;
+	int32_t  equipPairCount;
+	char     animSet[96];
+	int32_t  shaderPaletteIndex;
+	int32_t  faceRightOnStart;
+	int32_t  canKnockdownBounce;
+	float    alwaysFaceTargetDist;
+	float    attackCooldownInitial[3];
+	float    attackCooldown[3];
+	float    juggleImpulseZ;
+	float    shoulderThrownDisplacement[3];
+	float    flingSlammedDisplacement[3];
+	float    suplexedDisplacement[3];
+	float    getUpDelay;
+	float    attackReachExtensionX;
+	int32_t  grabWeaknessHPThreshold;
+	float    jumpVerticalSpeed;
+	Impulse  jumpHorizontalImpulse;
+	Range    avoidCounterNoticeDelayRange;
+	Range    avoidCounterIgnoreDelayRange;
+	int32_t  hasBigDust;
+	char     walkAnim[32];
+	char     jumpAnticAnim[32];
+	char     jumpUpAnim[32];
+	char     jumpPeakAnim[32];
+	char     jumpFallAnim[32];
+	char     landAnim[32];
+	char     shoulderThrownAnim[32];
+	char     knockdownAscendingAnim[32];
+	char     knockdownDescendingAnim[32];
+	char     knockdownBounceAnim[32];
+	char     flingSlammedAnim[32];
+	char     flingTossedAnim[32];
+	char     suplexedAnim[32];
+	char     heldAnim[32];
+	char     hitstunAnim[32];
+	char     wallSplatAnim[32];
+	char     getUpAnim[32];
+	char     downAnim[32];
+	char     koAnim[32];
+	char     slipAnim[32];
+	char     grabReactionPushAwayAnim[32];
+	char     wallSplatSound[48];
+	char     downSound[48];
+	char     landSound[48];
+	int32_t  scoreReward;
+	int32_t  trigger;
+	int32_t  strategy;
+	int32_t  canBeGrabbedWhenSpawning;
+	int32_t  runInUseWalkSpeed;
+	float    runInOffscreenDistance;
+	char     runInAnimOverride[32];
+	char     runInWaitAnimOverride[32];
+	char     spawnAnimation[32];
+	char     postWalkInDownwardsAnimation[32];
+	char     jumpThroughJumpAnimation[32];
+	char     jumpThroughLandAnimation[32];
+	char     appearAnimation[32];
+	int32_t  canAcquireGrabSlot;
+	int32_t  weightAttack;
+	int32_t  weightGrab;
+	float    grabDuration;
+	Impulse  retreatHorizontalImpulse;
+	float    retreatVerticalSpeed;
+	Range    distanceCheckTime;
+	int32_t  maxConsecutiveAttacks;
+	int32_t  specificBehavior;
+	float    jumpKickChance;
+	float    runInDistance;
+	float    blockingWaitToFaceDuration[3];
+	float    runInDistanceInstance;
+	float    runInWaitTime;
+	float    waitAndWalkInDownwardsDistance;
+	float    jumpToPositionAngleVertical;
+	float    jumpToPositionAngleHorizontal;
+	float    jumpToPositionSpeed;
+	float    groundPoundInitialSpeed;
+	float    groundPoundAcceleration;
+	float    groundPoundInitialHeight;
+	float    groundPoundMaxSpeed;
+	Rect     groundPoundZone;
+	float    runInJumpKickDistance;
+	Impulse  jumpKickHorizontalImpulse;
+	float    jumpKickVerticalSpeed;
+	float    counterAttackChance;
+	float    opportunityAttackChance[3];
+	Range    attackCooldownMinAfterBuzz;
+	char     grabAnim[32];
+	char     grabOverlayAnim[32];
+	char     deathAnim[32];
+	char     blockStartAnim[32];
+	char     blockLoopAnim[32];
+	char     blockEndAnim[32];
+	float    grabOverlayOffset[3];
+	int32_t  useAttackReachFurthestInsideCombatBounds;
+	float    runInBlockAndWaitDuration;
+	Range    jumpStabDistance;
+	float    jumpStabDistanceToTimeRatio[2];
+	float    jumpStabAttackDistance;
+	float    jumpStabLandingDuration;
+	float    runInDownStabDistance;
+	float    runInDownStabDistanceInstance;
+	int32_t  throwablePool;
+	int32_t  throwRange;
+	float    throwHorizontalSpeed;
+	float    throwVerticalSpeed;
+	float    throwableSpawnOffset[3];
+	int32_t  throwableUseGravity;
+	int32_t  throwAttack;
+	char     idleHoldAnim[32];
+	char     walkHoldAnim[32];
+	char     runHoldAnim[32];
+	float    anticDuration;
+	float    interruptHurtToAttackChance;
+	Range    boomerangRange;
+	int32_t  specialAttack;
+	int32_t  specialAttack2;
+	Range    lassoGrabRange;
+	float    lassoGrabHeight;
+	float    lassoGrabDamageDelay;
+	int32_t  lassoGrabDamageRepetitions;
+	float    lassoGrabMissDuration;
+	int32_t  attackAnimationLoopCount;
+	float    postAttackIdleDuration;
+	float    snapToPositionSpeed;
+	float    pushbackVerticalSpeed;
+	float    explosionRadius;
+	float    dustFXOffset[3];
+	float    slidingDeceleration;
+	float    attackStartOffset;
+	char     slideAnim[32];
+	int32_t  riderPool;
+	float    riderSpawnOffset[3];
+	float    attackDelay;
+	int32_t  aimAtPlayer;
+	int32_t  attackOnceAndDisappear;
+	float    extraAttackSpeedStart;
+	float    extraAttackSpeedIncrease;
+	float    extraAttackSpeedMax;
+	float    cooldownSpeedFactorStart;
+	float    cooldownSpeedFactorIncrease;
+	float    cooldownSpeedFactorMax;
+	Range    boundsY;
+	int32_t  laneCount;
+	int32_t  ignoreToken;
+	char     rollSoundLoop[48];
+	char     explodeSound[48];
+	char     wheelieDustFXPath[48];
+	float    riderSpawnHorizontalSpeed;
+	float    riderSpawnVerticalSpeed;
+	float    flyHeight;
+	float    motionRange;
+	float    motionSpeed;
+	int32_t  uturnMovementType;
+	float    uturnStartOffset;
+	float    uturnExtraStartOffset;
+	float    uturnForwardDuration;
+	float    uturnForwardAcceleration;
+	float    uturnForwardSpeed;
+	float    uturnDiagonalAcceleration;
+	float    uturnDiagonalSpeed;
+	float    uturnDiagonalDuration;
+	float    uturnReverseDuration;
+	float    uturnReverseDisplacementX;
+	float    uturnReverseDisplacementY;
+	float    uturnEscapeAcceleration;
+	float    uturnEscapeSpeed;
+	float    projectileDelay;
+	int32_t  projectileCount;
+	char     shootSound[48];
+	float    attackTriggerRange;
+	float    attackFlyHeight;
+	float    attackSpeedX;
+	float    attackDecelerationX;
+	float    attackStartSpeedZ;
+	float    attackMaxSpeedZ;
+	float    attackAccelerationZ;
+	int32_t  attackShotCount;
+	Range    seekMovementAngleSpread;
+	float    idleOrbitAngularSpeed;
+	float    idleOrbitMaxRadius;
+	float    idleOrbitRadiusGrowthSpeed;
+	int32_t  shotsToFire;
+	float    exitArenaDelay;
+	float    whipGrabDamageDelay;
+	int32_t  whipGrabDamageRepetitions;
+	float    whipGrabMissDuration;
+	Range    grenadeDropDelay;
+	int32_t  grenadeCount;
+	float    kunaiThrowAttackDelayAfterJump;
+	float    kunaiThrowAttackDelayAfterRunInJump;
+	float    kunaiThrowAttackDelayAfterJumpToPosition;
+	int32_t  weightThrow;
+	float    runInJumpThrowDistance;
+	float    runInJumpThrowDistanceInstance;
+	float    jumpThrowDistanceToTimeRatio[2];
+	char     projectileAnimPrefix[32];
+	float    attackDistanceToTimeRatio[2];
+	float    jumpDelay;
+	float    jumpPeakRequiredSpeed;
+	Range    attackDistance;
+	float    attackBiteDistance;
+	float    biteGrabDamageDelay;
+	int32_t  biteGrabDamageRepetitions;
+	char     grabRecoveryAnim[32];
+	float    stunnedDuration;
+	float    chargeMinimumDistance;
+	float    chargeBiteJumpDistance;
+	float    chargeBiteJumpVerticalSpeed;
+	int32_t  mouserSpawnMaxInstances;
+	int32_t  mousersToSpawn;
+	Range    mouserSpawnDelay;
+	int32_t  mouserSpawnPool;
+	float    stampedeSpeed;
+	int32_t  specialAttack3;
+	int32_t  knShouldFacePlayerWhileRoaming;
+	float    knRoamRetargetPlayerDelay;
+	float    knRoamRetargetSlotDelay;
+	float    knRoamRetargetPositionDelay;
+	Rect     knRoamPacingArea;
+	float    roamDuration;
+	int32_t  dropCount;
+	float    dropRepeatDelay;
+	float    dropWarningDuration;
+	float    dropInitialSpeed;
+	float    dropAcceleration;
+	float    dropInitialHeight;
+	float    dropMaxSpeed;
+	float    stompAttackLoopDuration;
+	int32_t  pilotPool;
+	int32_t  ktOwnerInstance;
+	int32_t  ktFlyHeight;
+	float    ktSplitUpInitialOffsetZ;
+	Range    ktTornadoDuration;
+	float    ktTornadoOrbitAngularSpeed;
+	float    ktTornadoOrbitMaxRadius;
+	float    ktTornadoOrbitRadiusGrowthSpeed;
+	float    ktTornadoStartDelay;
+	int32_t  ktTornadoAttackFlyHeight;
+	int32_t  ktBeamAttackFlyHeight;
+	int32_t  ktBeamAttackDuration;
+	Range    ktSeekMovementAngleSpread;
+	int32_t  ktGrudgeHitCountNormal;
+	int32_t  ktGrudgeHitCountEnraged;
+	int32_t  ktArmoredWhenGrudgeAvailable;
+	int32_t  ktBeamHazardPool;
+	float    ktBeamHazardSpawnDelay;
+	float    ktBeamAttackMovementSpeed;
+	char     chargeBounceSound[48];
+	Impulse  chargeBounceDisplacement;
+	float    chargeBounceDizzyDuration;
+	int32_t  blimpInCurveXCount;
+	int32_t  blimpInCurveXPreLoop;
+	int32_t  blimpInCurveXPostLoop;
+	LvlCurveKey blimpInCurveX[4];
+	int32_t  blimpInCurveZCount;
+	int32_t  blimpInCurveZPreLoop;
+	int32_t  blimpInCurveZPostLoop;
+	LvlCurveKey blimpInCurveZ[4];
+	float    blimpInCurveZAxisSize;
+	float    blimpInDuration;
+	float    blimpPostDropDelay;
+	float    blimpDeathHorizontalSpeed;
+	float    blimpDeathHorizontalAcceleration;
+	float    blimpDeathFallMaxSpeed;
+	float    blimpDeathFallGravity;
+	int32_t  blimpSpawnCount;
+	LvlBlimpSpawn blimpSpawns[8];
+	float    stuckDuration;
+	char     stuckLoop[32];
+	char     stuckRecover[32];
+	Range    arbalestRange;
+	float    teleportChance;
+	float    teleportOutDelay;
+	float    teleportInDelay;
+	int32_t  jumpsUntilPounce;
+	float    jumpAttackVerticalSpeed;
+	float    jumpAttackFallSpeed;
+	float    jumpAttackApexDelay;
+	float    jumpAttackApexShakeFrequency;
+	float    jumpAttackApexShakeAmplitude;
+	uint8_t  jumpAttackTrailColor1[4];
+	uint8_t  jumpAttackTrailColor2[4];
+	float    jumpAttackRecovery;
+	Range    armsLength;
+	float    armsGrabHeight;
+	float    armsExtensionSpeed;
+	float    armsRetractionSpeed;
+	int32_t  mm3SwingMaxCount;
+	float    mm3GrabRecoveryTime;
+	float    mm3ThrowRange;
+	float    mm3ThrowAngle;
+	int32_t  deathMouserPool;
+	float    deathMouserSpawnSpeed[3];
+	float    shootMinimumDistance;
+	float    triChargeMaxAngle;
+	int32_t  weightCharge;
+	int32_t  weightThrowGrenade;
+	float    chargeStopDelay;
+	int32_t  shootRepeatCount[3];
+	char     pokeFXPath[48];
+	int32_t  specialAttack4;
+	int32_t  shieldHP;
+	float    waitToTurnDuration;
+	float    shieldShootDistance;
+	char     shieldAnimSet[96];
+	char     suckInPortalAnim[32];
+	char     initialAnim[32];
+	Range    shootRange;
+	float    vulnerableDelay;
+	int32_t  spawnCoordinator;
+	int32_t  rank2MaxHP;
+	int32_t  rank3MaxHP;
+	int32_t  rank2IsAggressive;
+	int32_t  rank3IsAggressive;
+	float    rank2DamageMulti;
+	float    rank3DamageMulti;
+	float    rank2SpeedFactor;
+	float    rank3SpeedFactor;
+	float    rank2CooldownFactor;
+	float    rank3CooldownFactor;
+	int32_t  rank2ShaderPaletteIndex;
+	int32_t  rank3ShaderPaletteIndex;
+	int32_t  rank2OverlayShaderPaletteIndex;
+	int32_t  rank3OverlayShaderPaletteIndex;
+	char     rank2OverlayAnimSet[96];
+	char     rank3OverlayAnimSet[96];
+	float    customModeFasterEnemiesSpeedFactor;
+	int32_t  canBeExplodingEnemy;
+	int32_t  checkSurvivalPickupDrop;
+	int32_t  survivalLifetimeSpawnMaxInstances; // (MotherMouser's)
+	Range    grenadeDropDelayRank2;
+	Range    grenadeDropDelayRank3;
+	int32_t  grenadeCountRank2;
+	int32_t  grenadeCountRank3;
+	int32_t  weightBlock;
+	int32_t  weightAttackForBlock;
+	float    rank2VulnerableDelay;
+	float    rank3VulnerableDelay;
+} LvlEnemyFields;
+_Static_assert(sizeof(LvlEnemyFields) == 3932, "LvlEnemyFields layout");
+
+typedef struct {
+	char     ninjaPowerBar1FilledSound[32];
+	char     ninjaPowerBar2FilledSound[32];
+	char     ninjaPowerBar3FilledSound[32];
+	char     chargeAttackSoundLoop[48];
+	char     slidingKickSound[32];
+	char     koSound[32];
+	char     infoShortName[32];
+	uint8_t  infoMenuStarAColor[4];
+	uint8_t  infoSpawnIDBaseColor[4];
+	uint8_t  infoSpawnIDFlashColor[4];
+	char     infoShoulderThrowSound[48];
+	char     infoComboFinisherSound[48];
+	char     infoSpawnSound[48];
+	char     infoTauntSound[48];
+	char     infoKOSound[48];
+	char     infoVictorySound[48];
+	char     infoKnockDownSound[48];
+	char     infoLevelIntroSound[48];
+	char     infoNinjaPowerDepletedSound[48];
+	char     infoActivateTrapSound[48];
+	char     infoPizzaPickupSound[48];
+	char     infoNinjaPowerPizzaPickupSound[48];
+	char     infoSuperPizzaPickupSound[48];
+	char     infoSushiPickupSound[48];
+	char     infoFallInManholeSound[48];
+	char     infoBittenSound[48];
+	char     infoSwangAroundSound[48];
+	float    slamUpwardMaxSpeed;
+	float    slamUpwardAcceleration;
+	float    slamUpwardDuration;
+	float    slamGroundImpactReach[2];
+	float    slamGroundImpactFreeze;
+	int32_t  isSlamVictimHittingOthers;
+	int32_t  shoulderThrowAttack;
+	int32_t  hasSuplex;
+	float    impulseFactors[2];
+	float    grabRecovery;
+	int32_t  hasCustomSlam;
+	char     internalName[32];
+	char     superJumpFXAnimation[32];
+	uint8_t  specialFlashColor[4];
+	uint8_t  specialTrailColor[4];
+	LvlFlash reviveFlash;
+	LvlFlash superJumpFlash;
+	LvlFlash whirlwindFlash;
+	LvlFlash infiniteNinjaPowerFlash;
+	LvlFlash ninjaPowerGainFlash;
+	uint8_t  radicalModeStartColor1[4];
+	uint8_t  radicalModeStartColor2[4];
+	uint8_t  radicalModeStartColor3[4];
+	uint8_t  radicalModeFlashBaseColor[4];
+	uint8_t  radicalModeTrailColor1[4];
+	uint8_t  radicalModeTrailColor2[4];
+	uint8_t  radicalModeTrailColor3[4];
+	float    radicalModeFlashCycleDuration;
+	float    radicalModeFlashIntensity;
+	char     startLassoGrabSound[48];
+	char     startBurntReactionSound[48];
+	char     startElectrifiedReactionSound[48];
+	char     startFrozenReactionSound[48];
+	char     startSquishedSound[48];
+	char     deflectSound[48];
+	float    specialFlashOffset[2];
+	float    specialAttackMoveSpeed;
+	float    specialAttackMoveAcceleration;
+	int32_t  specialAttackMoveSpeedOnlyOnInput;
+	Impulse  superFlyingKickImpulse;
+	int32_t  hasSuperDiveKickGroundImpact;
+	char     runLightningModeAnim[32];
+	char     runLightningModeMaxAnim[32];
+	int32_t  specialAttackProjectileCount;
+	int32_t  specialAttackProjectileSpawnCount;
+	float    specialAttackProjectileSpawnDelay;
+	float    superDiveKickInitialVerticalSpeed;
+	float    superDiveKickLoopDuration;
+	float    superDiveKickGroundImpactReach[2];
+	float    superDiveKickGroundImpactFreeze;
+	float    superDiveKickMoveAcceleration;
+	float    superDiveKickMoveSpeed;
+	int32_t  superDiveKickMoveSpeedOnlyOnInput;
+	float    diveKickJumpHorizontalSpeed;
+	float    diveKickJumpVerticalSpeed;
+	float    diveKickBounceMovementDelay;
+	float    jumpAfterDiveKickMoveSpeed;
+	float    superFlyingKickAttackButtonHoldDurationMax;
+	float    superFlyingKickClimbHeight;
+	float    superFlyingKickClimbHorizontalSpeed;
+	float    superFlyingKickClimbVerticalSpeed;
+	int32_t  superFlyingKickCloneCount;
+	float    superFlyingKickCloneDelay;
+	float    superFlyingKickComboMovementSpeed;
+	Impulse  superFlyingKickDizzyImpactImpulse;
+	float    superFlyingKickEnemyFloatTime;
+	int32_t  superFlyingKickEnemyHitCount;
+	float    superFlyingKickEnemyHitDelay;
+	float    superFlyingKickEnemyOffset[2];
+	float    superFlyingKickEnemyShakeAmplitude;
+	float    superFlyingKickEnemyShakeFrequency;
+	float    superFlyingKickEnemyVerticalOffset;
+	float    superFlyingKickFinisherEnemyOffset[2];
+	float    superFlyingKickFinisherFreezeDuration;
+	float    superFlyingKickFinisherShakeDuration;
+	float    superFlyingKickFinisherShakeIntensity[2];
+	float    superFlyingKickFloatSpeed;
+	float    superFlyingKickHitDelay;
+	float    superFlyingKickJumpSpeed[2];
+	int32_t  superFlyingKickProjectileCount;
+	float    superFlyingKickProjectileDelay;
+	float    superFlyingKickProjectileSpacing;
+	float    superFlyingKickProjectileSpacingInitial;
+	float    superFlyingKickRepositionDuration;
+	int32_t  superFlyingKickRollBounceCount;
+	Impulse  superFlyingKickRollBounceHorizontalImpulse;
+	Impulse  superFlyingKickRollBounceVerticalImpulse;
+	float    superFlyingKickRollFinisherFreezeDuration;
+	Impulse  superFlyingKickRollFinisherKnockdownHorizontalImpulse;
+	Impulse  superFlyingKickRollFinisherKnockdownVerticalImpulse;
+	float    superFlyingKickRollFinisherShakeDuration;
+	float    superFlyingKickRollFinisherShakeIntensity[2];
+	float    superFlyingKickSmallHitShakeDuration;
+	float    superFlyingKickSmallHitShakeIntensity[2];
+	float    superFlyingKickStartupVerticalSpeed;
+	float    cheerUpReach[2];
+	float    reviveReach[2];
+	float    cheerUpPositionOffsetX;
+	float    revivePositionOffsetX;
+	float    reviveFXOffset[3];
+	float    reviveAnimDelay;
+	char     infoRevivingSound[48];
+	float    reviveAnimOffset[2];
+	float    reviveInstigatorHUDOffset[2];
+} LvlPlayerFields;
+_Static_assert(sizeof(LvlPlayerFields) == 7152, "LvlPlayerFields layout");
+
+typedef struct {
+	char           name[32];
+	LvlCharClass   cls;
+	LvlPlayerFields p;
+} LvlPlayerClass;
+
+typedef struct {
+	LvlCharClass   cls;
+	LvlEnemyFields e;
+	int32_t        attacks[7]; // default, attack2, finisher, jumpKick, groundPound, counterPunch, melee
+	int32_t        slammedAttack, suplexedAttack, thrownAttack;
+} LvlEnemy;
+
+typedef struct {
+	Rect     zone;
+	float    pathPosRatio;
+	float    pathMin;
+	float    pathMax;
+	float    wanderScreenOffsetPositionTop;
+	float    wanderScreenOffsetPositionMiddle;
+	float    wanderScreenOffsetPositionBottom;
+	int32_t  triggerPoint;
+	float    delayStart;
+	int32_t  neverUnlockCamera;
+	int32_t  isManagedManually;
+	int32_t  firstWave;
+	int32_t  waveCount;
+	int32_t  introWave;
+	int32_t  firstEndBlock;
+	int32_t  endBlockCount;
+	int32_t  hasSurvivalBoss;
+	float    cameraBounceFactor;
+} LvlCamBlock;
+_Static_assert(sizeof(LvlCamBlock) == 84, "LvlCamBlock layout");
+
+typedef struct {
+	int32_t  scoreCost;
+	int32_t  type;
+	int32_t  bonusType;
+	int32_t  amount;
+} LvlPowerLevel;
+_Static_assert(sizeof(LvlPowerLevel) == 16, "LvlPowerLevel layout");
+
+typedef struct {
+	int32_t  difficulty;
+	uint8_t  id[16];
+	int32_t  type;
+	int32_t  count;
+	char     item1[32];
+	char     item2[32];
+	char     title[96];
+	char     completed[96];
+	char     failed[96];
+} LvlChallenge;
+_Static_assert(sizeof(LvlChallenge) == 380, "LvlChallenge layout");
+
+typedef struct {
+	int32_t  kind;
+	char     a[32];
+	char     b[48];
+} LvlChallengePair;
+_Static_assert(sizeof(LvlChallengePair) == 84, "LvlChallengePair layout");
+
+typedef struct {
+	float    gravityAcceleration;
+	float    gravityMaxSpeed;
+	float    footWhipGroupAttackDelay;
+	float    playerSmallBiteGrabCooldown;
+	float    grabReactionShakeDuration;
+	float    grabReactionShakeFrequency;
+	float    grabReactionShakeAmplitude;
+	float    frozenDamageDelay;
+	int32_t  frozenDamageRepetitions;
+	int32_t  frozenDamageParadoxShredderRepetitions;
+	float    jumpGravityAcceleration;
+	float    maxHopStepSize;
+	float    enemyReachableHeight;
+	float    jumpPeakRequiredSpeed;
+	float    jumpImpulse;
+	float    hitShakeDuration;
+	float    hitShakeFrequency;
+	float    hitShakeAmplitude;
+	float    blockShakeDuration;
+	float    blockShakeFrequency;
+	float    blockShakeAmplitude;
+	float    wallSplatDuration;
+	float    thrownBounceShakeIntensity[2];
+	float    thrownBounceShakeDuration;
+	float    slamShakeIntensity[2];
+	float    slamShakeDuration;
+	float    slamFreezeDuration;
+	float    suplexShakeIntensity[2];
+	float    suplexShakeDuration;
+	float    suplexFreezeDuration;
+	float    tossScaleStepDuration;
+	int32_t  tossScaleStepCount;
+	float    grabFacingDistanceThreshold;
+	float    grabReactionMinimumLengthFactor;
+	float    playerBurntInvulnerabilityDuration;
+	float    fallInHoleDuration;
+	float    fallInHoleMessageDelay;
+	int32_t  fallInHoleDamage;
+	float    grabReactionLengthReductionPerInput;
+	float    grabReactionPushAwayShakeDuration;
+	float    grabReactionPushAwayShakeFrequency;
+	float    grabReactionPushAwayShakeAmplitude;
+	float    enemyWeakGrabReactionDuration;
+	float    enemyStrongGrabReactionDuration;
+	float    defaultDizzyDuration;
+	int32_t  combatRingTokens[3];
+	float    combatRingTokenBaseCooldown[3];
+	float    combatRingTokenPlayerMaxHPCooldown;
+	float    combatRingTokenPlayerHighHPCooldown;
+	float    combatRingTokenPlayerMedHPCooldown;
+	float    combatRingTokenPlayerLowHPCooldown;
+	Rect     combatRingBuzzArea;
+	float    combatRingBuzzMinDistFromOtherSlots;
+	float    combatRingBuzzMinDistFromOwner;
+	float    combatRingWaitSlotOffset[2];
+	int32_t  useEnemyDeathAnim;
+	int32_t  startingMaxHP;
+	int32_t  startingLifeCount;
+	float    rollFromKnockdownDuration;
+	float    quickStandAnimationSpeedMultiplier;
+	float    playerGetUpInvulnerabilityDuration;
+	float    rollSpeed;
+	float    rollAcceleration;
+	float    grabTriggerDelay;
+	Impulse  weakGrabAbortPushbackImpulse;
+	Range    tossScaleValues;
+	float    koDurationSingle;
+	float    koDurationMulti;
+	float    deathBlinkInterval;
+	float    deathBlinkDuration;
+	float    enemyDeathBlinkDelay;
+	float    enemyDeathBlinkDuration;
+	uint8_t  enemyDeathFlashPreFlashColor[4];
+	uint8_t  enemyDeathFlashFlashStartColor[4];
+	uint8_t  enemyDeathFlashFlashEndColor[4];
+	float    enemyDeathFlashStartDuration;
+	int32_t  enemyDeathFlashStartStepCount;
+	float    enemyDeathFlashBlendDuration;
+	int32_t  enemyDeathFlashBlendStepCount;
+	float    enemyDeathFlashHoldDuration;
+	float    enemyDeathFlashEndDuration;
+	int32_t  enemyDeathFlashEndStepCount;
+	uint8_t  enemyDeathDimStartColor[4];
+	uint8_t  enemyDeathDimEndColor[4];
+	float    enemyDeathDimFadeInDuration;
+	float    enemyDeathDimFadeOutDuration;
+	int32_t  maxNP;
+	int32_t  maxHitsToGainNinjaPoints;
+	float    comboExpirationTime;
+	float    karaiLightningModeComboPointsFactor;
+	int32_t  karaiLightningModeComboPointsMin;
+	int32_t  karaiLightningModeComboPointsMax;
+	float    karaiLightningModeDecay;
+	char     heavyAttackChargeFX[32];
+	char     heavyAttackChargeSparkFX[32];
+	char     superJumpFX[32];
+	char     ninjaPowerFlashFXPath[32];
+	char     whirlwindAttackFX[48];
+	char     whirlwindAttackBurstStartFX[48];
+	float    whirlwindAttackFXDelay;
+	char     infiniteNinjaPopupText[48];
+	char     hitVFXPath[32];
+	char     hitstunFrozenVFXPath[32];
+	char     environmentalVFXPath[32];
+	LvlPathList particleHitLightVFXPath;
+	LvlPathList particleHitHeavyVFXPath;
+	LvlPathList particleKOVFXPath;
+	LvlPathList particleGroundKOVFXPath;
+	LvlPathList projectileDeflectVFXPath;
+	char     specialSparkFX[32];
+	char     superDiveKickFX[32];
+	char     superDiveKickImpactAprilDunkFXPath[32];
+	char     superDiveKickImpactCaseyDunkFXPath[32];
+	float    specialActivationFreezeFrameDuration;
+	float    specialActivationScreenDimInOutDuration;
+	float    specialActivationScreenDimOpacity;
+	float    specialActivationShakeDelay;
+	float    specialActivationShakeDuration;
+	float    specialActivationShakeSpeed;
+	float    specialActivationShakeIntensity;
+	float    specialFlashInterval;
+	float    specialFlashIntervalTimeVisible;
+	float    superDiveKickInitialVerticalSpeed;
+	float    superDiveKickGravity;
+	float    superDiveKickGroundImpactReach[2];
+	float    superDiveKickGroundImpactHeight;
+	float    superDiveKickGroundImpactFreeze;
+	float    superDiveKickGroundImpactShakeIntensity[2];
+	float    superDiveKickGroundImpactShakeDuration;
+	float    superDiveKickSpeedLineFadeOpacityStepCount;
+	float    superDiveKickSpeedLineFadeInDuration;
+	float    superDiveKickSpeedLineFadeOutDelay;
+	float    superDiveKickSpeedLineFadeOutDuration;
+	float    superDiveKickImpactFadeOutDelay;
+	float    superDiveKickImpactFadeOutDuration;
+	float    damageTakerInvulnerabilityDuration;
+	char     footboardFXPath[32];
+	char     footboardFlyingFXPath[32];
+	char     cheapskateFXPath[32];
+	char     cheapskateFlyingFXPath[32];
+	float    deathBlinkVehicleDuration;
+	float    deathBlinkVehicleInterval;
+	float    autoScrollEdgeSpawnOffset;
+	float    autoScrollPickupScrollSpeedFactor;
+	float    autoScrollParticleSpeedFactor;
+	float    autoScrollActiveCharacterSpeedFactor;
+	float    autoScrollDeadCharacterSpeedFactor;
+	float    autoScrollGroundHazardSpeedFactor;
+	float    autoScrollAirHazardSpeedFactor;
+	float    autoScrollDespawnBorder;
+	float    autoScrollHazardWarningTimeThreshold;
+	float    startTriggeredFadeDuration;
+	float    stopTriggeredFadeDuration;
+	float    damageTakerInvulnerabilityBlinkFrequency;
+	float    buttonDisplayButtonOffset[2];
+	float    buttonDisplayTextOffset[2];
+	float    buttonDisplayIconOffset[2];
+	int32_t  buttonDisplayButtonVerticalCenter;
+	Range    playerPickupCollectionDepth;
+	char     healFXPath[32];
+	float    completionPreAnimDelay;
+	int32_t  levelCompleteScorePerLifeReward;
+	int32_t  specialRewardScoreBonus;
+	float    radicalModeTime;
+	float    radicalModeDmgMultiplier;
+	int32_t  arcadeLevelCompleteScoreReward[3];
+	int32_t  arcadeScoreForLife;
+	int32_t  arcadeStartingLifeCount[3];
+	int32_t  arcadeStartingContinueCount[3];
+	float    playerHealthBlinkHPRatio;
+	float    playerHealthBlinkFadeInDuration;
+	float    playerHealthBlinkFadeInHoldDuration;
+	float    playerHealthBlinkFadeOutDuration;
+	float    playerHealthBlinkFadeOutHoldDuration;
+	uint8_t  playerHealthBlinkColor[4];
+	int32_t  playerHealthBlinkOpacityStepCount;
+	float    bossHealthBlinkStandardHPRatio;
+	float    bossHealthBlinkStandardFadeInDuration;
+	float    bossHealthBlinkStandardFadeOutDuration;
+	float    bossHealthBlinkFasterHPRatio;
+	float    bossHealthBlinkFasterFadeInDuration;
+	float    bossHealthBlinkFasterFadeOutDuration;
+	float    bossHealthBlinkFastestHPRatio;
+	float    bossHealthBlinkFastestFadeInDuration;
+	float    bossHealthBlinkFastestFadeOutDuration;
+	uint8_t  bossHealthBlinkColor[4];
+	int32_t  bossHealthBlinkOpacityStepCount;
+	int32_t  levelIntroChangeToPlay;
+	char     completionMusic[48];
+	float    specialAttackReminderInitialDelay;
+	float    specialAttackReminderRepeatDelay;
+	float    specialAttackReminderDuration;
+	float    specialAttackReminderBlinkInterval;
+	float    specialAttackReminderBlinkInDuration;
+	float    specialAttackReminderBlinkOutDuration;
+	float    specialAttackReminderHUDOffset[2];
+	int32_t  playerHUDLowHPPulseSpeed;
+	uint8_t  playerHUDLowHPPulseFrameColorStart[4];
+	uint8_t  playerHUDLowHPPulseFrameColorEnd[4];
+	float    playerHUDLowHPPulseFrameBaseAlpha;
+	float    playerHUDLowHPPulseFrameAlphaIntensity;
+	int32_t  playerHUDLowHPPulseOpacityStepCount;
+	uint8_t  comboColorBase[4];
+	int32_t  comboColorHueStep;
+	float    comboExpirationWarningTime;
+	float    comboExpirationWarningBlinkFrequency;
+	float    comboLossShakeDuration;
+	float    comboLossShakeAmplitude;
+	float    comboLossShakeFrequency;
+	float    comboLossSaturationScaleStart;
+	float    comboLossSaturationScaleEnd;
+	float    playerLifeLostInitialSpeed;
+	float    playerLifeLostGravity;
+	uint8_t  playerLifeLostFlashColor[4];
+	float    playerLifeLostFlashTime;
+	float    playerLifeLostFadeInDelay;
+	float    playerLifeLostFadeInTime;
+	float    playerLifeLostFadeOutTime;
+	float    playerLifeLostShakeDuration;
+	float    playerLifeLostShakeAmplitude;
+	float    playerLifeLostShakeFrequency;
+	uint8_t  ninjaPowerColorStack0[4];
+	uint8_t  ninjaPowerColorStack1[4];
+	uint8_t  ninjaPowerColorStack2[4];
+	uint8_t  ninjaPowerColorStack3[4];
+	int32_t  bossHUDEnabled;
+	int32_t  lifeBarTrueMaxHP;
+	char     hudHitText[32];
+	char     hudHitsText[32];
+	char     scorePopupFormat[32];
+	uint8_t  enforcerShieldDamageTintShaderColor[4];
+	uint8_t  enforcerShieldDamageTextureModulateColor[4];
+	int32_t  maxNinjaPowerStacks;
+	int32_t  challengeCompleteScoreReward;
+	int32_t  cameoFoundScoreReward;
+	int32_t  discoverCameoScoreReward;
+	char     powerLevelUpSound[32];
+	uint8_t  challengeTitleColorUpdate[4];
+	uint8_t  challengeTitleOutlineColorUpdate[4];
+	uint8_t  challengeDescriptionColorUpdate[4];
+	uint8_t  challengeDescriptionOutlineColorUpdate[4];
+	uint8_t  challengeTitleColorCompleted[4];
+	uint8_t  challengeTitleOutlineColorCompleted[4];
+	uint8_t  challengeDescriptionColorCompleted[4];
+	uint8_t  challengeDescriptionOutlineColorCompleted[4];
+	uint8_t  challengeTitleColorFailed[4];
+	uint8_t  challengeTitleOutlineColorFailed[4];
+	uint8_t  challengeDescriptionColorFailed[4];
+	uint8_t  challengeDescriptionOutlineColorFailed[4];
+	int32_t  powerLevelCount;
+	LvlPowerLevel powerLevels[12];
+	int32_t  challengeCount;
+	LvlChallenge challenges[9];
+	int32_t  challengePairCount;
+	LvlChallengePair challengePairs[192];
+	char     powerLevelUpHP[48];
+	char     powerLevelUpNP[48];
+	char     powerLevelUpLife[48];
+	char     powerLevelUpAir[64];
+	char     powerLevelUpAirDesc[96];
+	char     powerLevelUpDodge[64];
+	char     powerLevelUpDodgeDesc[96];
+	char     powerLevelUpRadical[64];
+	char     powerLevelUpRadicalDesc[96];
+	int32_t  cheerUpHPTransfered;
+	int32_t  revivedHP;
+	float    reviveInstigatorHoldDuration;
+	float    koBNODuration;
+	char     cheerUpFXPath[32];
+	char     reviveFXPath[32];
+} LvlSettings;
+_Static_assert(sizeof(LvlSettings) == 23572, "LvlSettings layout");
+
+typedef struct {
+	char     animSet[96];
+	char     startAnimation[32];
+	int32_t  dieOnAnimationFinish;
+	int32_t  dieOnTimeLimit;
+	float    timeLimitMin;
+	float    timeLimitMax;
+	int32_t  persistent;
+	float    parallaxFactor[2];
+	int32_t  faceRightOnStart;
+	char     renderPriority[32];
+} LvlFX;
+_Static_assert(sizeof(LvlFX) == 192, "LvlFX layout");
+
+typedef struct {
+	char     animSet[96];
+	char     currentAnimation[48];
+	int32_t  initialFrame;
+	int32_t  useRandomFrame;
+	int32_t  startVisible;
+	int32_t  horizontalFlip;
+	int32_t  shaderPaletteIndex;
+	int32_t  hasShadow;
+	Rect     shadowDetectionZone;
+	float    shadowFloorHeightOverride;
+	int32_t  isTriggerable;
+	char     triggerAnimation[48];
+	int32_t  stayTriggered;
+	int32_t  cutsceneTenderizer;
+	float    decorPos[3];
+	uint8_t  animationColor[4];
+	uint8_t  triggeredColor[4];
+	int32_t  isSurvivalBackground;
+	char     victoryAnimation[48];
+	char     defeatAnimation[48];
+	char     hideWhenCharacterInScene[32];
+} LvlBasicAnim;
+_Static_assert(sizeof(LvlBasicAnim) == 400, "LvlBasicAnim layout");
+
+typedef struct {
+	uint8_t  textureColor[4];
+	uint8_t  triggeredColor[4];
+	int32_t  stageSprite;
+} LvlTexture;
+_Static_assert(sizeof(LvlTexture) == 12, "LvlTexture layout");
+
+typedef struct {
+	int32_t  firstCast;
+	int32_t  castCount;
+	int32_t  firstAction;
+	int32_t  actionCount;
+	int32_t  waitUntilPlayersReady;
+	int32_t  canSendCutsceneUnlockIfLocked;
+} LvlCutscene;
+_Static_assert(sizeof(LvlCutscene) == 24, "LvlCutscene layout");
+
+typedef struct {
+	int32_t  kind;
+	char     objectName[64];
+	int32_t  playerId;
+	int32_t  startVisible;
+	char     animSet[96];
+	char     startAnimation[32];
+	int32_t  startHorizontalFlipped;
+	int32_t  renderFlashTexture;
+	uint8_t  flashColor[4];
+	char     text[64];
+	char     font[32];
+	float    scale;
+	int32_t  alignment;
+	uint8_t  textColor[4];
+	uint8_t  outlineColor[4];
+	int32_t  dropShadow;
+} LvlCutsceneCast;
+_Static_assert(sizeof(LvlCutsceneCast) == 332, "LvlCutsceneCast layout");
+
+typedef struct {
+	int32_t  kind;
+	int32_t  cast;
+	int32_t  blocking;
+	float    duration;
+	float    pos[3];
+	int32_t  targetCast;
+	int32_t  easeType;
+	int32_t  easeDirection;
+	char     anim[48];
+	int32_t  animByName;
+	int32_t  loop;
+	int32_t  flag;
+	float    shake[2];
+	int32_t  fadeOut;
+	float    intensity;
+	char     anticAnim[32];
+	char     jumpAnim[32];
+	char     peakAnim[32];
+	char     fallAnim[32];
+	char     landAnim[32];
+	int32_t  bgFromCurrent;
+	uint8_t  bgStart[4];
+	uint8_t  bgEnd[4];
+	int32_t  fgFromCurrent;
+	uint8_t  fgStart[4];
+	uint8_t  fgEnd[4];
+	char     sound[48];
+	char     introMusic[48];
+	int32_t  firstVO;
+	int32_t  voCount;
+	int32_t  needsToBeAlive;
+	uint8_t  fadeColor[4];
+	float    zoom;
+	int32_t  pool;
+	uint8_t  targetColor[4];
+} LvlCutsceneAction;
+_Static_assert(sizeof(LvlCutsceneAction) == 424, "LvlCutsceneAction layout");
+
+typedef struct {
+	char     character[32];
+	char     sound[48];
+} LvlCutsceneVO;
+_Static_assert(sizeof(LvlCutsceneVO) == 80, "LvlCutsceneVO layout");
+
+typedef struct {
+	int32_t  cutscene;
+	int32_t  canSendCutsceneLock;
+	int32_t  startOnReset;
+	int32_t  renderedAsOverlay;
+	int32_t  isPausingPlayerKO;
+	int32_t  takeoverCamera;
+} LvlCutscenePlayer;
+_Static_assert(sizeof(LvlCutscenePlayer) == 24, "LvlCutscenePlayer layout");
+
+typedef struct {
+	int32_t  standardAttack;
+	int32_t  chargeAttack;
+	int32_t  blastAttack;
+	int32_t  laserFrenzyAttack;
+	char     introCutsceneObjectName[48];
+	char     hudName[32];
+	char     bossDeathStaggerStartSound[48];
+	char     koSound[48];
+	char     koVOSound[48];
+	char     music[48];
+	char     musicLow[48];
+	char     musicLowIntro[48];
+	int32_t  shouldChangeMusic;
+	char     outroCutsceneObjectName[48];
+	char     postCreditCutsceneObjectName[48];
+	int32_t  summonMaxCount;
+	Range    initialSummonCooldown;
+	int32_t  summonCount;
+	float    summonHPRatio0;
+	Range    summonCooldown0;
+	int32_t  summonOnce0;
+	int32_t  summonGroup0;
+	float    summonHPRatio1;
+	Range    summonCooldown1;
+	int32_t  summonOnce1;
+	int32_t  summonGroup1;
+	float    summonHPRatio2;
+	Range    summonCooldown2;
+	int32_t  summonOnce2;
+	int32_t  summonGroup2;
+	float    summonHPRatio3;
+	Range    summonCooldown3;
+	int32_t  summonOnce3;
+	int32_t  summonGroup3;
+	float    summonHPRatio4;
+	Range    summonCooldown4;
+	int32_t  summonOnce4;
+	int32_t  summonGroup4;
+	float    summonHPRatio5;
+	Range    summonCooldown5;
+	int32_t  summonOnce5;
+	int32_t  summonGroup5;
+	float    summonHPRatio6;
+	Range    summonCooldown6;
+	int32_t  summonOnce6;
+	int32_t  summonGroup6;
+	float    summonHPRatio7;
+	Range    summonCooldown7;
+	int32_t  summonOnce7;
+	int32_t  summonGroup7;
+	float    enragedHPRatio;
+	float    enragedMovementSpeedFactor;
+	float    bossDeathShakeDuration;
+	float    bossDeathShakeAmplitude;
+	float    bossDeathShakeFrequency;
+	int32_t  bossDeathBounceCount;
+	float    bossDeathBounceVerticalReboundMinSpeedX;
+	float    bossDeathFallImpulseX;
+	float    bossDeathFallImpulseZ;
+	float    bossDeathBounceDecelX;
+	float    bossDeathBounceVerticalReboundMultiplierX;
+	float    bossDeathBounceVerticalReboundZ;
+	float    bossDeathBounceVerticalReboundExtraFactor;
+	int32_t  bossDeathCameraBoundsOffsetHorizontal;
+	char     koFallAnim[32];
+	int32_t  midBoss;
+	float    bossPostDeathWaitDuration;
+	int32_t  maxHPGainPerAdditionalPlayer;
+	float    specialActionRepeatCooldown[3];
+	float    actionInterruptCooldown[3];
+	float    hopIntensity;
+	float    hopDuration;
+	float    tauntRememberDuration;
+	float    tauntCooldown;
+	float    friendlyDamageInvulnerabilityDuration;
+	float    friendlyDamageRoamTimeReduction;
+	float    attackPositionTopLeft[2];
+	float    attackPositionTopRight[2];
+	float    attackPositionBottomLeft[2];
+	float    attackPositionBottomRight[2];
+	int32_t  shouldFacePlayerWhileRoaming;
+	float    roamMaxDurationNormal;
+	float    roamMaxDurationEnraged;
+	float    roamRetargetPlayerDelay;
+	float    roamRetargetSlotDelay;
+	float    roamRetargetPositionDelay;
+	int32_t  roamAttackCountBeforeSpecial;
+	Rect     roamPacingArea;
+	int32_t  grudgeHitCountNormal;
+	int32_t  grudgeHitCountEnraged;
+	int32_t  grudgeReactionSuperSpecialMinPlayers;
+	float    grudgeRememberDurationNormal;
+	float    grudgeRememberDurationEnraged;
+	Rect     proximityReactionZone;
+	float    proximityReactionActivateDelay;
+	float    proximityClearDelay;
+	float    reactionCooldown;
+	float    chargeRecoveryLoopDuration;
+	float    chargeMaxAngle;
+	float    chargeBackfireStunDuration;
+	int32_t  specialBlastRandomWeight;
+	int32_t  specialChargeRandomWeight;
+	int32_t  specialMaxRandomDuplicates;
+	int32_t  specialAttackRepeatCountNormal;
+	int32_t  specialAttackRepeatCountEnraged;
+	int32_t  superSpecialAttackRequirement;
+	Range    superSpecialAttackRequirementRandom;
+	int32_t  superSpecialAttackNormalRequirement;
+	int32_t  canDoSuperSpecialAttackAsGrudgeReaction;
+	int32_t  canDoSuperSpecialAttackAsPostGrudgeReaction;
+	int32_t  canPostGrudgeSpecialOverrideSuperSpecial;
+	char     tauntAnim[32];
+	char     chargeRecoveryAnim[32];
+	char     chargeImpactAnim[32];
+	char     chargeImpactSound[32];
+	int32_t  laserFrenzyWaveCountNormal;
+	int32_t  laserFrenzyWaveCountEnraged;
+	int32_t  disableLaserFrenzy;
+	char     blastFXAnimSet[96];
+	char     blastFXChargingAnimation[32];
+	int32_t  blastMidAttack;
+	int32_t  blastLastAttack;
+	int32_t  disableCharge;
+	float    blastSpreadCount;
+	float    blastSpreadAngle;
+	Range    grenadeRainGrenadeCount;
+	Rect     grenadeRainRandomArea;
+	char     gunHopAnim[32];
+	char     gunLandAnim[32];
+	char     gunIdleAnim[32];
+	int32_t  bodyAttack;
+	int32_t  machineGunAttack;
+	int32_t  dynamiteAttack;
+	int32_t  rollOverAttack;
+	int32_t  isMidCutscene;
+	int32_t  outOfControlStepCount;
+	float    outOfControlSpeedMax;
+	float    outOfControlFirstAcceleration;
+	float    outOfControlAcceleration;
+	float    outOfControlDeceleration;
+	int32_t  machineGunLoopCount;
+	float    machineGunMoveSpeed;
+	float    machineGunMoveAccel;
+	int32_t  dynamiteProjectileCount;
+	int32_t  rollOverBounceCount;
+	float    rollOverSpeedMax;
+	float    rollOverAcceleration;
+	float    brakeDeceleration;
+	char     rollSound[48];
+	char     rollOverStartSound[48];
+	char     rollOverHitSound[48];
+	char     rollOverAttackSoundLoop[48];
+	char     rollOverAttackHitWallSound[48];
+	char     tenderizerMoveForwardAnim[32];
+	char     tenderizerMoveUpwardAnim[32];
+	char     tenderizerMoveDownwardAnim[32];
+	char     tenderizerOutOfControlAnim[32];
+	char     passengerOutOfControlAnticAnim[32];
+	char     passengerOutOfControlActiveAnim[32];
+	char     passengerRollOverTauntAnticAnim[32];
+	char     passengerRollOverTauntActiveAnim[32];
+	char     passengerRollOverTauntEndAnim[32];
+	int32_t  passengerRollOverTauntActiveLoopCount;
+	char     tenderizerDeathFXPath[48];
+	char     tenderizerDeathFXPath2[48];
+	float    teamUpWaitForPartnerDuration;
+	float    orbitSpeed;
+	float    orbitOffset[2];
+	float    hoverSpeed;
+	float    hoverIntensity;
+	float    diveStartSpeed;
+	float    diveStartAccel;
+	float    diveAttackSpeed;
+	float    diveAttackHeightZ;
+	float    diveReturnSpeed;
+	float    diveReturnAccel;
+	int32_t  diveAttackCountNormal;
+	int32_t  diveAttackCountEnraged;
+	float    diveInitialDelay;
+	float    diveRepeatDelay;
+	float    diveDelayEnragedFactor;
+	Range    diveVerticalAttackDepth;
+	char     diveAttackSoundLoop[48];
+	float    missileAttackBossFlySpeedX;
+	float    missileAttackBossFlyAccelX;
+	float    missileAttackBossDriftSpeedY;
+	float    missileAttackBossDriftAccelY;
+	float    missileAttackBossDriftBorderY;
+	float    missileAttackPositionX;
+	float    missileLaunchDelay;
+	int32_t  missileLaunchLoopCount;
+	float    missileAttackInitialDelay;
+	float    missileAttackRepeatDelay;
+	int32_t  missileAttackWaveCountNormal;
+	int32_t  missileAttackWaveCountEnraged;
+	Range    missileAttackOffsetYRandom;
+	float    missileAttackOffsetYScatter;
+	float    missileDelayEnragedFactor;
+	Range    missileAttackMissileCountPerWave;
+	float    missileAttackWaveHeight;
+	char     digStartAnim[32];
+	char     digBurrowedAnim[32];
+	char     digEndAnim[32];
+	Range    digNPokeBurrowRetargetDelay;
+	float    digNPokeDuration;
+	float    digNPokeBurrowMoveSpeed;
+	float    digNPokeBurrowTurnSpeed;
+	int32_t  digNPokeRepeatCount;
+	float    digNPokeAttackRadius;
+	char     digNPokeHoleTrapPath[48];
+	char     digNPokeHoleTrapSmallPath[48];
+	float    digNPokeHoleTrapSpawnOffset[2];
+	int32_t  blindingFlashDurationNormal;
+	int32_t  blindingFlashDurationEnraged;
+	float    blindingFlashMultiplayerGrudgeChance;
+	char     fallInHoleAnim[32];
+	float    fallInHoleDuration;
+	float    bullChargeTurnSpeedFactor[2];
+	float    bullChargeSpeedY;
+	float    bullChargeDuration;
+	int32_t  rocketHornRepeatCount;
+	float    rocketHornSpreadCount;
+	float    rocketHornSpreadAngle;
+	float    rocketHornTeamDelay;
+	int32_t  grabAnticAttack;
+	int32_t  grabSwingAroundAttack;
+	int32_t  ratKingThrowAttack;
+	int32_t  playerSlidingKickAttack;
+	float    grabRange;
+	float    grabAngle;
+	int32_t  swingMaxCount;
+	float    grabRecoveryTime;
+	float    throwRange;
+	float    throwAngle;
+	char     swingAnim[32];
+	char     swingEndAnim[32];
+	int32_t  ratPool;
+	int32_t  ratPiedPiperPool;
+	int32_t  ratOwnedPool;
+	char     fluteNotesFXPath[48];
+	float    ratSpawnFrequencyNormal;
+	float    ratSpawnFrequencyEnraged;
+	float    ratSpawnRecoveryTime;
+	int32_t  maxRatsSpawned;
+	float    piedPiperDuration;
+	float    piedPiperSpawnFrequency;
+	int32_t  piedPiperRatCountPerWave;
+	float    piedPiperTimeBetweenBands;
+	float    piedPiperMinTimeBetween;
+	float    piedPiperPosition[3];
+	char     ratSwarmSound[48];
+	int32_t  disableVRDeath;
+	float    roamTimeBeforeSpinningShell;
+	float    smellyStunDuration;
+	float    roamTimeBeforeBurp;
+	float    timeBeforeZap;
+	float    zapRingRadius;
+	char     zapRingFXPath[48];
+	int32_t  tokkaInstance;
+	int32_t  rahzarInstance;
+	float    goonsHPRatioThreshold1;
+	float    goonsHPRatioThreshold2;
+	float    counterMeleeDistance;
+	float    retreatDistance;
+	Range    tailSlapCountNormal;
+	Range    tailSlapCountEnraged;
+	float    bigBiteDuration;
+	float    bigBiteGrabDamageDelay;
+	int32_t  bigBiteGrabDamageRepetitions;
+	Impulse  bigBiteImpulse;
+	float    whackAMoleDecisionChance;
+	int32_t  whackAMoleDecisionRepeatMax;
+	float    whackAMoleRunToHoleSpeed;
+	float    whackAMoleRunToHoleAcceleration;
+	Range    whackAMoleAttackCountNormal;
+	Range    whackAMoleAttackCountEnraged;
+	float    whackAMoleBurrowInitialDuration;
+	float    whackAMoleBurrowRepeatDuration;
+	float    whackAMoleBurrowSpeedMultiplierEnraged;
+	float    whackAMoleJumpImpulseZ;
+	float    whackAMoleJumpSpeed;
+	float    whackAMoleJumpAcceleration;
+	float    whackAMoleOpenTrapSpeedOnBurrow;
+	float    whackAMoleOpenTrapSpeedOnAttack;
+	char     whackAMoleJumpOutSound[48];
+	int32_t  mhPunchDiagonalAttack;
+	int32_t  mhPunchHorizontalAttack;
+	int32_t  mhMissileDudAttack;
+	int32_t  mhShieldAttack;
+	Impulse  savateKickAnticHorizontalImpulse;
+	float    savateKickAnticVerticalSpeed;
+	Impulse  savateKickHorizontalImpulse;
+	float    savateKickVerticalSpeed;
+	float    extendedPunchTopLeft[2];
+	float    extendedPunchTopRight[2];
+	float    extendedPunchRadius;
+	float    missileRainPosition[2];
+	int32_t  missileRainCountMin;
+	int32_t  missileRainCountMax;
+	float    missileRainFrequency;
+	float    missileShieldRadius;
+	char     missileShieldFXPath[48];
+	char     missileRainShootDustFXPath[48];
+	int32_t  zxLaserBlastAttack;
+	float    shieldOffset[3];
+	float    shieldRespawnInitial;
+	Range    shieldRespawnDuration;
+	int32_t  safetyDetectionHitCount;
+	float    safetyDetectionDuration;
+	float    safetyCooldownDuration;
+	float    safetyStampedeChance;
+	float    safetyVsGrudgePriorityChance;
+	int32_t  laserBlastShotCountNormal;
+	int32_t  laserBlastShotCountEnraged;
+	Range    stampedeSpawnCount;
+	float    stampedeSpawnDelayNormal;
+	float    stampedeSpawnDelayEnraged;
+	float    stampedeDelay[3];
+	int32_t  stampedePool;
+	Range    stampedeActiveEncounterCount;
+	char     laserBlastGunAnticAnim[32];
+	char     laserBlastGunRecoveryAnim[32];
+	char     laserBlastGunShotDiagonalDownAnim[32];
+	char     laserBlastGunShotForwardAnim[32];
+	char     laserBlastGunShotDiagonalUpAnim[32];
+	int32_t  bxShootAttack;
+	int32_t  flyHeight;
+	int32_t  punchGunFlyHeight;
+	int32_t  laserShootCountNormal;
+	int32_t  laserShootCountEnraged;
+	int32_t  laserShootAllFrequency;
+	Range    mouserSpawnAmountNormal;
+	Range    mouserSpawnAmountEnraged;
+	float    mouserSpawnDelayNormal;
+	float    mouserSpawnDelayEnraged;
+	int32_t  bxMouserPool;
+	float    mouserSpawnPointA[3];
+	float    mouserSpawnPointB[3];
+	float    capsulePosition[3];
+	float    shootMovementSpeedNormal;
+	float    shootMovementSpeedEnraged;
+	float    shootMovementAccelerationNormal;
+	float    shootMovementAccelerationEnraged;
+	int32_t  shootAmount;
+	int32_t  shootWaveRepeatNormal;
+	int32_t  shootWaveRepeatEnraged;
+	float    shootDelayNormal;
+	float    shootDelayEnraged;
+	char     playerKOSound[48];
+	char     bxShieldAnimSet[96];
+	int32_t  traagShootAttack;
+	int32_t  shieldLossHitCountNormal;
+	int32_t  shieldLossHitCountEnraged;
+	int32_t  maxStoneWarriorsNormal;
+	int32_t  maxStoneWarriorsEnraged;
+	float    grabShieldPosition[3];
+	float    shieldDropInitialSpeed[3];
+	int32_t  traagSpawnGroup;
+	int32_t  traagShieldPool;
+	int32_t  cdMissileLaunchAttack;
+	int32_t  cdPunchAttack;
+	int32_t  missileLaunchCount;
+	char     missileLaunchSound[48];
+	char     missileLaunchShootDustFXPath[64];
+	float    firstPersonAttackMaxDuration;
+	float    punchToVisibleDuration;
+	float    punchToPunchDuration;
+	float    fadeOutDuration;
+	float    fadeInDuration;
+	int32_t  cdSpawnGroup;
+	float    firstPersonHurtShakeIntensity[2];
+	float    firstPersonHurtShakeDuration;
+	float    vulnerableDuration;
+	int32_t  summonedWavesForBarrelToSpawn;
+	float    barrelInitialFallSpeed;
+	float    barrelSpawnPosition[3];
+	char     firstPersonHurtSound[48];
+	int32_t  cdBarrelPool;
+	char     cdPOVAnimSet[96];
+	float    cdTossedScalePivotOffset[2];
+	int32_t  slashShellDefenseAttack;
+	int32_t  slashBoulderThrowAttack;
+	int32_t  slashSpikeFallAttack;
+	int32_t  slashThrowablePool;
+	float    slashThrowHorizontalSpeed;
+	float    slashThrowVerticalSpeed;
+	float    grabSwingTurnSpeedFactor[2];
+	float    grabSwingSpeedY;
+	float    grabSwingDuration;
+	float    spinningStrikeDistance;
+	Impulse  shellDefenseHorizontalBounce;
+	Impulse  shellDefenseVerticalBounce;
+	int32_t  shellDefenseBounces;
+	Range    stalactitesToSpawn;
+	float    stalactiteSpawnDelay;
+	float    stalactiteTimeToHitGround;
+	float    spinningStrikeHopMinimumDistance;
+	int32_t  krangTorsoInstance;
+	int32_t  krangRocketPunchAttack;
+	float    splitUpRoamDuration;
+	int32_t  rocketPunchHopNearPlayer;
+	int32_t  shSlash2Attack;
+	int32_t  shSlash3Attack;
+	int32_t  shSavateAttack;
+	int32_t  shSavateReboundAttack;
+	int32_t  shThunderAttack;
+	int32_t  shGrudgeCountBeforeSpecial;
+	int32_t  shGrudgeCounterCountForSavate;
+	float    shCounterDelayTimer;
+	float    shCounterDuration;
+	int32_t  shCounterSlashRandomWeight;
+	int32_t  shCounterLightningRandomWeight;
+	float    shSavateMovementAccel;
+	float    shSavateMovementMaxSpeed;
+	float    shSavateStopDecel;
+	float    shSavateStopDistance;
+	float    shSavateStopMinTravelTime;
+	float    shSavateVerticalLaunchImpulse;
+	float    shSavateVerticalGravityAccel;
+	float    shSavateVerticalGravitySpeed;
+	float    shSavateReboundMovementAccel;
+	float    shSavateReboundMovementMaxSpeed;
+	float    shSavateReboundStopDecel;
+	float    shSavateReboundTargetDistance;
+	float    shCloneAppearDelay;
+	int32_t  shCloneHP;
+	int32_t  shCloneHPGainPerAdditionalPlayer;
+	int32_t  shCloneDisappearDamage;
+	int32_t  shCloneDisappearDamagePerAdditionalPlayer;
+	float    shCloneAuraFXDuration;
+	int32_t  shCloneAuraFXRepeatCount;
+	Range    shCloneAuraFXInitialCooldown;
+	Range    shCloneAuraFXCooldown;
+	int32_t  shCloneAuraFXSplitCount;
+	int32_t  shCloneAuraFXInitialSpacing;
+	int32_t  shCloneAuraFXSpacing;
+	float    shCloneAuraFXAngleStep;
+	float    shCloneAuraFXAlphaStep;
+	int32_t  shCloneAuraFXColor;
+	char     shVanishAnim[32];
+	char     shCloneKOAnim[32];
+	char     shAppearAnim[32];
+	char     shCounterAnim[32];
+	char     shSavateLandingAnim[32];
+	int32_t  shClonePool;
+	int32_t  shIsClone;
+	int32_t  stPoundWaveAttack;
+	int32_t  stTiaraLaserAttack;
+	int32_t  stMaraPalmsAttack;
+	int32_t  stBallisticScreamAttack;
+	float    stAttackOriginPosition[3];
+	Range    stArmsVulnerabilityBoxDepth;
+	int32_t  stPoundWaveRandomWeight;
+	int32_t  stPoundWaveRepeatCountNormal;
+	int32_t  stPoundWaveRepeatCountEnraged;
+	int32_t  stPoundWaveProjectileHeightOffset;
+	int32_t  stPoundWaveOffsetX;
+	int32_t  stTiaraLaserRandomWeight;
+	Rect     stTiaraAttackArea;
+	int32_t  stTiaraLaserRepeatCount;
+	int32_t  stTiaraLaserDistance;
+	Range    stTiaraRandomOffset;
+	float    stTiaraSlideAnticDuration;
+	float    stTiaraSlideBounceDuration;
+	float    stTiaraPreSlideDuration;
+	float    stTiaraPostSlideDuration;
+	int32_t  stMaraPalmsRandomWeight;
+	int32_t  stMaraPalmsRepeatCountNormal;
+	int32_t  stMaraPalmsRepeatCountEnraged;
+	int32_t  stMuzzleFlashPool;
+	int32_t  stMaraPalmsProjectileHeightOffset;
+	Rect     stMaraPalmsAttackArea;
+	float    stMaraPalmsBackArmSpawnOffsetY;
+	Range    stBallisticScreamAttackRequirement;
+	float    stBallisticScreamHoldDuration;
+	float    stBallisticScreamOffset[3];
+	Range    stBallisticScreamRandomOffset;
+	float    stBallisticSlideOutDelay;
+	float    stBallisticSlideOutAnticDuration;
+	float    stBallisticSlideOutDuration;
+	float    stBallisticSlideInDuration;
+	float    stBallisticSlideInBrakeDuration;
+	float    stBallisticDeathSlideOutDuration;
+	float    stBallisticKickbackDuration;
+	float    stBallisticKickbackRecoveryDelay;
+	float    stSleepModeDurationNormal;
+	float    stSleepModeDurationEnraged;
+	float    stSleepModeOffset[3];
+	float    stSleepSummonDelay;
+	char     stTiaraLaserStartAnim[32];
+	char     stTiaraLaserEndAnim[32];
+	char     stBallisticScreamMoveOutAnim[32];
+	char     stBallisticScreamShutDownAnim[32];
+	char     stBallisticScreamSleepAnim[32];
+	char     stBallisticScreamStartOverAnim[32];
+	char     stKrangAnimSet[96];
+	char     stAntennaAnimSet[96];
+	char     stAntennaActiveAnim[32];
+	char     stAntennaShutDownAnim[32];
+	char     stAntennaSleepAnim[32];
+	char     stAntennaStartOverAnim[32];
+	char     stSpecialFXAnimSet[96];
+	char     stFXGroundPoundStartAnim[32];
+	char     stFXTiaraLaserAnticAnim[32];
+	char     stFXTiaraLaserAnim[32];
+	char     stFXBallisticScreamStartAnim[32];
+	char     stFXBallisticScreamEndAnim[32];
+	char     stFXBallisticScreamLoopAnim[32];
+	int32_t  ssBurstAttack;
+	int32_t  ssMutagenAttack;
+	int32_t  ssGrabAnticAttack;
+	int32_t  ssThrowAttack;
+	int32_t  ssFireTrailAttack;   // (the fire trail's flames: Super Shredder's the burst's, Paradox Shredder's his own)
+	// ParadoxShredder (survival's final boss: a Super Shredder without shadow link, counter clones or stun)
+	int32_t  psParadox;
+	int32_t  psComboAttack1Grudge, psComboAttack2, psComboAttack3;
+	Range    psMutagenDefectStandardAttackCountRequirement, psTeleportStandardAttackCountRequirement;
+	float    psTeleportBurstAttackChance;
+	int32_t  ssAfterImagePool;
+	int32_t  ssClonePool;
+	int32_t  ssParticlePool;
+	Rect     ssShadowCounterReach;
+	float    ssTeleportBackInDelay;
+	Range    ssGrabCooldownAfterUse;
+	Range    ssGrabCooldownAfterRandomTeleport;
+	Impulse  ssGrabDashImpulse;
+	float    ssMutagenStunDuration;
+	float    ssMutagenDefectLoopDuration;
+	float    ssMutagenDamageRadius;
+	Range    ssMutagenDamageDepthRange;
+	Range    ssBurstWavesToSpawn;
+	float    ssBurstDelayBeforeFirstAttack;
+	float    ssBurstDelayBetweenWaves;
+	Range    ssBurstInterruptDamageThreshold;
+	float    ssFireTrailSpeed;
+	Range    ssFireTrailChargeCount;
+	float    ssFireTrailDelayBetweenFlames;
+	float    ssShadowLinkParticleEffectInitialDelay;
+	float    ssShadowLinkParticleEffectInterval;
+	float    ssShadowLinkProjectileInitialDelay;
+	float    ssShadowLinkProjectileInitialDelayBetweenTurrets;
+	Range    ssShadowLinkProjectileRepeatDelay;
+	float    ssShadowLinkActivateCooldown;
+	float    ssShadowLinkRegenSinglePlayer;
+	float    ssShadowLinkRegenTwoPlayer;
+	float    ssShadowLinkRegenFourPlayer;
+	char     ssKOLoopAnim[32];
+	char     ssMutagenDefectStartAnim[32];
+	char     ssMutagenDefectLoopAnim[32];
+	char     ssMutagenDefectEndAnim[32];
+	char     ssStunnedAnim[32];
+	char     ssStunnedEndAnim[32];
+	char     ssFireTrailStartAnim[32];
+	char     ssFireTrailLoopAnim[32];
+	char     ssFireTrailEndAnim[32];
+	char     ssFireTrailTurnAnim[32];
+	char     ssBurstStartAnim[32];
+	char     ssBurstStartFXAnim[32];
+	char     ssBurstLoopAnim[32];
+	char     ssBurstEndAnim[32];
+	char     ssShadowLinkBarrierStartAnim[32];
+	char     ssShadowLinkBarrierLoopAnim[32];
+	char     ssShadowLinkBarrierEndAnim[32];
+	char     ssFaceGrabChargeStartAnim[32];
+	char     ssFaceGrabChargeLoopAnim[32];
+	char     ssFaceGrabChargeMissAnim[32];
+	char     ssFaceGrabAnim[32];
+	int32_t  ssCloneSpawnCount;
+	float    ssCloneSpawn0[3];
+	float    ssCloneSpawn1[3];
+	float    ssCloneSpawn2[3];
+	float    ssCloneSpawn3[3];
+	Rect     ssCollisionBox;
+	int32_t  shCloneSpawnCount;
+	float    shCloneSpawn0[3];
+	float    shCloneSpawn1[3];
+	float    shCloneSpawn2[3];
+	float    shCloneSpawn3[3];
+} LvlBoss;
+_Static_assert(sizeof(LvlBoss) == 6676, "LvlBoss layout");
+
+typedef struct {
+	int32_t  kind;
+	char     animSet[96];
+	int32_t  useGravity;
+	Rect     classPickupZone;
+	Range    classPickupDepth;
+	Rect     partyPickupZone;
+	Range    partyPickupDepth;
+	int32_t  killOnPickup;
+	int32_t  healAmount;
+	int32_t  partyHealAmount;
+	int32_t  scoreReward;
+	Rect     collisionBox;
+	int32_t  visible;
+	int32_t  canFlashDuringIdle;
+	int32_t  canFlashDuringCollect;
+	int32_t  flashPalette;
+	float    openBoxDetectionRadius;
+	char     pickupSound[48];
+	int32_t  pickupVO;
+	int32_t  shaderPaletteIndex;
+	char     unopenedIdleAnim[32];
+	char     openedIdleAnim[32];
+	char     openedIdleSteamAnim[32];
+	char     openingAnim[32];
+	char     openingSteamAnim[32];
+	int32_t  statusEffectType;
+	float    statusEffectDuration;
+	uint8_t  storyId[16];
+	char     storyIdleAnim[32];
+	char     storyPickupAnim[32];
+	char     storyPostPickupAnim[32];
+	float    postPickupDuration;
+	char     voiceOverOnPickup[48];
+	char     celebrationMessage[64];
+	int32_t  hasShadow;
+	float    initialUpwardSpeed;
+	float    bounceCountMax;
+	char     spawnSound[48];
+	char     pickupFXPath[48];
+} LvlPickup;
+_Static_assert(sizeof(LvlPickup) == 764, "LvlPickup layout");
+
+typedef struct {
+	char     animSet[96];
+	int32_t  faceRightOnStart;
+	char     idleAnim[32];
+	char     preSpawnAnim[32];
+	float    preSpawnDuration;
+	char     postSpawnAnim[32];
+	char     postSpawnOverlayAnim[32];
+	float    offset[3];
+	float    shakeIntensity[2];
+	float    shakeDuration;
+	float    freezeDuration;
+	char     renderPriority[32];
+} LvlSpawnCoordinator;
+_Static_assert(sizeof(LvlSpawnCoordinator) == 292, "LvlSpawnCoordinator layout");
+
+typedef struct {
+	char     animSet[96];
+	int32_t  isBoulder;
+	int32_t  faceRightOnStart;
+	Rect     collisionBox;
+	Range    vulnerabilityBoxDepth;
+	int32_t  attack;
+	float    attackRadius;
+	float    attackRadiusPlayer;
+	float    attackRadiusOffset[3];
+	int32_t  attackTargets;
+	int32_t  isMultihit;
+	char     waitingAnimation[32];
+	char     activeAnimation[32];
+	char     deathAnimation[32];
+	char     offAnimation[32];
+	char     spinOnAnimation[32];
+	char     spinOffAnimation[32];
+	char     deathFXPath[48];
+	char     hitTargetSound[48];
+	int32_t  activeFXPool;
+	float    timeLimit;
+	float    onTimer;
+	float    offTimer;
+	float    offTimerInitial;
+	int32_t  dieOnHitTarget;
+	float    dieOnHitTargetDelay;
+	int32_t  blockWaveCompletionNonAutoScroll;
+	int32_t  despawnAfterDeath;
+	int32_t  blinkOnDeath;
+	int32_t  stopAnimationForBlinkOnDeath;
+	int32_t  waitForAnimationFinishForBlinkOnDeath;
+	int32_t  hasShadow;
+	float    movementDir[2];
+	float    movementSpeed;
+	float    movementAcceleration;
+	char     rollSoundLoop[48];
+	int32_t  rollSoundRequireOnGround;
+	int32_t  useGravity;
+	int32_t  ignorePlayfieldCollisions;
+	int32_t  ignoreAutoScroll;
+	int32_t  blockWaveCompletion;
+	int32_t  isBillboard;
+	int32_t  isManhole;
+	float    reach[2];
+	float    reachOffset[2];
+	int32_t  teleportTargetOnHit;
+	float    teleportOffset[3];
+	int32_t  showBubble;
+	char     speechBubbleLocPrefix[32];
+	char     renderPriority[32];
+	int32_t  isSelfTrigger;
+	Rect     selfTriggerZone;
+	Range    selfTriggerDepth;
+	int32_t  isLavaPit;
+	int32_t  startOpen;
+	char     overlayAnimSet[96];
+	char     overlayIdleAnimation[32];
+	char     overlayOpeningAnimation[32];
+	char     embersAnimSet[96];
+	char     embersIdleAnimation[32];
+	int32_t  openAttack;
+	float    projectileSpawnOffsetZ;
+	int32_t  isExpandable;
+	int32_t  expandSize;
+	int32_t  expandSpacing;
+	int32_t  playWarningInAutoscroll;
+	int32_t  survivalEnabledOutsideArena;
+} LvlHazard;
+_Static_assert(sizeof(LvlHazard) == 1044, "LvlHazard layout");
+
+typedef struct {
+	char     name[32];
+	char     animSet[96];
+	char     animation[48];
+	char     transitionAnimation[48];
+	float    offset[2];
+	float    parallaxFactor[2];
+	int32_t  transitionAxis;
+	int32_t  repeatEnabled;
+	float    repeatSpacing[2];
+	float    repeatDirection[2];
+	char     priority[32];
+	int32_t  visible;
+} LvlScrollLayer;
+_Static_assert(sizeof(LvlScrollLayer) == 300, "LvlScrollLayer layout");
+
+typedef struct {
+	float    initialAcceleration[3];
+	float    initialSpeed[3];
+	float    initialMaxSpeed[3];
+	int32_t  canApplyPassiveSpeed;
+	char     roomExitSound[48];
+	int32_t  layerCount;
+	LvlScrollLayer layers[24];
+} LvlAutoScroll;
+_Static_assert(sizeof(LvlAutoScroll) == 7292, "LvlAutoScroll layout");
+
+typedef struct {
+	char     name[32];
+	int32_t  offsetChange;
+	float    offset[2];
+	int32_t  repeatDirectionChange;
+	float    repeatDirection[2];
+	int32_t  repeatActive;
+	char     animation[48];
+	char     transitionAnimation[48];
+	int32_t  animationForceImmediately;
+	int32_t  visible;
+} LvlLayerChange;
+_Static_assert(sizeof(LvlLayerChange) == 164, "LvlLayerChange layout");
+
+typedef struct {
+	int32_t  camBlockCount;
+	int32_t  camBlock0;
+	int32_t  camBlock1;
+	int32_t  camBlock2;
+	int32_t  camBlock3;
+	int32_t  camBlock4;
+	int32_t  camBlock5;
+	int32_t  camBlock6;
+	int32_t  camBlock7;
+	int32_t  camBlock8;
+	int32_t  camBlock9;
+	int32_t  camBlock10;
+	int32_t  camBlock11;
+	int32_t  camBlock12;
+	int32_t  camBlock13;
+	int32_t  camBlock14;
+	int32_t  camBlock15;
+	int32_t  camBlock16;
+	int32_t  camBlock17;
+	int32_t  camBlock18;
+	int32_t  camBlock19;
+	int32_t  camBlock20;
+	int32_t  camBlock21;
+	int32_t  camBlock22;
+	int32_t  camBlock23;
+	int32_t  camBlock24;
+	int32_t  camBlock25;
+	int32_t  camBlock26;
+	int32_t  camBlock27;
+	int32_t  camBlock28;
+	int32_t  camBlock29;
+	int32_t  camBlock30;
+	int32_t  camBlock31;
+} LvlSequencer;
+_Static_assert(sizeof(LvlSequencer) == 132, "LvlSequencer layout");
+
+typedef struct {
+	float    maxSpeed[2];
+	float    acceleration[2];
+	float    postWaitDuration;
+	int32_t  colorFlashEnabled;
+	uint8_t  colorFlashStartColor[4];
+	uint8_t  colorFlashEndColor[4];
+	float    colorFlashColorBlendDuration;
+	float    colorFlashAlpha;
+	float    colorFlashTotalDuration;
+	int32_t  cameraFadeEnabled;
+	float    cameraFadeOutDuration;
+	float    cameraFadeHoldDuration;
+	float    cameraFadeInDuration;
+	int32_t  layerChangeCount;
+	LvlLayerChange layerChanges[8];
+} LvlArrangement;
+_Static_assert(sizeof(LvlArrangement) == 1376, "LvlArrangement layout");
+
+typedef struct {
+	int32_t  vehicleStartingType;
+} LvlVehicleSpawner;
+_Static_assert(sizeof(LvlVehicleSpawner) == 4, "LvlVehicleSpawner layout");
+
+typedef struct {
+	char     animSet[96];
+	int32_t  faceRightOnStart;
+	char     waitingAnimation[48];
+	char     idleAnimation[48];
+	char     preAttackAnimation[48];
+	char     attackAnimation[48];
+	char     postAttackAnimation[48];
+	char     overlayIdleAnimation[48];
+	char     overlayPreAttackAnimation[48];
+	char     overlayAttackAnimation[48];
+	char     overlayPostAttackAnimation[48];
+	int32_t  attack;
+	int32_t  attackTargets;
+	float    attackDelay;
+	float    attackDuration;
+	char     attackSoundLoop[48];
+	char     renderPriority[32];
+	int32_t  isThrower;
+	int32_t  targetSelection;
+	Rect     targetZone;
+	int32_t  adjustHorizontalSpeedToHitTarget;
+	int32_t  alwaysHurt;
+	int32_t  isLaser;
+	float    beamAngle;
+	float    beamRadius;
+	int32_t  isBaxterLaser;
+	int32_t  isFrenzy;
+	float    hiddenPositionOffsetX;
+	float    moveToShowDuration;
+} LvlStaticHazard;
+_Static_assert(sizeof(LvlStaticHazard) == 688, "LvlStaticHazard layout");
+
+typedef struct {
+	int32_t  firstObject;
+	int32_t  objectCount;
+	char     stagePath[96];
+	char     scenePath[96];
+} LvlRoom;
+_Static_assert(sizeof(LvlRoom) == 200, "LvlRoom layout");
+
+typedef struct {
+	int32_t  action;
+	Rect     zone;
+	int32_t  keepPreviousY;
+} LvlRoomExitStep;
+_Static_assert(sizeof(LvlRoomExitStep) == 24, "LvlRoomExitStep layout");
+
+typedef struct {
+	Rect     zone;
+	float    roomExitDelay;
+	int32_t  targetRoom;
+	char     targetEntrance[32];
+	float    decelerateAutoScroll;
+	int32_t  stopAutoScroll;
+	int32_t  stepCount;
+	LvlRoomExitStep steps[4];
+} LvlRoomExit;
+_Static_assert(sizeof(LvlRoomExit) == 164, "LvlRoomExit layout");
+
+typedef struct {
+	int32_t  type;
+	int32_t  playerIndex;
+	char     inputAction[64];
+	float    inputDelay;
+	float    inputHoldDuration;
+	int32_t  movementTarget;
+	float    movementDelay;
+	float    movementStoppingDistance;
+	int32_t  movementStopOnGrab;
+	float    waitDuration;
+	int32_t  waitUntilHurt;
+	float    waitDramaticPauseDuration;
+} LvlHowToPlayEvent;
+_Static_assert(sizeof(LvlHowToPlayEvent) == 108, "LvlHowToPlayEvent layout");
+
+typedef struct {
+	int32_t  action1;
+	int32_t  action2;
+	int32_t  action3;
+	int32_t  action4;
+	float    delay;
+	float    holdDuration;
+	int32_t  waitUntilHurt;
+} LvlHowToPlayInput;
+_Static_assert(sizeof(LvlHowToPlayInput) == 28, "LvlHowToPlayInput layout");
+
+typedef struct {
+	char     playerCharacter[32];
+	char     secondPlayerCharacter[32];
+	float    secondPlayerSpawnPosition[3];
+	int32_t  enemyGroup;
+	int32_t  enemyHP;
+	int32_t  enemyCanAttack;
+	int32_t  enemyCanMove;
+	char     controlsText[48];
+	char     extraNoteText[48];
+	int32_t  powerLevelRequirement;
+	int32_t  showPlayerHUD;
+	int32_t  consumesNinjaPower;
+	int32_t  replenishesNinjaPower;
+	int32_t  requiresFullNinjaPower;
+	int32_t  consumedHP;
+	int32_t  restoredHPToOtherPlayer;
+	float    noteTextDelay;
+	int32_t  playerCanBeHurt;
+	int32_t  playerHurtEscapeRoll;
+	int32_t  playerHurtWakeUpRoll;
+	int32_t  playerHurtQuickStand;
+	int32_t  playerStartingHPEnabled;
+	int32_t  playerMinHP;
+	int32_t  playerStartingHPValue;
+	int32_t  playerAlwaysHit;
+	int32_t  playerSecondStartingHPValue;
+	int32_t  playerStartingNPEnabled;
+	int32_t  playerStartingNPValue;
+	int32_t  playerSecondStartingNPValue;
+	int32_t  playerRadicalMode;
+	int32_t  hideInArcadeMode;
+	int32_t  eventCount;
+	LvlHowToPlayEvent events[20];
+	int32_t  inputCount;
+	LvlHowToPlayInput inputs[8];
+} LvlHowToPlaySequence;
+_Static_assert(sizeof(LvlHowToPlaySequence) == 2668, "LvlHowToPlaySequence layout");
+
+typedef struct {
+	int32_t  pool;
+	int32_t  loopCountRequirement;
+	float    healthRatioRequirement;
+} LvlFrogDrop;
+_Static_assert(sizeof(LvlFrogDrop) == 12, "LvlFrogDrop layout");
+
+typedef struct {
+	int32_t  index;
+} LvlIndex;
+_Static_assert(sizeof(LvlIndex) == 4, "LvlIndex layout");
+
+typedef struct {
+	int32_t  v;
+} LvlInt;
+_Static_assert(sizeof(LvlInt) == 4, "LvlInt layout");
+
+typedef struct {
+	float    v;
+} LvlFloat;
+_Static_assert(sizeof(LvlFloat) == 4, "LvlFloat layout");
+
+typedef struct {
+	char     animSet[96];
+	float    portalReach[2];
+	float    spawnHeightOffset;
+	char     openedSound[32];
+	int32_t  isSpawnPortal;
+	int32_t  faceRightOnStart;
+} LvlSurvivalPortal;
+_Static_assert(sizeof(LvlSurvivalPortal) == 148, "LvlSurvivalPortal layout");
+
+typedef struct {
+	int32_t  camBlock;
+	Rect     zone;
+	int32_t  spawnPointCount;
+	LvlIndex spawnPoints[8];
+	int32_t  spawnPortal;
+	int32_t  portalCount;
+	LvlIndex portals[4];
+	int32_t  backgroundGroupCount;
+	LvlIndex backgroundGroups[8];
+} LvlSurvivalCamBlock;
+_Static_assert(sizeof(LvlSurvivalCamBlock) == 116, "LvlSurvivalCamBlock layout");
+
+typedef struct {
+	char     namePrefix[48];
+	int32_t  waveType;
+	int32_t  camBlock;
+} LvlSurvivalWave;
+_Static_assert(sizeof(LvlSurvivalWave) == 56, "LvlSurvivalWave layout");
+
+// SurvivalPowerLevelStats: at that crystal total, its unlock (SurvivalPowerLevelUnlockType: 1 ExtraNP, 2 ExtraHP,
+// 3 ExtraLife, 4 DimensionSkip, 5 PaletteUnlock) and amount
+enum { SURVIVAL_UNLOCK_NONE, SURVIVAL_UNLOCK_EXTRA_NP, SURVIVAL_UNLOCK_EXTRA_HP, SURVIVAL_UNLOCK_EXTRA_LIFE,
+       SURVIVAL_UNLOCK_DIMENSION_SKIP, SURVIVAL_UNLOCK_PALETTE };
+typedef struct {
+	int32_t  type, amount, crystalRequirement;
+} LvlSurvivalPowerLevel;
+_Static_assert(sizeof(LvlSurvivalPowerLevel) == 12, "LvlSurvivalPowerLevel layout");
+
+// PlayerMutationInfo (survival's boss transformations: Rocksteady, Bebop, Shredder)
+typedef struct {
+	char     internalName[16];
+	int32_t  maxHP;
+	float    walkSpeed;
+	float    walkAcceleration;
+	int32_t  runStartSpeedUsed;
+	float    runStartSpeed;
+	float    runSpeed;
+	float    runAcceleration;
+	int32_t  sprintCanHover;
+	float    sprintHoverOffset[3];
+	float    sprintHoverIntensity;
+	float    sprintHoverSpeed;
+	float    sprintMinimumDuration;
+	float    sprintMaximumDuration;
+	char     animSet[96];
+	char     idleAnim[32];
+	char     walkAnim[32];
+	char     sprintAnim[32];
+	char     hitWallAnim[32];
+	char     hitWallRecoveryAnim[32];
+	char     jumpAnim[32];
+	char     fallAnim[32];
+	char     landAnim[32];
+	char     hurtAnim[32];
+	char     knockdownAscendingAnim[32];
+	char     knockdownDescendingAnim[32];
+	char     downAnim[32];
+	char     getUpAnim[32];
+	char     heavySwingChargingAnim[32];
+	char     heavySwingAttackTimeoutAnim[32];
+	char     specialCounterChargingAnim[32];
+	char     specialCounterChargeTimeoutAnim[32];
+	char     celebrationAnim[32];
+	char     diveBounceAnim[32];
+	float    heavySwingChargeFXOffset[3];
+	float    heavySwingChargeSparkFXOffset[3];
+	int32_t  celebrationReturnToIdle;
+	float    playerSpawnIDOffset[2];
+	int32_t  standardAttack;
+	int32_t  standardMovingAttack;
+	int32_t  standardAirAttack;
+	int32_t  standardAttackFinisher;
+	int32_t  standardMovingAttackFinisher;
+	int32_t  sprintAttack;
+	int32_t  heavySwingAttack;
+	int32_t  heavySwingAttackCharged;
+	int32_t  specialAttack;
+	int32_t  diveAttack;
+	float    standardAttackFinisherVOChance;
+	float    heavySwingChargingDuration;
+	float    heavySwingTimeoutTimeLimit;
+	float    heavySwingLungeSpeed;
+	float    heavySwingLungeDeceleration;
+	int32_t  heavySwingLungeEnabled;
+	int32_t  specialIsCounter;
+	float    specialAttackDurationOverride;
+	float    specialCounterTimeoutTimeLimit;
+	float    specialAttackRechargeSpeed;
+	float    height;
+	float    diveKickBounceImpulse;
+	float    diveKickBounceAccel;
+	float    diveKickMinDuration;
+	int32_t  diveKickNoDive;
+	int32_t  diveKickNoBounce;
+	char     activateTrap[48];
+	char     levelIntroSound[48];
+	char     comboFinisherSound[48];
+	char     spawnSound[48];
+	char     tauntSound[48];
+	char     fallInManholeSound[48];
+	char     revivingSound[48];
+	char     ninjaPowerDepletedSound[48];
+	char     kOSound[48];
+	char     victorySound[48];
+	char     knockDown[48];
+	char     pizzaPickupSound[48];
+	char     ninjaPowerPizzaPickupSound[48];
+	char     superPizzaPickupSound[48];
+	char     sushiPickupSound[48];
+} LvlMutation;
+_Static_assert(sizeof(LvlMutation) == 1640, "LvlMutation layout");
+
+typedef struct {
+	char     name[16];
+	int32_t  dimensionNumber;
+	float    levelsAvailable[2];
+	int32_t  canImportCommonWaves;
+	int32_t  hasFinalBoss;
+	int32_t  foregroundVisibleBeforeIntro;
+	char     nextDimension[16];
+	char     music[48];
+	char     musicIntro[48];
+	char     musicAlt[48];
+	char     musicAltIntro[48];
+} LvlSurvivalDimension;
+_Static_assert(sizeof(LvlSurvivalDimension) == 248, "LvlSurvivalDimension layout");
+
+typedef struct {
+	int32_t  dimension;
+	int32_t  dimensionCount;
+	LvlSurvivalDimension dimensions[8];
+	int32_t  introCutscenePlayer;
+	int32_t  introGroup;
+	int32_t  camBlockCount;
+	LvlSurvivalCamBlock camBlocks[72];
+	int32_t  waveCount;
+	LvlSurvivalWave waves[64];
+	int32_t  dimensionSkipLevelMax;
+	int32_t  startingLifeCount;
+	float    bossBattleStartingChance;
+	float    bossBattleCumulativeChance;
+	float    infiniteNinjaPowerDuration;
+	float    whirlwindDuration;
+	float    portalMaxDuration;
+	int32_t  waveCountLock;
+	LvlFloat rank1Weights[12];
+	LvlFloat rank2Weights[12];
+	LvlFloat rank3Weights[12];
+	int32_t  rank1WeightCount;
+	int32_t  rank2WeightCount;
+	int32_t  rank3WeightCount;
+	int32_t  partyPizzaArenaCooldown;
+	int32_t  partyPizzaArenaForceDropThreshold;
+	int32_t  perksArenaCooldown;
+	float    vampireHPLossPerSec;
+	int32_t  vampireHPGainPerKill;
+	LvlInt perkDurations[8];
+	float    bruteEnemyDamageMulti;
+	float    brutePlayerDamageMulti;
+	float    allInEnemyDamageMulti;
+	int32_t  startingCrystalsRequired;
+	int32_t  incrementCrystalsRequired;
+	int32_t  crystalShardsSmall;
+	int32_t  crystalShardsMedium;
+	int32_t  crystalShardsLarge;
+	int32_t  crystalShardsKidsMode;
+	int32_t  travelDeeperScore;
+	float    chefPickupSpawnDistance;
+	int32_t  chefComboPointsStep;
+	float    rushSpeedMultiplierMax;
+	float    rushComboPointsFactor;
+	int32_t  healthierHPGain;
+	LvlFloat rewardWeights[17];
+	LvlFloat modifierChance[8];
+	int32_t  modifierChanceCount;
+	float    modifierChanceAddBeyond;
+	float    modifierChanceMax;
+	LvlFloat crystalShardDropChance[3];
+	float    lowGravityAcceleration;
+	float    lowGravityMaxSpeed;
+	float    lowGravityJumpAcceleration;
+	float    lowGravityDiveKick;
+	float    lowGravitySuperDiveKick;
+	float    lowGravityFlyingGuillotine;
+	float    lowGravityRisingKick;
+	float    bouncingEnemiesPushbackFactor;
+	float    missileAttackInitialCooldown;
+	float    missileAttackCooldown;
+	Range    missileAttackCount;
+	float    missileAttackSpawnDelay;
+	float    strongWindSpeed;
+	float    strongWindAcceleration;
+	float    strongWindInitialCooldown;
+	float    strongWindIntroDuration;
+	float    strongWindCooldown;
+	float    strongWindDuration;
+	float    arenaPendingDuration;
+	float    newDimensionWaitDuration;
+	float    newDimensionDisplayDuration;
+	float    spawnPortalOpenDuration;
+	float    rewardPortalSuckInIntensity;
+	float    rewardPortalSuckInDuration;
+	int32_t  rewardPortalMoveEaseDirection;
+	int32_t  rewardPortalMoveEaseType;
+	float    rewardPortalMoveDuration;
+	float    hudSpawnCrystalShardInitialSpeed;
+	float    hudSpawnCrystalShardDelay;
+	float    hudSpawnCrystalShardSpeedIncrease;
+	float    hudSpawnCrystalShardOrientationFactor;
+	float    hudCrystalSpinSpeed;
+	float    hudCrystalSpinSpeedIncrease;
+	float    hudCrystalSpinCircleShrinkSpeed;
+	float    hudCrystalSpinCenterShiftFactor;
+	char     perkSound[32];
+	float    pendingCelebrationDuration;
+	float    gameOverCollapseShake[2];
+	float    preArenaDuration;
+	float    backgroundFadeInDuration;
+	float    bossDeathShakeDuration;
+	float    bossPostDeathWaitDuration;
+	int32_t  rewardBossTransformationPortalTier;
+	float    foregroundFadeDelayAfterNormalIntro;
+	float    foregroundFadeDelayAfterMutationIntro;
+	float    koSurvivalGameOver;
+	int32_t  chefPickupPool;
+	int32_t  crystalShardPickupPool;
+	int32_t  strongWindsFXPool;
+	int32_t  strongWindsIntroFXPool;
+	int32_t  lightmoteTrailPool;
+	int32_t  crystalSpinTrailPool;  // (MainHUD's FX\SurvivalCrystalSpinTrail: the crystal spin's trail)
+	int32_t  missileAttack;
+	float    hudShardsIcon[2];
+	float    hudCountDefaultSize;
+	float    hudLeftSideInitialX;
+	int32_t  hudIconInLeftSide;
+	float    hudCharWidths[11];   // ('0'..'9', '/': a counter "<count>/<max>" is its characters' widths less one per gap)
+	LvlMutation mutations[3];
+	int32_t  mutationCount;
+	int32_t  mutationMorphFXPool;
+	int32_t  rocksteadyMutationBlastSpreadCount;
+	int32_t  rocksteadyMutationBlastSpreadAngle;
+	int32_t  rocksteadyMutationSpecialGrenadeCount;
+	float    reviveMutatedInstigatorHUDOffset[2];
+	char     bebopMutationBlastFXSet[96];
+	// SurvivalPowerLevelList (Content/Survival/SurvivalPowerLevels): what a hero's crystal total unlocks
+	int32_t  powerLevelCount;
+	LvlSurvivalPowerLevel powerLevels[12];
+	// MainHUD's SurvivalPortalCollapseHole and ...Overlay (the game over's collapse: done once both have finished)
+	char     collapseAnimSet[96];
+	char     collapseHoleAnim[32], collapseOverlayAnim[32];
+} LvlSurvival;
+_Static_assert(sizeof(LvlSurvival) == 20032, "LvlSurvival layout");
+
+typedef struct {
+	char     animSet[96];
+	int32_t  faceRightOnStart;
+	char     renderPriority[32];
+	int32_t  startOpen;
+	char     openAnim[32];
+	char     openingAnim[32];
+	char     closingAnim[32];
+	char     closedAnim[32];
+	Range    waitDuration;
+	float    moveStartSpeed;
+	float    moveMaxSpeed;
+	float    moveAcceleration;
+	int32_t  throwHeightOffset;
+	float    throwAcceleration[3];
+	float    throwSpeed[3];
+	float    throwMaxSpeed[3];
+	char     idleAnim[32];
+	char     preThrowAnim[32];
+	char     throwAnim[32];
+	char     postThrowAnim[32];
+	int32_t  dropCount;
+	LvlFrogDrop drops[8];
+	float    reach;
+	float    scalingStartReach;
+	float    dieReach;
+	float    portalSuckOffset[3];
+	float    suckMinScale;
+	float    suckInSpeed;
+	int32_t  size;
+	float    speed;
+	float    spacing;
+	int32_t  moveRight;
+	float    spawnChance;
+	Range    dropDelay;
+	int32_t  activeSpawnAmountMax;
+	int32_t  spawnAmountMax;
+	int32_t  addMousersToCurrentWave;
+	int32_t  blockWaveCompletion;
+	float    mouserSpawnOffset[2];
+	int32_t  mouserPool;
+	char     mouserSpawnRenderPriority[32];
+	char     gearLeftAnimation[32];
+	char     gearRightAnimation[32];
+	char     conveyorAnimation[32];
+	char     hookAnimation[32];
+	float    hookPositionTopY;
+	float    hookPositionBottomY;
+	float    hookDistanceIntoGearSprite;
+} LvlExotic;
+_Static_assert(sizeof(LvlExotic) == 812, "LvlExotic layout");
+
+typedef struct {
+	float    timeLimit;
+	int32_t  startWithAutoScroll;
+	int32_t  shouldFinishWhenStopped;
+	int32_t  definitionCount;
+	int32_t  project0;
+	int32_t  project1;
+	int32_t  project2;
+	int32_t  project3;
+} LvlParticleFX;
+_Static_assert(sizeof(LvlParticleFX) == 32, "LvlParticleFX layout");
+
+typedef struct {
+	int32_t  firstEmitterInstance;
+	int32_t  emitterInstanceCount;
+	int32_t  firstEmitterPattern;
+	int32_t  emitterPatternCount;
+	int32_t  firstParticlePattern;
+	int32_t  particlePatternCount;
+} LvlParticleProject;
+_Static_assert(sizeof(LvlParticleProject) == 24, "LvlParticleProject layout");
+
+typedef struct {
+	int32_t  patternId;
+	int32_t  stopped;
+	float    offset[3];
+	int32_t  attachToSystem;
+	float    emitterInstanceDelay;
+	int32_t  clusterId;
+} LvlEmitterInstance;
+_Static_assert(sizeof(LvlEmitterInstance) == 32, "LvlEmitterInstance layout");
+
+typedef struct {
+	int32_t  stopped;
+	float    emitterClassDelay;
+	int32_t  looping;
+	int32_t  firstParticleInstance;
+	int32_t  particleInstanceCount;
+} LvlEmitterPattern;
+_Static_assert(sizeof(LvlEmitterPattern) == 20, "LvlEmitterPattern layout");
+
+typedef struct {
+	int32_t  patternId;
+	int32_t  disabled;
+	int32_t  hidden;
+	float    particleInstanceDelay;
+	float    offset[3];
+	float    offsetStep[3];
+	int32_t  attachToSystem;
+	int32_t  attachSpawnPointToSystem;
+	int32_t  spawnShape;
+	float    spawnRangeMax[3];
+	float    spawnRangeMin[3];
+	float    spawnScatter[3];
+	float    spawnIntervalMin;
+	float    spawnIntervalMax;
+	float    spawnChance;
+	int32_t  spawnMaxLoops;
+	int32_t  spawnExtraParticlesPerEmit;
+	int32_t  timeLimitOverrideEnabled;
+	float    timeLimitOverrideMin;
+	float    timeLimitOverrideMax;
+	AnglePair angle;
+	AnglePair angleSpreadMin;
+	AnglePair angleSpreadMax;
+	AnglePair angleScatter;
+	AnglePair angleSpreadPerExtraParticle;
+	float    speedRatioMin;
+	float    speedRatioMax;
+	float    targetOffset[3];
+	int32_t  targetEnabled;
+	char     priority[32];
+	float    rotationAngle;
+	float    rotationDelayMin;
+	float    rotationDelayMax;
+	int32_t  rotationClockwise;
+	int32_t  horizontalFlipped;
+	int32_t  verticalFlipped;
+	int32_t  bounceEnabled;
+	int32_t  bounceLimitMin;
+	int32_t  bounceLimitMax;
+	float    bounceSurfaceSpeedRatioMin;
+	float    bounceSurfaceSpeedRatioMax;
+	float    bouncePerpendicularSpeedRatioMin;
+	float    bouncePerpendicularSpeedRatioMax;
+} LvlParticleInstance;
+_Static_assert(sizeof(LvlParticleInstance) == 268, "LvlParticleInstance layout");
+
+typedef struct {
+	int32_t  disabled;
+	int32_t  hidden;
+	char     animSet[96];
+	int32_t  audioMessageEnabled;
+	char     startAnimation[32];
+	int32_t  startAnimationEnabled;
+	char     idleAnimation[32];
+	int32_t  idleAnimationLoopCount;
+	char     endAnimation[32];
+	int32_t  endAnimationEnabled;
+	float    rotationSpeed;
+	int32_t  rotationSnap90;
+	int32_t  blinkNearDeath;
+	float    startSpeed[3];
+	AnglePair startAngularSpeed;
+	float    startAccel[3];
+	AnglePair startAngularAccel;
+	float    startAccelDelay;
+	int32_t  enableMidSpeedAdjust;
+	float    midSpeed[3];
+	float    midAccel[3];
+	AnglePair midAngularAccel;
+	float    midAccelDelay;
+	AnglePair midAngularSpeed;
+	float    endSpeed[3];
+	AnglePair endAngularSpeed;
+	float    gravityAccel[3];
+	float    gravityStartSpeedMin[3];
+	float    gravityStartSpeedMax[3];
+	float    gravityEndSpeed[3];
+	int32_t  disappearAtEndSpeed;
+	float    timeLimitMin;
+	float    timeLimitMax;
+	int32_t  spawnEmitterOnDeathClusterId;
+} LvlParticlePattern;
+_Static_assert(sizeof(LvlParticlePattern) == 404, "LvlParticlePattern layout");
+
+typedef struct {
+	int32_t  group;
+	int32_t  enemyThresholdToNextWave;
+	float    delayToNextWave;
+	int32_t  startActive;
+	int32_t  availableDifficulty;
+} LvlWave;
+_Static_assert(sizeof(LvlWave) == 20, "LvlWave layout");
+
+typedef struct {
+	char     key[64];
+	int32_t  firstObject;
+	int32_t  count;
+	int32_t  sceneObject;
+	int32_t  sceneRoom;
+} LvlPool;
+_Static_assert(sizeof(LvlPool) == 80, "LvlPool layout");
+
+typedef struct {
+	int32_t  pool;
+	int32_t  addSpawneeToWave;
+	int32_t  spawnHorizontalFlipped;
+	int32_t  spawnStrategy;
+	float    jumpToPositionAngleHorizontal;
+	float    jumpToPositionAngleVertical;
+	char     spawnAnim[48];
+	char     currentAnimation[48];
+	char     animSet[96];
+	int32_t  startVisible;
+	int32_t  horizontalFlip;
+	int32_t  shaderPaletteIndex;
+	char     renderPriority[32];
+	char     equipAnimSet[96];
+	char     currentEquipmentAnimation[48];
+	char     spawnEquipmentAnimation[48];
+	int32_t  shadowEnabled;
+	Rect     shadowDetectionZone;
+	float    shadowFloorHeightOverride;
+} LvlSpawner;
+_Static_assert(sizeof(LvlSpawner) == 476, "LvlSpawner layout");
+
+typedef struct {
+	char     hitWallSound[48];
+	char     hitTargetSound[48];
+	char     deathSound[48];
+	char     postDeathSound[48];
+	int32_t  projClass;
+	float    maxDistance;
+	int32_t  autoScrollType;
+	int32_t  trailProject;
+	int32_t  isThrowable;
+	char     animSet[96];
+	Rect     collisionBox;
+	Range    vulnerabilityBoxDepth;
+	int32_t  faceRightOnStart;
+	char     activeAnimation[32];
+	char     activeVerticalUpAnimation[32];
+	char     activeVerticalDownAnimation[32];
+	int32_t  activeVerticalDownAnimationVerticalFlip;
+	char     activeDiagonalUpAnimation[32];
+	char     activeDiagonalDownAnimation[32];
+	int32_t  activeDiagonalDownAnimationVerticalFlip;
+	int32_t  activeAnimationReverseOnFlip;
+	char     preActiveAnimation[32];
+	char     preActiveVerticalUpAnimation[32];
+	char     preActiveVerticalDownAnimation[32];
+	int32_t  preActiveVerticalDownAnimationVerticalFlip;
+	char     preActiveDiagonalUpAnimation[32];
+	char     preActiveDiagonalDownAnimation[32];
+	int32_t  preActiveDiagonalDownAnimationVerticalFlip;
+	int32_t  preActiveAnimationReverseOnFlip;
+	int32_t  isStrictly2D;
+	int32_t  changeAnimDynamically;
+	int32_t  canFlipHorizontal;
+	int32_t  canFlipVertical;
+	char     deathAnimation[32];
+	char     deathGroundAnimation[32];
+	char     postDeathAnimation[32];
+	float    deathAnimationDuration;
+	int32_t  blinkOnDeath;
+	int32_t  stopAnimationForBlinkOnDeath;
+	int32_t  waitForAnimationFinishForBlinkOnDeath;
+	float    timeLimit;
+	float    armingDelay;
+	int32_t  dieOnTimeLimit;
+	int32_t  dieOnHitTarget;
+	int32_t  dieOnOutsideScene;
+	int32_t  deflectable;
+	int32_t  dieOnDeflect;
+	int32_t  canCollideWithTiles;
+	int32_t  canHitWallOnX;
+	int32_t  canHitWallOnY;
+	int32_t  canHitWallOnZ;
+	int32_t  canBeAboveScreenWhileDropping;
+	int32_t  nullifyDamageOnDeath;
+	int32_t  activateDamageOnDeath;
+	int32_t  activateDamageOnPostDeath;
+	int32_t  customAttackTarget;
+	Range    bounceCount;
+	float    minimumOffScreenTimeBeforeDestroying;
+	int32_t  hasDeathFX;
+	int32_t  hasPostDeathFX;
+	char     deathParticleFXPath[32];
+	char     postDeathParticleFXPath[32];
+	float    mhTimeBeforeTargeting;
+	float    mhTimeBeforeFalling;
+	float    mhKnockbackSpeed;
+	int32_t  mhGroundDudPool;
+	int32_t  mhIsDud;
+	char     idleAnimation[32];
+	int32_t  visibleWhenWaiting;
+	int32_t  triggeredAttack;
+	int32_t  canCameraShakeOnImpact;
+	int32_t  breakOnDrop;
+	float    classActivationDelay;
+	float    extraActivationDelay;
+	float    gravityFactor;
+	char     warningAnimation[32];
+	int32_t  showWarningMarker;
+	int32_t  attackTargets;
+	int32_t  blockWaveCompletion;
+	int32_t  hasShadow;
+	char     shadowOverrideAnimation[32];
+} LvlProjectile;
+_Static_assert(sizeof(LvlProjectile) == 1116, "LvlProjectile layout");
+
+typedef struct {
+	char     preDeathSound[48];
+	char     animSet[96];
+	char     idleAnim[32];
+	char     preDeathAnimation[32];
+	char     deathAnimation[32];
+	char     postDeathAnimation[32];
+	float    preDeathAnimationDuration;
+	float    deathAnimationDuration;
+	float    postDeathAnimationDuration;
+	int32_t  useGravity;
+	int32_t  canOnlyBreakOnGround;
+	int32_t  isPlayfield;
+	int32_t  disableRepulseOnX;
+	int32_t  disableRepulseOnY;
+	int32_t  faceHitOnDeath;
+	int32_t  attackOnDeath;
+	int32_t  attackOnDeathShoot;
+	int32_t  attackOnDeath2;
+	int32_t  attackTargets;
+	float    attackRadius;
+	float    attackRadiusPlayer;
+	float    attackRadiusOffset[3];
+	int32_t  attackEvent;
+	int32_t  attackEvent2;
+	int32_t  pickupSpawnEvent;
+	int32_t  despawnEvent;
+	int32_t  blinkDuringDeath;
+	int32_t  postDeathResetToIdle;
+	Impulse  deathHorizontalImpulse;
+	float    deathVerticalSpeed;
+	int32_t  bumpEnabled;
+	int32_t  blockWaveCompletion;
+	char     bumpAnimation[32];
+	Rect     bumpZone;
+	Range    bumpBounceCount;
+	Range    bumpBounceAngleRandomness;
+	float    bumpBounceVerticalReboundMinSpeedX;
+	float    bumpLaunchImpulseXY;
+	float    bumpLaunchImpulseZ;
+	float    bumpBounceDecelXY;
+	float    bumpBounceVerticalReboundMultiplierXY;
+	Range    bumpBounceVerticalReboundZ;
+	float    bumpBounceVerticalReboundExtraFactor;
+	float    bumpDisappearDuration;
+	Range    bumpBlinkAwayDelay;
+	float    manualAnimationOffset[3];
+	int32_t  faceRightOnStart;
+	int32_t  pickupToDrop;
+	int32_t  hasPickupPath;
+	int32_t  deathTrigger;
+	int32_t  snapRewardToLocation;
+	float    snapRewardOffset[3];
+	int32_t  isBalloon;
+	int32_t  balloonIndex;
+	int32_t  isGroundDud;
+	char     dudSpawnAnim[32];
+	float    dudTimeToDetonate;
+	int32_t  isShredderClone;
+	char     cloneShootAnim[32];
+	int32_t  cloneProjectileAttack;
+	char     dudDeflectFXPath[48];
+	int32_t  dudDeflectAttack;
+	int32_t  isTurret;
+	char     turretPreAttackAnim[32];
+	char     turretPostAttackAnim[32];
+	int32_t  turretAttack;
+	float    turretAttackDelay;
+	float    turretAttackInitialDelay;
+	char     turretAttackFXPath[48];
+	float    turretAttackFXDuration;
+	int32_t  isMovingTurret;
+	float    movementSpeed;
+	float    movementAcceleration;
+	int32_t  movementLeft;
+	int32_t  movementInitialUp;
+	Range    movementBoundsY;
+	int32_t  deactivationEvent;
+	int32_t  deactivateCount;
+	LvlIndex deactivateTargets[4];
+	char     deathSound[48];
+	char     landingSound[48];
+	int32_t  hasShadow;
+	int32_t  removeShadowEvent;
+	int32_t  shadowType;
+} LvlBreakableFields;
+_Static_assert(sizeof(LvlBreakableFields) == 972, "LvlBreakableFields layout");
+
+typedef struct {
+	LvlCharClass       cls;
+	LvlBreakableFields b;
+} LvlBreakable;
+
+enum { CHALLENGE_DEFEAT_ENEMIES, CHALLENGE_DEFEAT_ENEMIES_USING_ATTACK, CHALLENGE_PERFORM_ACTIONS, CHALLENGE_LEVEL_UNHARMED, CHALLENGE_LEVEL_NO_SPECIAL, CHALLENGE_LEVEL_NO_FALLING_IN_PIT, CHALLENGE_TOSS_ENEMIES_IN_PIT, CHALLENGE_PLAYER_GRABBED, CHALLENGE_HURT_FROM, CHALLENGE_TOSS_BREAK, CHALLENGE_COUNT, CHALLENGE_INVALID };
+
+enum { POWER_LEVEL_NONE, POWER_LEVEL_EXTRA_N_P, POWER_LEVEL_EXTRA_H_P, POWER_LEVEL_EXTRA_LIFE, POWER_LEVEL_CHARACTER_UNLOCK };
+
+enum { POWER_BONUS_NONE, POWER_BONUS_SPECIAL_ATTACK_AIR, POWER_BONUS_SPECIAL_ATTACK_DODGE, POWER_BONUS_RADICAL_MODE };
+
+enum { STRAT_NONE, STRAT_WAIT, STRAT_FALL, STRAT_FALL_IN_PLACE, STRAT_FALL_IN_PLACE_BLIMP, STRAT_KNOCKDOWN_IN_PLACE, STRAT_RUN_IN, STRAT_RUN_IN_JUMP_KICK, STRAT_GROUND_POUND, STRAT_KATANA_DOWN_STAB, STRAT_MOUSER_HOOKED, STRAT_RUN_IN_DYNAMITE, STRAT_RUN_IN_CHARGE, STRAT_JUMP, STRAT_RUN_IN_ATTACK, STRAT_RUN_IN_SHOOT, STRAT_RUN_IN_WAIT, STRAT_WAIT_AND_WALK_IN_DOWNWARDS, STRAT_JUMP_TO_POSITION, STRAT_JUMP_TO_POSITION_AND_ATTACK, STRAT_JUMP_THROUGH_TO_POSITION, STRAT_WAIT_AND_ATTACK, STRAT_WAIT_AND_WALK_IN_DOWNWARDS_AND_ATTACK, STRAT_RUN_IN_UPWARD, STRAT_RUN_IN_BLOCK_AND_WAIT, STRAT_APPEAR, STRAT_MOUSER_HOP_IN, STRAT_KUNAI_JUMP_THROW, STRAT_KUNAI_JUMP_TO_POSITION_THROW, STRAT_BILLBOARD, STRAT_KITE_IN, STRAT_STONE_WARRIOR_JUMP_FROM_PIT, STRAT_SPAWN_ANIM_WITH_COORDINATOR, STRAT_CHARGE_IMMEDIATE_FROM_SPAWN };
+
+enum { SPAWN_SHAPE_SPHERE, SPAWN_SHAPE_RECTANGLE };
+
+enum { TRIG_CAMERA_VIEW, TRIG_PLAYED_ANIMATION_IN_VIEW, TRIG_CAM_BLOCK_TRIGGER, TRIG_CUSTOM };
+
+enum { BEHAVIOR_NONE, BEHAVIOR_RETREAT, BEHAVIOR_JUMPER };
+
+enum { TRIGGERED_AT_THIRD, TRIGGERED_AT_MID, TRIGGERED_AT_IGNORE_WAYPOINTS };
+
+enum { LVL_ATTACK_CLASS_ATTACK_STATS, LVL_ATTACK_CLASS_MELEE_ATTACK_STATS, LVL_ATTACK_CLASS_ENEMY_ATTACK_STATS, LVL_ATTACK_CLASS_PLAYER_ATTACK_STATS, LVL_ATTACK_CLASS_PROJECTILE_ATTACK_STATS };
+
+enum { VEHICLE_NONE, VEHICLE_CHEAPSKATE_FOOT, VEHICLE_CHEAPSKATE_PLAYER, VEHICLE_HOVER_CHEAPSKATE_FOOT, VEHICLE_HOVER_CHEAPSKATE_PLAYER };
+
+enum { AUTOSCROLL_TYPE_NONE, AUTOSCROLL_TYPE_AIR_HAZARD, AUTOSCROLL_TYPE_GROUND_HAZARD };
+
+enum { ROOM_EXIT_WALK, ROOM_EXIT_RUN, ROOM_EXIT_JUMP };
+
+enum { TRANSITION_AXIS_HORIZONTAL, TRANSITION_AXIS_VERTICAL };
+
+enum { SURVIVAL_WAVE_MODERATE_BATTLE, SURVIVAL_WAVE_HARD_BATTLE, SURVIVAL_WAVE_BOSS_BATTLE, SURVIVAL_WAVE_FINAL_BOSS_BATTLE };
+
+enum { ENEMY_FOOT_SOLDIER, ENEMY_FOOT_SHORT_MELEE, ENEMY_FOOT_KATANA, ENEMY_FOOT_THROWER, ENEMY_FOOT_BLOCKING, ENEMY_BEBOP, ENEMY_FOOT_AXE, ENEMY_FOOT_BOOMERANG, ENEMY_ROADKILL_RODNEY, ENEMY_FOOT_MOTORCYCLE, ENEMY_FOOT_MOTORCYCLE_RIDER, ENEMY_ROCKSTEADY, ENEMY_BUZZER_LASER, ENEMY_BUZZER_DYNAMITE, ENEMY_TENDERIZER, ENEMY_FOOT_JETPACK, ENEMY_FOOT_BOW, ENEMY_FOOT_WHIP, ENEMY_ROADKILL_RODNEY_TURBO, ENEMY_DIRTBAG, ENEMY_GROUNDCHUCK, ENEMY_FOOT_KUNAI, ENEMY_MOUSER, ENEMY_MOTHER_MOUSER, ENEMY_RAT, ENEMY_RAT_KING, ENEMY_FOOT_BALL_AND_CHAIN, ENEMY_KNUCKLEHEAD, ENEMY_TOKKA, ENEMY_RAHZAR, ENEMY_TEMPESTRA, ENEMY_FOOT_SPEAR, ENEMY_FOOT_LIEUTENANT, ENEMY_FOOT_BLIMP, ENEMY_WINGNUT, ENEMY_FOOT_GUANDAO, ENEMY_FOOT_ARBALEST, ENEMY_FOOT_ELITE, ENEMY_LEATHERHEAD, ENEMY_MOUSER_MODEL3, ENEMY_METALHEAD, ENEMY_TRICERATON, ENEMY_TRICERATON_ENFORCER, ENEMY_ZORAX, ENEMY_SERVIBOT, ENEMY_BAXTER, ENEMY_FOOT_DYNAMITE, ENEMY_STONE_WARRIOR, ENEMY_STONE_WARRIOR_GRENADIER, ENEMY_GENERAL_TRAAG, ENEMY_CHROME_DOME, ENEMY_PIZZA_MONSTER, ENEMY_SLASH, ENEMY_KRANG, ENEMY_KRANG_TORSO, ENEMY_SHREDDER, ENEMY_STATUE_OF_TYRANNY, ENEMY_SUPER_SHREDDER, ENEMY_FOOT_BATON, ENEMY_FOOT_TORCH, ENEMY_FOOT_HAMMER, ENEMY_ROADKILL_RODNEY_SURVIVAL, ENEMY_PARADOX_SHREDDER };
+
+enum { CURVE_SMOOTH, CURVE_STEP };
+
+enum { CURVE_LOOP_CONSTANT, CURVE_LOOP_CYCLE, CURVE_LOOP_CYCLE_OFFSET, CURVE_LOOP_OSCILLATE, CURVE_LOOP_LINEAR };
+
+enum { UTURN_NONE, UTURN_UPWARD, UTURN_DOWNWARD };
+
+enum { PICKUP_PIZZA, PICKUP_PARTY_PIZZA, PICKUP_SCORE_PICKUP, PICKUP_CAMEO_PICKUP, PICKUP_SIDE_MISSION_COLLECTIBLE, PICKUP_STATUS_EFFECT_PIZZA, PICKUP_BOX_PICKUP, PICKUP_PICKUP, PICKUP_FLYING_PIZZA, PICKUP_CRYSTAL_SHARD_PICKUP };
+
+enum { ATTACK_TARGET_PLAYERS_AND_ENEMIES, ATTACK_TARGET_ENEMIES, ATTACK_TARGET_PLAYERS, ATTACK_TARGET_NOT_SET };
+
+enum { BREAKABLE_EVENT_NONE, BREAKABLE_EVENT_PRE_DEATH, BREAKABLE_EVENT_DEATH, BREAKABLE_EVENT_POST_DEATH };
+
+enum { HOWTOPLAY_EVENT_PLAYER_INPUT, HOWTOPLAY_EVENT_PLAYER_MOVEMENT, HOWTOPLAY_EVENT_WAIT, HOWTOPLAY_EVENT_MAGNETIZE_ENEMIES, HOWTOPLAY_EVENT_PLAYER_ATTACK_ALWAYS_HIT_ENABLE };
+
+
+===== SOURCE egr-stage/marvel-paths/tmnx_paths.h BYTE 0 =====
+#pragma once
+/* Art and authored data are read-only. Saved games/settings go to Xbox save storage, not the disc. */
+#ifdef TMNX_XBOX
+#define TMN_DATA_ROOT "D:\\MarvelNative\\"
+#define TMNX_SAVE_ROOT "U:\\"
+#else
+#define TMN_DATA_ROOT "TMN3DS/"
+#define TMNX_SAVE_ROOT "saves/"
+#endif
+
+
+===== SOURCE egr-stage/source/anim.c BYTE 0 =====
+#include "anim.h"
+
+#include <stdio.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "data.h"
+#include "pal.h"
+#include "playlog.h"
+
+// (a set with palette rows draws a sheet through its row's colors up to the sheet's highest index)
+static bool allocSheetTops(AnimSet* set, int n)
+{
+	if (!set->hdr->paletteRows)
+		return true;
+	set->sheetTop = malloc(n);
+	if (set->sheetTop)
+		memset(set->sheetTop, 255, n);
+	return set->sheetTop != NULL;
+}
+
+// (its highest index straight into its place: during a load's decoding beside the reading, it's only worked out as
+// the sheet's decoded, maybe after this returns. A sheet that fails isn't drawn, so its place's 255 then is harmless)
+static bool loadSheet(const AnimSet* set, int i, C3D_Tex* t)
+{
+	return dataLoadTextureTop(animString(set, set->sheetNames[i]), t, set->sheetTop ? &set->sheetTop[i] : NULL);
+}
+
+bool animSetPalette(AnimSet* set, int paletteRow)
+{
+	if (!set->hdr->paletteRows)
+		return true;
+	if (paletteRow < 0 || paletteRow >= set->hdr->paletteRows)
+		return false;
+	set->paletteRow = paletteRow;
+	return true;
+}
+
+bool animLoadWithExtent(AnimSet* set, const char* path, int paletteRow,size_t* acceptedExtent)
+{
+	if(acceptedExtent)*acceptedExtent=0;
+	size_t size;
+	void* blob = dataReadFile(path, &size);
+	if (!blob || !animDataParse(set, blob, size))
+		return false;
+	C3D_Tex* sheets = calloc(set->hdr->sheetCount, sizeof(C3D_Tex));
+	set->sheets = sheets;
+	if (!sheets || !animSetPalette(set, paletteRow) || !allocSheetTops(set, set->hdr->sheetCount))
+		goto fail;
+	for (int i = 0; i < set->hdr->sheetCount; i++)
+		if (!loadSheet(set, i, &sheets[i]))
+			goto fail;
+	if(acceptedExtent)*acceptedExtent=size;
+	return true;
+
+fail:
+	animFree(set);
+	return false;
+}
+
+bool animLoad(AnimSet* set,const char* path,int paletteRow)
+{
+    return animLoadWithExtent(set,path,paletteRow,NULL);
+}
+
+bool animLoadSheetsShared(AnimSet* view, const AnimSet* data, int paletteRow, const AnimSet* owner)
+{
+	if (!owner)
+		return animLoadSheets(view, data, paletteRow);
+	*view = *owner;
+	view->sharesSheets = true;
+	int rows = data->hdr->paletteRows;
+	view->paletteRow = !rows ? paletteRow : paletteRow < 0 ? 0 : paletteRow >= rows ? rows - 1 : paletteRow;
+	return true;
+}
+
+bool animLoadSheets(AnimSet* view, const AnimSet* data, int paletteRow)
+{
+	*view = *data;
+	view->sharesSheets = false;
+	int n = data->hdr->sheetCount ? data->hdr->sheetCount : 1;
+	view->sheets = calloc(n, sizeof(C3D_Tex));
+	view->sheetState = calloc(n, 1);
+	view->sheetUsed = calloc(n, sizeof(uint32_t));
+	view->sheetTop = NULL;
+	if (!view->sheets || !view->sheetState || !view->sheetUsed || !allocSheetTops(view, n)) {
+		animFreeSheets(view);
+		return false;
+	}
+	if (view->hdr->paletteRows) {
+		if (paletteRow >= view->hdr->paletteRows)
+			paletteRow = view->hdr->paletteRows - 1;
+		if (paletteRow < 0)
+			paletteRow = 0;
+	}
+	view->paletteRow = paletteRow;
+	return true;
+}
+
+// The palette sheet `sheet` of `set` is drawn through, in the set's row (NULL: a direct color sheet)
+static const uint8_t* sheetPalette(const AnimSet* set, int sheet)
+{
+	if (!set->palettes || set->sheetGroups[sheet] == TANM_DIRECT)
+		return NULL;
+	int rows = set->hdr->paletteRows, row = 0;
+	if (rows)
+		row = set->paletteRow < 0 ? 0 : set->paletteRow >= rows ? rows - 1 : set->paletteRow;
+	return set->palettes + ((size_t)row * set->hdr->paletteGroups + set->sheetGroups[sheet]) * 1024;
+}
+
+static bool (*gEvict)(void);
+static uint32_t gFrameStamp = 1;
+
+void animSetSheetEvictor(bool (*evict)(void)) { gEvict = evict; }
+void animNextFrame(void) { gFrameStamp++; }
+uint32_t animFrameStamp(void) { return gFrameStamp; }
+
+// Sheets loaded since animResetLateLoads (what the level's preload missed): how many, and the last one's name.
+static int gLateLoads;
+static char gLastLateLoad[96];
+void animResetLateLoads(void)
+{
+	gLateLoads = 0;
+	gLastLateLoad[0] = 0;
+}
+
+void animSetLateLoads(int count, const char* last)
+{
+	gLateLoads = count;
+	snprintf(gLastLateLoad, sizeof(gLastLateLoad), "%s", last ? last : "");
+}
+
+static bool gLateLogging;
+bool animSetLateLogging(bool on)
+{
+	bool was = gLateLogging;
+	gLateLogging = on;
+	return was;
+}
+
+int animLateLoads(const char** last)
+{
+	if (last)
+		*last = gLastLateLoad;
+	return gLateLoads;
+}
+
+// The frame being drawn (the playtest log names a late sheet's animation)
+static const TanmFrameImage* gDrawing;
+
+// The animation of the frame being drawn from `set` ("" if none is)
+static const char* drawingAnim(const AnimSet* set)
+{
+	uint32_t n = set->hdr->frameCount;
+	if (!gDrawing || !n || gDrawing < set->frameImages || gDrawing >= set->frameImages + (size_t)n * set->hdr->variantCount)
+		return "";
+	uint32_t f = (uint32_t)(gDrawing - set->frameImages) % n;
+	for (int a = 0; a < set->hdr->animCount; a++)
+		if (f >= set->anims[a].firstFrame && f < set->anims[a].firstFrame + set->anims[a].frameCount)
+			return animString(set, set->anims[a].name);
+	return "";
+}
+
+// A sheet ready to draw: a view's are loaded the first time they're asked for, making room if needed (NULL if
+// that failed; it's tried again a couple of seconds later).
+static C3D_Tex* sheetTex(const AnimSet* set, int i)
+{
+	C3D_Tex* t = &((C3D_Tex*)set->sheets)[i];
+	if (!set->sheetState)
+		return t;
+	if (set->sheetState[i] == 2 && gFrameStamp - set->sheetUsed[i] > 120)
+		set->sheetState[i] = 0;
+	if (set->sheetState[i] == 0) {
+		bool ok = loadSheet(set, i, t);
+		while (!ok && gEvict && gEvict())
+			ok = loadSheet(set, i, t);
+		set->sheetState[i] = ok ? 1 : 2;
+		if (ok) {
+			gLateLoads++;
+			snprintf(gLastLateLoad, sizeof(gLastLateLoad), "%s row %d", animString(set, set->sheetNames[i]), set->paletteRow);
+			if (gLateLogging) {
+				char line[160];
+				const char* anim = drawingAnim(set);
+				snprintf(line, sizeof(line), "%s%s%s", gLastLateLoad, anim[0] ? " drawing " : "", anim);
+				playlogLateLoad(line);
+			}
+		}
+	}
+	set->sheetUsed[i] = gFrameStamp;
+	return set->sheetState[i] == 1 ? t : NULL;
+}
+
+int animRetryFailedSheets(AnimSet* view)
+{
+	int n = 0;
+	for (int i = 0; view->sheetState && i < view->hdr->sheetCount; i++)
+		if (view->sheetState[i] == 2) {
+			view->sheetState[i] = 0;
+			n += sheetTex(view, i) != NULL;
+		}
+	return n;
+}
+
+bool animLoadAllSheets(AnimSet* view)
+{
+	bool ok = true;
+	for (int i = 0; i < view->hdr->sheetCount; i++)
+		ok &= sheetTex(view, i) != NULL;
+	return ok;
+}
+
+void animLoadAnimSheets(AnimSet* view, int anim)
+{
+	if (anim < 0 || anim >= (int)view->hdr->animCount)
+		return;
+	const TanmAnim* a = &view->anims[anim];
+	for (uint32_t f = a->firstFrame; f < a->firstFrame + a->frameCount; f++) {
+		const TanmFrameImage* fi = &view->frameImages[f];
+		if (fi->pieceFirst == TANM_NONE)
+			continue;
+		for (int i = 0; i < fi->pieceCount; i++)
+			sheetTex(view, view->pieces[fi->pieceFirst + i].sheet);
+	}
+}
+
+/* The product owner has authenticated this exact stable TANM view,
+ * including its real table backing and current actor/set lease.
+ * Select the actual variant; never use frameImage's variant-0 fallback. */
+static bool visitVariantClipSheets(AnimSet* view, const TanmAnim* clip,
+                                  size_t variant_base, unsigned phase)
+{
+    const C3D_Tex* sheets = view->sheets;
+    for (size_t f = 0; f < clip->frameCount; ++f) {
+        const TanmFrameImage* image = &view->frameImages[variant_base + clip->firstFrame + f];
+        if (image->pieceFirst == TANM_NONE) {
+            if (image->pieceCount)
+                return false;
+            continue;
+        }
+        if (image->pieceFirst > view->hdr->pieceCount ||
+            image->pieceCount > view->hdr->pieceCount - image->pieceFirst)
+            return false;
+        for (size_t i = 0; i < image->pieceCount; ++i) {
+            const uint16_t sheet = view->pieces[image->pieceFirst + i].sheet;
+            if (sheet >= view->hdr->sheetCount)
+                return false;
+            if (phase == 1 && !sheetTex(view, sheet))
+                return false;
+            if (phase == 2 &&
+                (!sheets[sheet].data || (view->sheetState && view->sheetState[sheet] != 1)))
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool requiredVariantClip(AnimSet* view, unsigned anim, unsigned variant,
+                                bool load)
+{
+    if (!view || !view->blob || !view->hdr || !view->sheets ||
+        !view->anims || !view->frames || !view->frameImages || !view->pieces ||
+        anim >= view->hdr->animCount || variant >= view->hdr->variantCount ||
+        !view->hdr->frameCount ||
+        view->hdr->variantCount > SIZE_MAX / view->hdr->frameCount)
+        return false;
+    const TanmAnim* clip = &view->anims[anim];
+    if (!clip->frameCount || clip->firstFrame > view->hdr->frameCount ||
+        clip->frameCount > view->hdr->frameCount - clip->firstFrame)
+        return false;
+    const size_t base = (size_t)variant * view->hdr->frameCount;
+    if (!visitVariantClipSheets(view, clip, base, 0))
+        return false;
+    if (load) {
+        const bool requested = visitVariantClipSheets(view, clip, base, 1);
+        dataDecodeFinish(); /* a queued return is not completion */
+        if (!requested)
+            return false;
+    }
+    return visitVariantClipSheets(view, clip, base, 2);
+}
+
+bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant)
+{
+    return requiredVariantClip(view, anim, variant, true);
+}
+
+/* A later preload can evict an earlier clip's sheets. This read-only
+ * completion check must not repair/reload the earlier view. */
+bool animRequiredVariantClipReady(AnimSet* view, unsigned anim, unsigned variant)
+{
+    return requiredVariantClip(view, anim, variant, false);
+}
+
+void animFreeSheets(AnimSet* view)
+{
+	if (view->sharesSheets) {
+		view->sheets = NULL;
+		view->sheetState = NULL;
+		view->sheetUsed = NULL;
+		view->sheetTop = NULL;
+		return;
+	}
+	C3D_Tex* sheets = view->sheets;
+	if (sheets) {
+		for (int i = 0; i < view->hdr->sheetCount; i++)
+			if (sheets[i].data)
+				C3D_TexDelete(&sheets[i]);
+		free(sheets);
+	}
+	free(view->sheetState);
+	free(view->sheetUsed);
+	free(view->sheetTop);
+	view->sheetState = NULL;
+	view->sheetUsed = NULL;
+	view->sheetTop = NULL;
+	view->sheets = NULL;
+}
+
+void animFree(AnimSet* set)
+{
+	C3D_Tex* sheets = set->sheets;
+	if (sheets) {
+		for (int i = 0; i < set->hdr->sheetCount; i++)
+			if (sheets[i].data)
+				C3D_TexDelete(&sheets[i]);
+		free(sheets);
+	}
+	free(set->sheetTop);
+	animDataFree(set);
+}
+
+// The game's Flash tint mode (TintedFlashMode.Flash): each pixel goes toward min(its lightness + the flash color, 1) by
+// the flash's alpha. citro2d's Luma tint computes a pixel's luminance on the GPU (as the stand-in for lightness) and
+// multiplies it by the tint; while a flash is on, its third combiner stage adds the tint instead.
+static bool  gFlash;
+static bool  gFlashLuma;   // citro2d is in its Luma tint mode
+
+void animBeginFlash(u32 color, float blend)
+{
+	(void)color;
+	(void)blend;
+	gFlash = true;
+}
+
+void animEndFlash(void)
+{
+	if (gFlashLuma)
+		C2D_SetTintMode(C2D_TintSolid); // (the next draw flushes the flashed pieces, then sets citro2d's stages again)
+	gFlashLuma = false;
+	gFlash = false;
+}
+
+// The game's Trail tint mode (TintedFlashMode.Trail, IndexedTintedFlashEffect's pixel shader): each pixel's brightest
+// channel M overlaid with the flash color F, each channel 2·M·F up to F = 0.5, else 1 - 2(1 - M)(1 - F), at most 1;
+// then from that dimmed (red and blue x0.2, green x0.02) toward it by the flash's alpha. An index sheet's pixels are its
+// palette's colors: it's drawn in its palette so changed (the last few palettes and colors kept: pal.c knows a
+// palette by its address). A direct color sheet is drawn as the color over its shape.
+static bool    gTrail;
+static uint8_t gTrailColor[4];
+#define TRAIL_PALETTES 8
+static struct {
+	const uint8_t* source;
+	uint8_t        color[4];
+	unsigned       use;
+	uint8_t        palette[256 * 4];
+} gTrailPalettes[TRAIL_PALETTES];
+static unsigned gTrailUse;
+
+void animBeginTrail(const uint8_t color[4])
+{
+	gTrail = true;
+	memcpy(gTrailColor, color, 4);
+}
+
+void animEndTrail(void) { gTrail = false; }
+
+static const uint8_t* trailPalette(const uint8_t* source)
+{
+	int slot = 0;
+	for (int i = 0; i < TRAIL_PALETTES; i++) {
+		if (gTrailPalettes[i].source == source && !memcmp(gTrailPalettes[i].color, gTrailColor, 4)) {
+			gTrailPalettes[i].use = ++gTrailUse;
+			return gTrailPalettes[i].palette;
+		}
+		if (gTrailPalettes[i].use < gTrailPalettes[slot].use)
+			slot = i;
+	}
+	static const float kDim[3] = { 0.2f, 0.02f, 0.2f };
+	float a = (float)gTrailColor[3] / 255.0f;
+	uint8_t* out = gTrailPalettes[slot].palette;
+	palForget(out); // (its colors change where they are)
+	for (int e = 0; e < 256; e++) {
+		const uint8_t* c = source + e * 4;
+		uint8_t* o = out + e * 4;
+		int top = c[0] > c[1] ? c[0] : c[1];
+		float m = (float)(top > c[2] ? top : c[2]) / 255.0f;
+		for (int k = 0; k < 3; k++) {
+			float f = (float)gTrailColor[k] / 255.0f;
+			float v = f <= 0.5f ? 2.0f * m * f : 1.0f - 2.0f * (1.0f - m) * (1.0f - f);
+			v = (v < 1 ? v : 1) * (a + (1 - a) * kDim[k]);
+			o[k] = (uint8_t)(v * 255.0f + 0.5f);
+		}
+		o[3] = c[3];
+	}
+	gTrailPalettes[slot].source = source;
+	memcpy(gTrailPalettes[slot].color, gTrailColor, 4);
+	gTrailPalettes[slot].use = ++gTrailUse;
+	return out;
+}
+
+// A sprite drawn with a color C (RGB c', alpha a: what Renderer.DrawTexture leaves of it) in the TintedFlash shader's
+// Flash mode (flash color F, amount f): the shader takes the texel (the game's textures premultiplied: t c) times c',
+// s = t c c', then lays the flash over that, s + (min(lightness(s) + F, 1) - s) f, lightness (min + max) / 2 of s's
+// channels; its alpha t a; blended ONE, ONE_MINUS_SRC_ALPHA (the Enforcer's shield's red pass, in its damage's flash:
+// matches the game's colors exactly). An index sheet is drawn in a palette of its colors so made (the last few kept).
+static bool    gColorFlash;
+static uint8_t gColorFlashColor[4], gColorFlashFlash[4];
+#define COLOR_FLASH_PALETTES 4
+static struct {
+	const uint8_t* source;
+	uint8_t        color[4], flash[4];
+	unsigned       use;
+	uint8_t        palette[256 * 4];
+} gColorFlashPalettes[COLOR_FLASH_PALETTES];
+static unsigned gColorFlashUse;
+
+void animBeginColorFlash(const uint8_t color[4], const uint8_t flash[4])
+{
+	gColorFlash = true;
+	memcpy(gColorFlashColor, color, 4);
+	memcpy(gColorFlashFlash, flash, 4);
+}
+
+void animEndColorFlash(void) { gColorFlash = false; }
+
+static const uint8_t* colorFlashPalette(const uint8_t* source)
+{
+	int slot = 0;
+	for (int i = 0; i < COLOR_FLASH_PALETTES; i++) {
+		if (gColorFlashPalettes[i].source == source && !memcmp(gColorFlashPalettes[i].color, gColorFlashColor, 4) &&
+		    !memcmp(gColorFlashPalettes[i].flash, gColorFlashFlash, 4)) {
+			gColorFlashPalettes[i].use = ++gColorFlashUse;
+			return gColorFlashPalettes[i].palette;
+		}
+		if (gColorFlashPalettes[i].use < gColorFlashPalettes[slot].use)
+			slot = i;
+	}
+	uint8_t* out = gColorFlashPalettes[slot].palette;
+	palForget(out); // (its colors change where they are)
+	float f = (float)gColorFlashFlash[3] / 255.0f, a = (float)gColorFlashColor[3] / 255.0f;
+	for (int e = 0; e < 256; e++) {
+		const uint8_t* c = source + e * 4;
+		uint8_t* o = out + e * 4;
+		float t = (float)c[3] / 255.0f, s[3];
+		for (int k = 0; k < 3; k++)
+			s[k] = (float)c[k] / 255.0f * t * ((float)gColorFlashColor[k] / 255.0f);
+		float light = (fminf(s[0], fminf(s[1], s[2])) + fmaxf(s[0], fmaxf(s[1], s[2]))) / 2;
+		for (int k = 0; k < 3; k++) {
+			float over = fminf(light + (float)gColorFlashFlash[k] / 255.0f, 1);
+			float v = s[k] * (1 - f) + over * f * t; // (nothing where the texel's clear)
+			o[k] = (uint8_t)(fminf(v, 1) * 255.0f + 0.5f);
+		}
+		o[3] = (uint8_t)(t * a * 255.0f + 0.5f);
+	}
+	gColorFlashPalettes[slot].source = source;
+	memcpy(gColorFlashPalettes[slot].color, gColorFlashColor, 4);
+	memcpy(gColorFlashPalettes[slot].flash, gColorFlashFlash, 4);
+	gColorFlashPalettes[slot].use = ++gColorFlashUse;
+	return out;
+}
+
+// Before a frame's pieces are drawn, and after each piece
+static void flashPre(void)
+{
+	if (gFlash && !gFlashLuma) {
+		C2D_SetTintMode(C2D_TintLuma);
+		gFlashLuma = true;
+	}
+}
+
+static void flashPost(void)
+{
+	if (gFlash)
+		C3D_TexEnvFunc(C3D_GetTexEnv(2), C3D_RGB, GPU_ADD); // (luminance + flash color, saturating at 1)
+}
+
+// How a frame's pieces are placed (one of the draw functions below).
+typedef enum { PLACE_PIXEL, PLACE_SCALED, PLACE_ROTATED, PLACE_SILHOUETTE } PlaceKind;
+
+typedef struct {
+	PlaceKind kind;
+	float     depth;
+	float     x, y;            // the frame's origin (silhouette: its rectangle's top left, floored)
+	bool      flipX, flipY;
+	float     scale;           // PLACE_SCALED
+	float     rotation, c, s;  // PLACE_ROTATED
+	float     kx, ky;          // PLACE_SILHOUETTE: the rectangle's stretch
+	const TanmFrame* frame;    // PLACE_SILHOUETTE
+	bool      clip;            // PLACE_PIXEL: nothing right of clipRight (unflipped frames)
+	float     clipRight;
+	bool      clipRect;        // PLACE_PIXEL: only what's within [clipL, clipR) x [clipT, clipB) (unflipped frames)
+	float     clipL, clipT, clipR, clipB;
+	int       stretchX;        // PLACE_PIXEL, pieces one pixel wide (animDrawFrameStrip): that many columns of it
+} Placement;
+
+// The screen the frames are drawn to (the top screen): pieces wholly outside it are skipped.
+#define CULL_W 400.0f
+#define CULL_H 240.0f
+
+static bool offScreen(float left, float top, float w, float h)
+{
+	return left >= CULL_W || top >= CULL_H || left + w <= 0 || top + h <= 0;
+}
+
+// 1 / v for a power of two (the textures' sizes): built from its exponent, the same value as the division gives,
+// without one (the pieces' four were most of their placing's arithmetic).
+static float invPow2(unsigned v)
+{
+	union {
+		uint32_t i;
+		float    f;
+	} u = { (uint32_t)(127 - __builtin_ctz(v)) << 23 };
+	return u.f;
+}
+
+// (Mirrored vertically with a negative scale, not by swapping top and bottom: citro2d takes a subtexture whose top is
+// below its bottom for one turned a quarter, Tex3DS_SubTextureRotated.)
+static Tex3DS_SubTexture pieceSub(const C3D_Tex* tex, const TanmPiece* pc, bool flipX)
+{
+	float iw = invPow2(tex->width), ih = invPow2(tex->height);
+	float u0 = (float)pc->x * iw, u1 = (float)(pc->x + pc->w) * iw;
+	float v0 = 1.0f - (float)pc->y * ih, v1 = 1.0f - (float)(pc->y + pc->h) * ih;
+	return (Tex3DS_SubTexture){
+		.width = pc->w, .height = pc->h,
+		.left = flipX ? u1 : u0, .right = flipX ? u0 : u1, .top = v0, .bottom = v1,
+	};
+}
+
+// One piece, placed (false if it's off the screen and wasn't drawn).
+static bool drawPlaced(const Placement* p, C3D_Tex* tex, const TanmPiece* pc, const C2D_ImageTint* tint)
+{
+	switch (p->kind) {
+	case PLACE_PIXEL: {
+		// Flipped frames mirror around the origin: the piece's right edge lands at x - offX.
+		float left = floorf(p->flipX ? p->x - pc->offX - pc->w : p->x + pc->offX);
+		float top = floorf(p->flipY ? p->y - pc->offY - pc->h : p->y + pc->offY);
+		if (p->stretchX > 1) { // (its one column n times over: one quad, sampling the middle of its texel column)
+			if (offScreen(left, top, (float)p->stretchX, pc->h))
+				return false;
+			Tex3DS_SubTexture sub = pieceSub(tex, pc, false);
+			float mid = (sub.left + sub.right) * 0.5f, quarter = (sub.right - sub.left) * 0.25f;
+			sub.left = mid - quarter;
+			sub.right = mid + quarter;
+			C2D_Image img = { tex, &sub };
+			C2D_DrawImageAt(img, left, top, p->depth, tint, (float)p->stretchX, 1.0f);
+			return true;
+		}
+		if (offScreen(left, top, pc->w, pc->h))
+			return false;
+		// Mirror horizontally by swapping texture coordinates, vertically with a negative scale from the
+		// piece's bottom: either way it covers exactly [left, left + w) x [top, top + h).
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		if (p->clipRect) { // (the piece's part within the rectangle)
+			float l = fmaxf(left, p->clipL), t = fmaxf(top, p->clipT);
+			float r = fminf(left + pc->w, p->clipR), b = fminf(top + pc->h, p->clipB);
+			if (r <= l || b <= t)
+				return false;
+			TanmPiece part = *pc;
+			part.x = (uint16_t)(pc->x + (int)(l - left));
+			part.y = (uint16_t)(pc->y + (int)(t - top));
+			part.w = (uint16_t)(r - l);
+			part.h = (uint16_t)(b - t);
+			sub = pieceSub(tex, &part, false);
+			C2D_Image img = { tex, &sub };
+			C2D_DrawImageAt(img, l, t, p->depth, tint, 1.0f, 1.0f);
+			return true;
+		}
+		if (p->clip && left + pc->w > p->clipRight) { // (clipped: the piece's left part)
+			int w = (int)(p->clipRight - left);
+			if (w <= 0)
+				return false;
+			TanmPiece part = *pc;
+			part.w = (uint16_t)w;
+			sub = pieceSub(tex, &part, false);
+		}
+		C2D_Image img = { tex, &sub };
+		if (p->flipY)
+			C2D_DrawImageAt(img, left, top + pc->h, p->depth, tint, 1.0f, -1.0f);
+		else
+			C2D_DrawImageAt(img, left, top, p->depth, tint, 1.0f, 1.0f);
+		return true;
+	}
+	case PLACE_SCALED: {
+		float left = p->x + (p->flipX ? -pc->offX - pc->w : pc->offX) * p->scale;
+		float top = p->y + pc->offY * p->scale;
+		if (offScreen(left, top, pc->w * p->scale, pc->h * p->scale))
+			return false;
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		C2D_Image img = { tex, &sub };
+		C2D_DrawImageAt(img, left, top, p->depth, tint, p->scale, p->scale);
+		return true;
+	}
+	case PLACE_ROTATED: {
+		// The piece's center relative to the origin (after mirroring), turned around the origin.
+		float left = p->flipX ? -pc->offX - pc->w : pc->offX;
+		float top = p->flipY ? -pc->offY - pc->h : pc->offY;
+		float cx = left + pc->w / 2.0f, cy = top + pc->h / 2.0f;
+		float rx = cx * p->c - cy * p->s, ry = cx * p->s + cy * p->c;
+		float px = floorf(p->x + rx), py = floorf(p->y + ry);
+		// (whatever its angle, the piece stays within its half diagonal of its center)
+		float r = 0.5f * sqrtf((float)(pc->w * pc->w + pc->h * pc->h));
+		if (offScreen(px - r, py - r, 2 * r, 2 * r))
+			return false;
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		C2D_Image img = { tex, &sub };
+		C2D_DrawImageAtRotated(img, px, py, p->depth, p->rotation, tint, 1.0f, p->flipY ? -1.0f : 1.0f);
+		return true;
+	}
+	case PLACE_SILHOUETTE: {
+		// The piece's place within the frame's rectangle, mirrored with it (either way).
+		const TanmFrame* f = p->frame;
+		int localX = pc->offX - f->rectX, localY = pc->offY - f->rectY;
+		if (p->flipX)
+			localX = f->rectW - localX - pc->w;
+		if (p->flipY)
+			localY = f->rectH - localY - pc->h;
+		float left = p->x + localX * p->kx, top = p->y + localY * p->ky;
+		if (offScreen(left, top, pc->w * p->kx, pc->h * p->ky))
+			return false;
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		if (p->flipY) { // (its rows the other way up)
+			float t = sub.top;
+			sub.top = sub.bottom;
+			sub.bottom = t;
+		}
+		C2D_Image img = { tex, &sub };
+		C2D_DrawImageAt(img, left, top, p->depth, tint, p->kx, p->ky);
+		return true;
+	}
+	}
+	return false;
+}
+
+// A frame's pieces a sheet at a time: citro2d starts a new draw call whenever the texture changes, and piece by piece
+// that was every piece. A frame's pieces never overlap, so the order doesn't change what's drawn. An index sheet's
+// pieces are drawn through its palette in the set's row (pal.c).
+// The sheets a frame's pieces use, in first use order (at most 32)
+static int frameSheets(const TanmPiece* pieces, int count, uint16_t* sheets)
+{
+	int sheetCount = 0;
+	for (int i = 0; i < count; i++) {
+		int k = 0;
+		while (k < sheetCount && sheets[k] != pieces[i].sheet)
+			k++;
+		if (k == sheetCount && sheetCount < 32)
+			sheets[sheetCount++] = pieces[i].sheet;
+	}
+	return sheetCount;
+}
+
+// One sheet's pieces of a frame
+static void drawSheetPieces(const AnimSet* set, int sheet, C3D_Tex* tex, const TanmPiece* pieces, int count,
+                            const C2D_ImageTint* tint, const Placement* p)
+{
+	const uint8_t* palette = sheetPalette(set, sheet);
+	C2D_ImageTint trailTint;
+	if (gTrail && palette) {
+		palette = trailPalette(palette);
+	} else if (gColorFlash && palette) {
+		palette = colorFlashPalette(palette);
+	} else if (gTrail) {
+		C2D_PlainImageTint(&trailTint, C2D_Color32(gTrailColor[0], gTrailColor[1], gTrailColor[2], 255), 1.0f);
+		tint = &trailTint;
+	}
+	if (palette) // (a row: up to the sheet's highest index; else the palette's own colors)
+		palBegin(palette, set->hdr->paletteRows ? (set->sheetTop ? set->sheetTop[sheet] + 1 : 256) : 0, tex);
+	for (int i = 0; i < count; i++)
+		if (pieces[i].sheet == sheet && drawPlaced(p, tex, &pieces[i], tint))
+			flashPost();
+	if (palette)
+		palDone();
+}
+
+static void drawFrame(const AnimSet* set, const TanmFrameImage* fi, const C2D_ImageTint* tint, const Placement* p)
+{
+	if (fi->pieceFirst == TANM_NONE)
+		return;
+	const TanmPiece* pieces = &set->pieces[fi->pieceFirst];
+	int count = fi->pieceCount;
+	gDrawing = fi;
+	uint16_t sheets[32];
+	int sheetCount = frameSheets(pieces, count, sheets);
+	flashPre();
+	for (int k = 0; k < sheetCount; k++) {
+		C3D_Tex* tex = sheetTex(set, sheets[k]);
+		if (tex)
+			drawSheetPieces(set, sheets[k], tex, pieces, count, tint, p);
+	}
+	gDrawing = NULL;
+}
+
+// drawFrame at each of the n x's in turn (p's x set to each): the same draws in the same order, the frame's sheets
+// listed and looked up once (a lookup again in the same frame finds what the first did: a sheet used this frame isn't
+// evicted)
+static void drawFrameRow(const AnimSet* set, const TanmFrameImage* fi, const C2D_ImageTint* tint, Placement* p,
+                         const float* xs, int n)
+{
+	if (fi->pieceFirst == TANM_NONE || n <= 0)
+		return;
+	const TanmPiece* pieces = &set->pieces[fi->pieceFirst];
+	int count = fi->pieceCount;
+	gDrawing = fi;
+	uint16_t sheets[32];
+	C3D_Tex* texs[32];
+	int sheetCount = frameSheets(pieces, count, sheets);
+	for (int c = 0; c < n; c++) {
+		p->x = xs[c];
+		flashPre();
+		for (int k = 0; k < sheetCount; k++) {
+			if (c == 0)
+				texs[k] = sheetTex(set, sheets[k]);
+			if (texs[k])
+				drawSheetPieces(set, sheets[k], texs[k], pieces, count, tint, p);
+		}
+	}
+	gDrawing = NULL;
+}
+
+static const TanmFrameImage* frameImage(const AnimSet* set, int variant, uint32_t frame)
+{
+	if (variant < 0 || variant >= set->hdr->variantCount)
+		variant = 0;
+	return &set->frameImages[variant * set->hdr->frameCount + frame];
+}
+
+bool animFrameIndexed(const AnimSet* set, int variant, uint32_t frame)
+{
+	const TanmFrameImage* fi = frameImage(set, variant, frame);
+	if (fi->pieceFirst == TANM_NONE)
+		return true;
+	for (int i = 0; i < fi->pieceCount; i++)
+		if (!sheetPalette(set, set->pieces[fi->pieceFirst + i].sheet))
+			return false;
+	return true;
+}
+
+void animDrawFrame(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX)
+{
+	animDrawFrameTinted(set, variant, frame, x, y, depth, flipX, NULL);
+}
+
+void animDrawFrameTinted(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .flipX = flipX };
+	drawFrame(set, frameImage(set, variant, frame), tint, &p);
+}
+
+void animDrawFrameColored(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                          float clipWidth, u32 color)
+{
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	bool white = color == 0xFFFFFFFF;
+	if (!white)
+		C2D_SetTintMode(C2D_TintMult);
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .flipX = flipX, .clip = clipWidth >= 0,
+	                .clipRight = floorf(x + set->frames[frame].rectX) + clipWidth };
+	drawFrame(set, frameImage(set, variant, frame), white ? NULL : &tint, &p);
+	if (!white)
+		C2D_SetTintMode(C2D_TintSolid);
+}
+
+void animDrawFrameStrip(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, int n, u32 color)
+{
+	if (n <= 0)
+		return;
+	const TanmFrameImage* fi = frameImage(set, variant, frame);
+	bool narrow = fi->pieceFirst != TANM_NONE && fi->pieceCount > 0;
+	for (int i = 0; narrow && i < fi->pieceCount; i++)
+		if (set->pieces[fi->pieceFirst + i].w != 1)
+			narrow = false;
+	if (!narrow || n == 1) { // (copy by copy)
+		for (int t = 0; t < n; t++)
+			animDrawFrameColored(set, variant, frame, x + (float)t, y, depth, false, -1, color);
+		return;
+	}
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	bool white = color == 0xFFFFFFFF;
+	if (!white)
+		C2D_SetTintMode(C2D_TintMult);
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .stretchX = n };
+	drawFrame(set, fi, white ? NULL : &tint, &p);
+	if (!white)
+		C2D_SetTintMode(C2D_TintSolid);
+}
+
+void animDrawFrameRowTinted(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                            bool flipX, const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .y = y, .flipX = flipX };
+	drawFrameRow(set, frameImage(set, variant, frame), tint, &p, xs, n);
+}
+
+void animDrawFrameRow(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                      u32 color)
+{
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	bool white = color == 0xFFFFFFFF;
+	if (!white)
+		C2D_SetTintMode(C2D_TintMult);
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .y = y };
+	drawFrameRow(set, frameImage(set, variant, frame), white ? NULL : &tint, &p, xs, n);
+	if (!white)
+		C2D_SetTintMode(C2D_TintSolid);
+}
+
+void animDrawFrameClipped(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth,
+                          float clipWidth, const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .clip = true,
+	                .clipRight = floorf(x + set->frames[frame].rectX) + clipWidth };
+	drawFrame(set, frameImage(set, variant, frame), tint, &p);
+}
+
+void animDrawFrameRect(const AnimSet* set, uint32_t frame, float x, float y, float depth, float clipL, float clipT,
+                       float clipR, float clipB)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .clipRect = true, .clipL = floorf(clipL),
+	                .clipT = floorf(clipT), .clipR = floorf(clipR), .clipB = floorf(clipB) };
+	drawFrame(set, frameImage(set, 0, frame), NULL, &p);
+}
+
+void animDrawFrameScaled(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         float scale, const C2D_ImageTint* tint)
+{
+	if (scale == 1) {
+		animDrawFrameTinted(set, variant, frame, x, y, depth, flipX, tint);
+		return;
+	}
+	Placement p = { .kind = PLACE_SCALED, .depth = depth, .x = x, .y = y, .flipX = flipX, .scale = scale };
+	drawFrame(set, frameImage(set, variant, frame), tint, &p);
+}
+
+void animDrawFrameEx(const AnimSet* set, uint32_t frame, float x, float y, float depth, bool flipX, bool flipY,
+                     float rotation, const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = rotation == 0 ? PLACE_PIXEL : PLACE_ROTATED, .depth = depth, .x = x, .y = y, .flipX = flipX,
+	                .flipY = flipY, .rotation = rotation };
+	if (rotation != 0) {
+		p.c = cosf(rotation);
+		p.s = sinf(rotation);
+	}
+	drawFrame(set, &set->frameImages[frame], tint, &p);
+}
+
+void animDrawSilhouette(const AnimSet* set, int variant, uint32_t frame, bool flipX, bool flipY, float left, float top,
+                        float w, float h, float depth, u32 color)
+{
+	const TanmFrame* f = &set->frames[frame];
+	if (f->rectW <= 0 || f->rectH <= 0)
+		return;
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	Placement p = { .kind = PLACE_SILHOUETTE, .depth = depth, .x = floorf(left), .y = floorf(top), .flipX = flipX,
+	                .flipY = flipY, .kx = w / f->rectW, .ky = h / f->rectH, .frame = f };
+	drawFrame(set, frameImage(set, variant, frame), &tint, &p);
+}
+
+void animDrawPiece(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                   const uint8_t* palette)
+{
+	animDrawPieceTinted(tex, pc, left, top, depth, flipX, flipY, palette, NULL);
+}
+
+void animDrawPieceTinted(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                         const uint8_t* palette, const C2D_ImageTint* tint)
+{
+	float u0 = (float)pc->x / tex->width, u1 = (float)(pc->x + pc->w) / tex->width;
+	float v0 = 1.0f - (float)pc->y / tex->height, v1 = 1.0f - (float)(pc->y + pc->h) / tex->height;
+	// Mirror horizontally by swapping texture coordinates, vertically with a negative scale from the piece's bottom
+	// (pieceSub): either way it covers exactly [left, left + w) x [top, top + h).
+	Tex3DS_SubTexture sub = {
+		.width = pc->w,
+		.height = pc->h,
+		.left = flipX ? u1 : u0,
+		.right = flipX ? u0 : u1,
+		.top = v0,
+		.bottom = v1,
+	};
+	C2D_Image img = { tex, &sub };
+	if (palette)
+		palBegin(palette, 0, tex);
+	// Pixel-perfect: snap to whole pixels.
+	C2D_DrawImageAt(img, floorf(left), floorf(top) + (flipY ? pc->h : 0), depth, tint, 1.0f, flipY ? -1.0f : 1.0f);
+	if (palette)
+		palDone();
+}
+
+
+===== SOURCE egr-stage/source/anim.h BYTE 0 =====
+// Loading animation sets with their sheets, and drawing them (3DS side; data and animator in animdata.h).
+#pragma once
+#include <citro2d.h>
+#include <stdbool.h>
+
+#include "animdata.h"
+#include "data.h"
+
+// path is relative to TMN_DATA_ROOT, e.g. "anim/Players/Leonardo/Leonardo.anm".
+// paletteRow is ignored for direct-color sets.
+bool animLoad(AnimSet* set, const char* path, int paletteRow);
+/* Exact accepted native file extent for retained original source asset
+ * owners. Stock animLoad retains its original API and behavior. */
+bool animLoadWithExtent(AnimSet* set,const char* path,int paletteRow,size_t* acceptedExtent);
+void animFree(AnimSet* set);
+// Draws an indexed set in another of its palette rows (false if it has no such row).
+bool animSetPalette(AnimSet* set, int paletteRow);
+// Makes `view` a drawable copy of the data-only set `data` (sharing its parsed data, which must outlive it)
+// with its own sheets in palette row paletteRow (clamped to the set's rows). Free with animFreeSheets.
+// Its sheets load one at a time, the first time something drawn needs one (or with the calls below):
+// big sets of which only a few animations play don't use up the memory.
+bool animLoadSheets(AnimSet* view, const AnimSet* data, int paletteRow);
+// The same in another palette row, sharing the sheets of `owner` (a view of the same set; NULL: as animLoadSheets).
+// An index sheet is drawn through the row's palette, so every row draws from one copy.
+bool animLoadSheetsShared(AnimSet* view, const AnimSet* data, int paletteRow, const AnimSet* owner);
+// When a sheet doesn't fit in memory, `evict` is asked to free another (one not used lately) and the load is
+// retried while it does. animNextFrame advances the use stamps.
+void     animSetSheetEvictor(bool (*evict)(void));
+void     animNextFrame(void);
+uint32_t animFrameStamp(void);
+// Sheets loaded since the last reset (after a level's preload: what it missed), and the last one's name.
+void     animResetLateLoads(void);
+int      animLateLoads(const char** last);
+// Puts the count back (loads during a loading screen, such as an ending's own, aren't late)
+void     animSetLateLoads(int count, const char* last);
+// Each late load also goes to the playtest log (playlog.h) while this is on (a stage playing); returns what it was
+bool     animSetLateLogging(bool on);
+// Loads all of a view's sheets now; false if any failed.
+bool animLoadAllSheets(AnimSet* view);
+// The sheets that failed to load (out of memory: a preload with the title card still held) tried again now; how
+// many loaded
+int  animRetryFailedSheets(AnimSet* view);
+// Loads now the sheets an animation's frames use.
+void animLoadAnimSheets(AnimSet* view, int anim);
+/* Required product clip, after actual retained material/variant resolution.
+ * Run on the native load thread with stable verified backing under native
+ * eviction, decoder completion and later use. False may follow real
+ * loads; fail this publication, don't fall back to another variant. */
+bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant);
+/* Read-only completion observation after the rest of the room's preload. */
+bool animRequiredVariantClipReady(AnimSet* view, unsigned anim, unsigned variant);
+void animFreeSheets(AnimSet* view);
+
+// Draws frame `frame` (absolute index into set->frames) with its origin at (x, y).
+void animDrawFrame(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX);
+// Between these, frames are drawn in the game's Flash tint mode: each pixel toward min(its lightness + color, 1) by
+// blend (pass the tint those draws get as C2D_PlainImageTint(color, blend)).
+void animBeginFlash(u32 color, float blend);
+void animEndFlash(void);
+// Between these, frames are drawn in the game's Trail tint mode (color: RGBA, its alpha the flash's): each pixel's
+// brightest channel overlaid with the color (draw them untinted).
+void animBeginTrail(const uint8_t color[4]);
+void animEndTrail(void);
+// Between these, index sheets are drawn as the game's TintedFlash shader draws a sprite with a color (RGBA, as
+// Renderer.DrawTexture leaves it) in its Flash mode (flash: RGBA, its alpha the amount; 0 for none): the texel times
+// the color, the flash laid over that, premultiplied (blend them ONE, ONE_MINUS_SRC_ALPHA; draw them untinted).
+// animFrameIndexed: whether all of a frame's sheets are index sheets (a direct color one isn't drawn so).
+void animBeginColorFlash(const uint8_t color[4], const uint8_t flash[4]);
+void animEndColorFlash(void);
+bool animFrameIndexed(const AnimSet* set, int variant, uint32_t frame);
+// ...with a tint over it (NULL for none).
+void animDrawFrameTinted(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         const C2D_ImageTint* tint);
+// ...only its first clipWidth columns (from its rectangle's left: the game's frame drawn with a smaller size, as
+// gauges draw their bars' last units), unflipped.
+void animDrawFrameClipped(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth,
+                          float clipWidth, const C2D_ImageTint* tint);
+// ...multiplied by a color (Animator.AnimColor; white: as it is), and clipped as above unless clipWidth < 0.
+void animDrawFrameColored(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                          float clipWidth, u32 color);
+// animDrawFrameColored (unflipped, unclipped) at each of the n x's in turn: the same draws, set up once (a gauge's
+// repeated middle).
+void animDrawFrameRow(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                      u32 color);
+// animDrawFrameTinted at each of the n x's in turn: the same draws, set up once (an ExpandableHazard's row)
+void animDrawFrameRowTinted(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                            bool flipX, const C2D_ImageTint* tint);
+// animDrawFrameColored (unflipped, unclipped) at x, x + 1, ..., x + n - 1 (x whole): a frame one pixel wide drawn as a
+// single quad n pixels wide (the same pixels: each copy is its texel column), any other copy by copy (a tiled HUD strip).
+void animDrawFrameStrip(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, int n, u32 color);
+// ...unflipped, only its part within [clipL, clipR) x [clipT, clipB) (screen pixels).
+void animDrawFrameRect(const AnimSet* set, uint32_t frame, float x, float y, float depth, float clipL, float clipT,
+                       float clipR, float clipB);
+// ...scaled around its origin (Animator.Scale, as SpriteBatch draws it).
+void animDrawFrameScaled(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         float scale, const C2D_ImageTint* tint);
+// ...mirrored vertically too and rotated (radians, clockwise on screen) around its origin, as the game's
+// particles are.
+void animDrawFrameEx(const AnimSet* set, uint32_t frame, float x, float y, float depth, bool flipX, bool flipY,
+                     float rotation, const C2D_ImageTint* tint);
+// Draws a frame's full rectangle (as the game defines it) squashed into the box at (left, top) of size
+// w x h, as one flat color with the sprite's shape (the game's character shadows), mirrored either way.
+void animDrawSilhouette(const AnimSet* set, int variant, uint32_t frame, bool flipX, bool flipY, float left, float top,
+                        float w, float h, float depth, u32 color);
+// Draws one sheet piece covering [left, left + w) x [top, top + h), optionally mirrored in place (palette: an index
+// sheet's, 256 RGBA8; NULL for a direct color sheet).
+void animDrawPiece(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                   const uint8_t* palette);
+void animDrawPieceTinted(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                         const uint8_t* palette, const C2D_ImageTint* tint);
+
+
+===== SOURCE egr-stage/source/animdata.c BYTE 0 =====
+#include "animdata.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DELAY_EPSILON 1e-05f
+#define NAME_INDEX_EMPTY 0xFFFF
+
+// (FNV-1a of the name in lower case: names equal ignoring case hash the same)
+static uint32_t nameHash(const char* s)
+{
+	uint32_t h = 2166136261u;
+	for (; *s; s++)
+		h = (h ^ (uint32_t)tolower((unsigned char)*s)) * 16777619u;
+	return h;
+}
+
+// animFind's table. The animations go in in order, so of the names equal ignoring case (one probe sequence) the first
+// is met first: the one the search in order finds. (Speed only: a set without one is searched in order.)
+static void buildNameIndex(AnimSet* set)
+{
+	int n = set->hdr->animCount;
+	if (n < 8 || n >= NAME_INDEX_EMPTY)
+		return;
+	uint32_t size = 16;
+	while (size < (uint32_t)n * 2)
+		size <<= 1;
+	uint16_t* t = malloc(size * sizeof(uint16_t));
+	if (!t)
+		return;
+	memset(t, 0xFF, size * sizeof(uint16_t));
+	for (int i = 0; i < n; i++) {
+		uint32_t k = nameHash(set->strings + set->anims[i].name) & (size - 1);
+		while (t[k] != NAME_INDEX_EMPTY)
+			k = (k + 1) & (size - 1);
+		t[k] = (uint16_t)i;
+	}
+	set->nameIndex = t;
+	set->nameIndexMask = size - 1;
+}
+
+// Each animation's attack reach (AnimatedObject2d.GetAttackBoxReach: the union of its frames' attack boxes named "", in
+// order; empty if none), as character.c's animAttackReach works it out, once. (Speed only: an enemy's Reset asks for its
+// attacks' reach; a stampede spawns rats by the dozen.)
+static void buildAttackReach(AnimSet* set)
+{
+	const TanmHeader* h = set->hdr;
+	if (!h->boxCount || !h->animCount)
+		return;
+	int32_t* out = malloc((size_t)h->animCount * 4 * sizeof(int32_t));
+	if (!out)
+		return;
+	for (int a = 0; a < h->animCount; a++) {
+		const TanmAnim* an = &set->anims[a];
+		int x = 0, y = 0, w = 0, ht = 0;
+		for (int f = 0; f < an->frameCount; f++) {
+			const TanmFrame* fr = &set->frames[an->firstFrame + f];
+			for (int i = 0; i < fr->attackCount; i++) {
+				const TanmBox* b = &set->boxes[fr->boxFirst + i];
+				if (set->strings[b->name] != 0)
+					continue;
+				int bx = b->x, by = b->y, bw = b->w, bh = b->h;
+				if (w == 0 && ht == 0 && x == 0 && y == 0) { // (rectIsEmpty: the box itself; else rectUnion)
+					x = bx, y = by, w = bw, ht = bh;
+				} else {
+					int ux = x < bx ? x : bx, uy = y < by ? y : by;
+					int r = x + w > bx + bw ? x + w : bx + bw, bt = y + ht > by + bh ? y + ht : by + bh;
+					x = ux, y = uy, w = r - ux, ht = bt - uy;
+				}
+			}
+		}
+		out[a * 4] = x, out[a * 4 + 1] = y, out[a * 4 + 2] = w, out[a * 4 + 3] = ht;
+	}
+	set->attackReach = out;
+}
+
+/* Bounded opt-in v4 reader. v3 keeps its original decoder below. Every
+ * new table is inside the exact original decoded member before any name/
+ * attack reach visitor dereferences table offsets. */
+static const void* marvelSpan(const uint8_t* blob, size_t size, size_t* at,
+                            size_t count, size_t stride)
+{
+	if (*at > size || (stride && count > (size-*at)/stride))
+		return NULL;
+	const void* span=blob+*at;
+	*at+=count*stride;
+	return span;
+}
+
+static bool marvelStringValid(const AnimSet* set,uint32_t offset)
+{
+	return offset<set->hdr->stringBytes &&
+	       memchr(set->strings+offset,0,set->hdr->stringBytes-offset)!=NULL;
+}
+
+static bool animDataParseMarvel(AnimSet* set, void* ownedBlob,size_t size)
+{
+	memset(set,0,sizeof(*set));
+	const uint8_t* blob=ownedBlob;
+	set->blob=ownedBlob;
+	size_t at=0;
+	const TanmHeader* h=set->hdr=marvelSpan(blob,size,&at,1,sizeof(TanmHeader));
+	if(!h || h->magic!=TANM_MAGIC || h->version!=TANM_MARVEL_VERSION ||
+	   !h->animCount || !h->frameCount || !h->variantCount ||
+	   !h->stringBytes || (h->paletteRows && !h->paletteGroups) ||
+	   h->variantCount>SIZE_MAX/h->frameCount)
+		goto fail;
+#define TAKE(field,count,type) do { \
+	set->field=marvelSpan(blob,size,&at,(size_t)(count),sizeof(type)); \
+	if(!set->field) goto fail; \
+} while(0)
+	TAKE(sheetNames,h->sheetCount,uint32_t);
+	if(h->paletteGroups){
+		const size_t rows=h->paletteRows?h->paletteRows:1;
+		if(rows>SIZE_MAX/h->paletteGroups)goto fail;
+		TAKE(palettes,rows*h->paletteGroups,uint8_t[1024]);
+		TAKE(sheetGroups,((size_t)h->sheetCount+3)&~(size_t)3,uint8_t);
+		for(unsigned i=0;i<h->sheetCount;i++)
+			if(set->sheetGroups[i]!=TANM_DIRECT && set->sheetGroups[i]>=h->paletteGroups)
+				goto fail;
+		for(size_t i=h->sheetCount;i<(((size_t)h->sheetCount+3)&~(size_t)3);i++)
+			if(set->sheetGroups[i])goto fail;
+	}
+	const size_t imageCount=(size_t)h->variantCount*h->frameCount;
+	TAKE(frameImages,imageCount,TanmFrameImage);
+	TAKE(anims,h->animCount,TanmAnim);
+	TAKE(frames,h->frameCount,TanmFrame);
+	TAKE(pieces,h->pieceCount,TanmPiece);
+	TAKE(boxes,h->boxCount,TanmBox);
+	TAKE(anchors,h->anchorCount,TanmAnchor);
+	TAKE(msgs,h->msgCount,TanmMsg);
+	TAKE(marvelClipMeta,h->animCount,TanmMarvelClipMeta);
+	TAKE(marvelMsgMeta,h->msgCount,TanmMarvelMsgMeta);
+	TAKE(strings,h->stringBytes,char);
+#undef TAKE
+	if(at!=size)goto fail;
+
+	for(unsigned i=0;i<h->sheetCount;i++)
+		if(!marvelStringValid(set,set->sheetNames[i]))goto fail;
+	uint32_t frameAt=0,boxAt=0,anchorAt=0,msgAt=0;
+	for(unsigned i=0;i<h->animCount;i++){
+		const TanmAnim* a=&set->anims[i];
+		const int32_t loop=set->marvelClipMeta[i].loopFrame;
+		if(!marvelStringValid(set,a->name)||a->firstFrame!=frameAt||
+		   !a->frameCount||a->frameCount>h->frameCount-frameAt||
+		   loop<0||loop>=a->frameCount||
+		   (a->flags&~(TANM_ANIM_CYCLE_ON_LAST_FRAME|TANM_ANIM_FREEZE_ON_ALLOWED|TANM_ANIM_APART)))
+			goto fail;
+		frameAt+=a->frameCount;
+	}
+	if(frameAt!=h->frameCount)goto fail;
+	for(uint32_t i=0;i<h->frameCount;i++){
+		const TanmFrame* f=&set->frames[i];
+		const unsigned boxN=(unsigned)f->attackCount+f->vulnCount;
+		if(!isfinite(f->duration)||f->duration<0||f->reserved||
+		   (f->flags&~TANM_FRAME_FREEZABLE)||f->rectW<0||f->rectH<0||
+		   f->boxFirst!=boxAt||boxN>h->boxCount-boxAt||
+		   f->anchorFirst!=anchorAt||f->anchorCount>h->anchorCount-anchorAt||
+		   f->msgFirst!=msgAt||f->msgCount>h->msgCount-msgAt)
+			goto fail;
+		boxAt+=boxN;anchorAt+=f->anchorCount;msgAt+=f->msgCount;
+	}
+	if(boxAt!=h->boxCount||anchorAt!=h->anchorCount||msgAt!=h->msgCount)goto fail;
+	for(size_t i=0;i<imageCount;i++){
+		const TanmFrameImage* f=&set->frameImages[i];
+		if(f->reserved||(f->pieceFirst==TANM_NONE?f->pieceCount!=0:
+		   (!f->pieceCount||f->pieceFirst>=h->pieceCount||
+		    f->pieceCount>h->pieceCount-f->pieceFirst)))
+			goto fail;
+	}
+	for(uint32_t i=0;i<h->pieceCount;i++){
+		const TanmPiece* p=&set->pieces[i];
+		if(p->sheet>=h->sheetCount||!p->w||!p->h||p->reserved)goto fail;
+	}
+	for(uint32_t i=0;i<h->boxCount;i++)
+		if(!marvelStringValid(set,set->boxes[i].name))goto fail;
+	for(uint32_t i=0;i<h->anchorCount;i++)
+		if(!marvelStringValid(set,set->anchors[i].name)||
+		   !isfinite(set->anchors[i].x)||!isfinite(set->anchors[i].y))goto fail;
+	for(uint32_t i=0;i<h->msgCount;i++){
+		const TanmMsg* m=&set->msgs[i];
+		const TanmMarvelMsgMeta* v=&set->marvelMsgMeta[i];
+		if(!marvelStringValid(set,m->data)||m->kind>TANM_MSG_MARVEL_CUSTOM||
+		   (v->flags&~TANM_MARVEL_MSG_ONLY_ONCE)||
+		   (m->kind!=TANM_MSG_MARVEL_CUSTOM&&v->customType!=0))goto fail;
+	}
+	buildNameIndex(set);
+	buildAttackReach(set);
+	return true;
+fail:
+	animDataFree(set);
+	return false;
+}
+
+bool animDataParse(AnimSet* set, void* blob, size_t size)
+{
+	if(blob&&size>=sizeof(TanmHeader)&&
+	   ((const TanmHeader*)blob)->version==TANM_MARVEL_VERSION)
+		return animDataParseMarvel(set,blob,size);
+	memset(set, 0, sizeof(*set));
+	uint8_t* p = blob;
+	set->blob = blob;
+	const TanmHeader* h = set->hdr = (const TanmHeader*)p;
+	if (size < sizeof(*h) || h->magic != TANM_MAGIC || h->version != TANM_VERSION) {
+		animDataFree(set);
+		return false;
+	}
+	p += sizeof(*h);
+	set->sheetNames = (const uint32_t*)p;        p += h->sheetCount * sizeof(uint32_t);
+	if (h->paletteGroups) {
+		set->palettes = p;                       p += (size_t)(h->paletteRows ? h->paletteRows : 1) * h->paletteGroups * 1024;
+		set->sheetGroups = p;                    p += (h->sheetCount + 3) & ~3;
+	}
+	set->frameImages = (const TanmFrameImage*)p; p += (size_t)h->variantCount * h->frameCount * sizeof(TanmFrameImage);
+	set->anims = (const TanmAnim*)p;             p += h->animCount * sizeof(TanmAnim);
+	set->frames = (const TanmFrame*)p;           p += h->frameCount * sizeof(TanmFrame);
+	set->pieces = (const TanmPiece*)p;           p += h->pieceCount * sizeof(TanmPiece);
+	set->boxes = (const TanmBox*)p;              p += h->boxCount * sizeof(TanmBox);
+	set->anchors = (const TanmAnchor*)p;         p += h->anchorCount * sizeof(TanmAnchor);
+	set->msgs = (const TanmMsg*)p;               p += h->msgCount * sizeof(TanmMsg);
+	set->strings = (const char*)p;               p += h->stringBytes;
+	if ((size_t)(p - (uint8_t*)blob) != size) {
+		animDataFree(set);
+		return false;
+	}
+	buildNameIndex(set);
+	buildAttackReach(set);
+	return true;
+}
+
+// An animator without animation data (AnimationData null: an object with no animation set): one animation of one
+// frame that never ends, draws nothing and has no boxes; its frame rectangle is the 20 by 20 square at its position
+const AnimSet* animEmptySet(void)
+{
+	static const TanmHeader hdr = { .magic = TANM_MAGIC, .version = TANM_VERSION, .variantCount = 1, .animCount = 1,
+	                                .frameCount = 1, .stringBytes = 1 };
+	static const TanmFrameImage image = { .pieceFirst = TANM_NONE };
+	static const TanmAnim anim = { .name = 0, .firstFrame = 0, .frameCount = 1 };
+	static const TanmFrame frame = { .duration = 3.4028235e38f, .rectW = 20, .rectH = 20 };
+	static AnimSet set = { .hdr = &hdr, .frameImages = &image, .anims = &anim, .frames = &frame, .strings = "" };
+	return &set;
+}
+
+void animDataFree(AnimSet* set)
+{
+	free(set->blob);
+	free(set->nameIndex);
+	free(set->attackReach);
+	memset(set, 0, sizeof(*set));
+}
+
+const char* animString(const AnimSet* set, uint32_t offset)
+{
+	return set->strings + offset;
+}
+
+static bool equalsIgnoreCase(const char* a, const char* b)
+{
+	for (; *a && *b; a++, b++)
+		if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+			return false;
+	return *a == *b;
+}
+
+int animFind(const AnimSet* set, const char* name)
+{
+	if (set->nameIndex) {
+		uint32_t m = set->nameIndexMask;
+		for (uint32_t k = nameHash(name) & m; set->nameIndex[k] != NAME_INDEX_EMPTY; k = (k + 1) & m)
+			if (equalsIgnoreCase(animString(set, set->anims[set->nameIndex[k]].name), name))
+				return set->nameIndex[k];
+		return -1;
+	}
+	for (int i = 0; i < set->hdr->animCount; i++)
+		if (equalsIgnoreCase(animString(set, set->anims[i].name), name))
+			return i;
+	return -1;
+}
+
+static const TanmFrame* currentFrame(const Animator* a)
+{
+	return &a->set->frames[animatorFrame(a)];
+}
+
+void (*gPlaySoundHook)(const char* name);
+const AudioHooks* gAudioHooks;
+#ifdef TMNX_MARVEL_SOURCE_LOADING_ATOMIC
+_Atomic(bool) gContextLoading;
+#else
+bool gContextLoading;
+#endif
+static bool gNoMessages; // (an animator restarting without its messages)
+
+/* v4 actor-owned typed message path. The actual original source checks
+ * scene/animator gate, then OnlyTriggerOnce against _loopedOnce, then
+ * dispatches string, audio or typed CustomMessage. Unknown owner or key
+ * is a product fault, never a generic event rewrite or silent skip. */
+bool animatorBindMarvelMessages(Animator* a,const AnimMarvelMessageOps* ops)
+{
+	if(!a||!a->set||!a->set->marvelClipMeta||!ops||!ops->gate||
+	   !ops->canDeliver||a->marvelMessageFault)return false;
+	a->marvelMessages=ops;
+	return true;
+}
+
+static bool marvelCanDeliver(const Animator* a,const AnimSet* origin,
+                             const TanmMsg* m,const TanmMarvelMsgMeta* meta,bool runtime)
+{
+	const AnimMarvelMessageOps* ops=a->marvelMessages;
+	const char* data=animString(origin,m->data);
+	if(!ops||!ops->gate||!ops->canDeliver||
+	   !ops->canDeliver(ops->ctx,a,origin,m->kind,meta->customType,data))return false;
+	if(m->kind==TANM_MSG_SOUND) {
+		/* Original SoundID.GetIndex("") is -1; concrete IsSoundLooped(-1) false
+		 * and AudioManagerBase.PlaySound(SoundID) rejects the negative ID.
+		 * Still require the actual owner/origin qualification above. */
+		if(!*data)return true;
+		if(!runtime&&gContextLoading&&ops->qualifySoundId&&ops->qualifySoundId(ops->ctx,a,origin,data))return true;
+		return gAudioHooks&&gAudioHooks->find&&gAudioHooks->isLooped&&
+		       gAudioHooks->play&&gAudioHooks->find(data)>=0;
+	}
+	return ops->deliver!=NULL;
+}
+
+bool animatorRequireMarvelClip(const Animator* a,unsigned clip)
+{
+	if(!a||!a->set||!a->set->hdr||clip>=a->set->hdr->animCount||
+	   a->marvelMessageFault)return false;
+	if(!a->set->marvelClipMeta)return true; /* unchanged v3 path */
+	const TanmAnim* anim=&a->set->anims[clip];
+	for(uint32_t i=0;i<anim->frameCount;i++){
+		const TanmFrame* f=&a->set->frames[anim->firstFrame+i];
+		for(uint32_t j=0;j<f->msgCount;j++){
+			const uint32_t at=f->msgFirst+j;
+			if(!marvelCanDeliver(a,a->set,&a->set->msgs[at],&a->set->marvelMsgMeta[at],false))
+				return false;
+		}
+	}
+	return true;
+}
+
+bool animatorMarvelMessageFault(const Animator* a)
+{
+	return a&&a->marvelMessageFault;
+}
+
+static void fireMarvelEvents(Animator* a,const TanmFrame* f)
+{
+	if(!f->msgCount||a->marvelMessageFault)return;
+	const AnimMarvelMessageOps* ops=a->marvelMessages;
+	const AnimSet* origin=a->set;
+	bool enabled=false;
+	if(!ops||!ops->gate||!ops->gate(ops->ctx,a,&enabled)){
+		a->marvelMessageFault=true;return;
+	}
+	if(!enabled)return;
+	for(unsigned i=0;i<f->msgCount;i++){
+		const uint32_t at=f->msgFirst+i;
+		const TanmMsg* m=&origin->msgs[at];
+		const TanmMarvelMsgMeta* v=&origin->marvelMsgMeta[at];
+		if((v->flags&TANM_MARVEL_MSG_ONLY_ONCE)&&a->marvelLoopedOnce)
+			continue;
+		if(m->kind==TANM_MSG_SOUND && (a->audioOff||!a->visible||
+		   (a->audible&&!*a->audible)||gContextLoading))
+			continue;
+		if(a->marvelMessages!=ops||!marvelCanDeliver(a,origin,m,v,true)){
+			a->marvelMessageFault=true;return;
+		}
+		const char* data=animString(origin,m->data);
+		if(m->kind==TANM_MSG_SOUND){
+			if(!*data)continue; /* exact original absent SoundID, not a missing nonempty asset */
+			const int sound=gAudioHooks->find(data);
+			if(sound<0){a->marvelMessageFault=true;return;}
+			if(gAudioHooks->isLooped(sound))a->marvelLoopingSound=sound;
+			gAudioHooks->play(sound);
+		}else if(!ops->deliver(ops->ctx,a,origin,m->kind,v->customType,data)){
+			a->marvelMessageFault=true;return;
+		}
+	}
+}
+
+// AnimatedObject2d.ProcessAnimationMessages for the current frame: its events, and its sounds (played while the
+// animator is visible, its object audible on screen and the context not loading), in order.
+static void fireEvents(Animator* a)
+{
+	if (gNoMessages)
+		return;
+	const TanmFrame* f = currentFrame(a);
+	if(a->set->marvelClipMeta){fireMarvelEvents(a,f);return;}
+	for (int i = 0; i < f->msgCount; i++) {
+		const TanmMsg* m = &a->set->msgs[f->msgFirst + i];
+		if (m->kind == TANM_MSG_EVENT) {
+			if (a->onEvent)
+				a->onEvent(a->eventCtx, a, animString(a->set, m->data));
+		} else if (m->kind == TANM_MSG_SOUND && gPlaySoundHook && !a->audioOff && a->visible &&
+		           (!a->audible || *a->audible) && !gContextLoading) {
+			gPlaySoundHook(animString(a->set, m->data));
+		}
+	}
+}
+
+void animatorInit(Animator* a, const AnimSet* set)
+{
+	memset(a, 0, sizeof(*a));
+	a->set = set;
+	a->marvelLoopingSound = -1;
+	a->playSpeed = 1;
+	a->visible = true;
+	a->cycleOnLastFrame = set->anims[0].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
+	a->delay = currentFrame(a)->duration;
+}
+
+void animatorSetAnim(Animator* a, int anim)
+{
+	if (anim < 0) {
+		a->anim = 0;
+		return;
+	}
+	a->paused = false;
+	a->visible = true;
+	if (anim == a->anim)
+		return;
+	a->anim = anim < a->set->hdr->animCount ? anim : 0;
+	a->reversed = false;
+	a->marvelLoopedOnce = false;
+	a->marvelLoopingSound = -1;
+	a->frame = 0;
+	a->finished = false;
+	a->cycleOnLastFrame = a->set->anims[a->anim].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
+	a->delay = currentFrame(a)->duration;
+	a->justChangedFrame = true;
+	fireEvents(a);
+}
+
+void animatorSetData(Animator* a, const AnimSet* set)
+{
+	int anim = a->anim < 0 ? 0 : a->anim;
+	if (anim > (int)set->hdr->animCount - 1)
+		anim = (int)set->hdr->animCount - 1;
+	a->set = set;
+	a->frame = 0;
+	a->anim = -1; // (_currentAnimationID = -1: the animation set again, its first frame's messages sent)
+	animatorSetAnim(a, anim);
+	a->delay = 0;
+	a->finished = false;
+}
+
+void animatorReplay(Animator* a)
+{
+	a->frame = a->reversed ? a->set->anims[a->anim].frameCount - 1 : 0;
+	a->justChangedFrame = true;
+	fireEvents(a);
+	a->paused = false;
+	a->visible = true;
+	a->finished = false;
+	a->delay = currentFrame(a)->duration;
+}
+
+void animatorStop(Animator* a)
+{
+	a->visible = false;
+	a->paused = true;
+}
+
+void animatorResume(Animator* a)
+{
+	a->visible = true;
+	a->paused = false;
+}
+
+void animatorReset(Animator* a)
+{
+	// The current animation again from its start, without its messages.
+	gNoMessages = true;
+	int anim = a->anim < 0 ? 0 : a->anim;
+	a->anim = -1;
+	animatorSetAnim(a, anim);
+	gNoMessages = false;
+	a->playSpeed = 1;
+}
+
+void animatorSetFrame(Animator* a, int frame)
+{
+	int count = a->set->anims[a->anim].frameCount;
+	a->frame = frame < 0 ? 0 : frame > count - 1 ? count - 1 : frame;
+}
+
+void animatorPlay(Animator* a, const char* name, bool keepFrame, float speed)
+{
+	int frame = a->frame;
+	float delay = a->delay;
+	// The game compares names exactly here, but looks animations up ignoring case.
+	bool changed = strcmp(animatorName(a), name) != 0;
+	animatorSetAnim(a, animFind(a->set, name));
+	if (keepFrame) {
+		animatorSetFrame(a, frame);
+		a->delay = delay;
+	} else if (!changed) {
+		animatorReplay(a);
+	}
+	a->playSpeed = speed;
+}
+
+void animatorTick(Animator* a, float dt)
+{
+	a->justChangedFrame = false;
+	if (a->paused)
+		return;
+	bool wasFinished = a->finished;
+	a->finished = false;
+	a->delay -= dt * a->playSpeed;
+	/* Original _loopingSound is refreshed while visible on each eligible
+	 * unpaused tick, before the delay edge. New animation/reset clears it;
+	 * Replay does not. Original refresh does not re-run first trigger gates. */
+	if(a->set->marvelClipMeta&&a->visible&&a->marvelLoopingSound>=0&&!a->marvelMessageFault){
+		if(!gAudioHooks||!gAudioHooks->play)a->marvelMessageFault=true;
+		else gAudioHooks->play(a->marvelLoopingSound);
+	}
+	if (!(a->delay < DELAY_EPSILON))
+		return;
+	a->delay = 0;
+	int count = a->set->anims[a->anim].frameCount;
+	if ((!a->reversed && a->frame + 1 >= count) || (a->reversed && a->frame == 0)) {
+		if (a->cycleOnLastFrame) {
+			a->paused = true;
+			a->finished = true;
+		} else {
+			if(a->set->marvelClipMeta)a->marvelLoopedOnce=true;
+			if(wasFinished){
+				a->frame=a->reversed?count-1:(a->set->marvelClipMeta?
+				         a->set->marvelClipMeta[a->anim].loopFrame:0);
+				a->justChangedFrame=true;
+				fireEvents(a);
+			}else a->finished=true;
+		}
+	} else {
+		a->frame += a->reversed ? -1 : 1;
+		a->justChangedFrame = true;
+		fireEvents(a);
+	}
+	if (a->justChangedFrame)
+		a->delay = currentFrame(a)->duration;
+}
+
+void animatorPlayReversed(Animator* a)
+{
+	a->reversed = true;
+	animatorSetFrame(a, a->set->anims[a->anim].frameCount - a->frame - 1);
+	a->delay = currentFrame(a)->duration;
+}
+
+const char* animatorName(const Animator* a)
+{
+	return animString(a->set, a->set->anims[a->anim].name);
+}
+
+uint32_t animatorFrame(const Animator* a)
+{
+	return a->set->anims[a->anim].firstFrame + a->frame;
+}
+
+float animTimeUntilMessage(const Animator* a, const char* message)
+{
+	const TanmAnim* an = &a->set->anims[a->anim];
+	for (int f = 0; f < an->frameCount; f++) {
+		const TanmFrame* fr = &a->set->frames[an->firstFrame + f];
+		for (int i = 0; i < fr->msgCount; i++) {
+			const TanmMsg* m = &a->set->msgs[fr->msgFirst + i];
+			if (m->kind == TANM_MSG_EVENT && !strcmp(animString(a->set, m->data), message)) {
+				float t = 0;
+				for (int k = 0; k < f; k++)
+					t += a->set->frames[an->firstFrame + k].duration;
+				return t;
+			}
+		}
+	}
+	return -1;
+}
+
+float animCurrentDuration(const Animator* a)
+{
+	const TanmAnim* an = &a->set->anims[a->anim];
+	float t = 0;
+	for (int k = 0; k < an->frameCount; k++)
+		t += a->set->frames[an->firstFrame + k].duration;
+	return t;
+}
+
+int animMessageIndex(const Animator* a, int anim, const char* message, int startFrame, bool backwards)
+{
+	const TanmAnim* an = &a->set->anims[anim];
+	if (backwards && startFrame > an->frameCount - 1)
+		startFrame = an->frameCount - 1;
+	for (int f = startFrame; backwards ? f >= 0 : f < an->frameCount; f += backwards ? -1 : 1) {
+		const TanmFrame* fr = &a->set->frames[an->firstFrame + f];
+		for (int i = 0; i < fr->msgCount; i++) {
+			const TanmMsg* m = &a->set->msgs[fr->msgFirst + i];
+			if (m->kind == TANM_MSG_EVENT && !strcmp(animString(a->set, m->data), message))
+				return f;
+		}
+	}
+	return -1;
+}
+
+float animDurationOf(const Animator* a, int anim)
+{
+	if (!a->set || anim < 0 || anim >= (int)a->set->hdr->animCount)
+		return 0;
+	const TanmAnim* an = &a->set->anims[anim];
+	float t = 0;
+	for (int k = 0; k < an->frameCount; k++)
+		t += a->set->frames[an->firs

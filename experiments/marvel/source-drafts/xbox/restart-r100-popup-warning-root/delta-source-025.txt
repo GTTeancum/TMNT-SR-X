@@ -1,0 +1,4670 @@
+
+
+===== SOURCE egr-stage/source/player.c BYTE 187703 =====
+tup", false, 1);
+	startSpecialActivation(p);
+	p->trailActive = true;
+}
+
+// The homing dash out of the startup.
+static void sfkLaunch(Player* p)
+{
+	float speed = p->pf->superFlyingKickImpulse.speed, dec = p->pf->superFlyingKickImpulse.deceleration;
+	Vec3 v = startAttackAndAim(p, HOMING_SUPER, speed, false);
+	p->c.speed = (Vec3){ v.x * speed, v.y * speed, v.z * speed };
+	p->c.maxSpeed = (Vec3){ 0, 0, 0 };
+	p->c.accel = (Vec3){ 1.0f * dec, 1.0f * dec, 1.0f * dec };
+}
+
+// The landing these end with (after the catch, or having missed: the roll's VFX).
+static void sfkLanding(Player* p)
+{
+	playAnimation(p, "SpecialflyingkickLanding", false, 1);
+	p->c.attackState = ATTACK_RECOVERY;
+	spawnEnvFX(p, "DustJumpLanding", 0.1f, p->c.obj.flipped);
+	if (!p->superFlyingKickHasHit)
+		playVFXAnimationFor(p, "SpecialflyingkickRoll", false, 1);
+}
+
+// State 55 for Michelangelo: catch an enemy, climb it with quick hits, kick it off from the top.
+static void stateSuperFlyingKickMichelangelo(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	const LvlPlayerFields* f = p->pf;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		sfkStart(c, false);
+		p->sfkVictim = NULL;
+		p->superFlyingKickHasHit = false;
+		p->superFlyingKickStartingZ = p->c.obj.pos.z;
+		p->superFlyingKickHitCount = 0;
+		break;
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		bool finished = false;
+		if (p->c.attackState != ATTACK_NONE) {
+			finished = (p->c.attackState == ATTACK_RECOVERY && p->superFlyingKickHasHit) || updateAttack(p, dt, HOMING_NORMAL);
+			if (finished && p->c.attackState != ATTACK_RECOVERY && p->superFlyingKickHasHit) {
+				p->c.attackState = ATTACK_DELIVERY;
+				finished = false;
+			}
+			if (superFlyingKickAttackChecks(c, dt))
+				break;
+		}
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickStartup"))
+			sfkLaunch(p);
+		if (p->sfkVictim && p->sfkVictimHitTimer > 0) {
+			p->sfkVictimHitTimer -= dt;
+			if (p->sfkVictimHitTimer <= 0) {
+				Enemy* v = p->sfkVictim;
+				float h = (float)hValue(p);
+				v->c.obj.pos = (Vec3){ p->c.obj.pos.x + f->superFlyingKickEnemyOffset[0] * h, p->c.obj.pos.y,
+				                       p->c.obj.pos.z + f->superFlyingKickEnemyOffset[1] };
+				if (p->c.obj.pos.z - p->superFlyingKickStartingZ >= f->superFlyingKickClimbHeight) {
+					playAnimation(p, "SpecialflyingkickFinisherkick", false, 1);
+				} else {
+					sfkSpark(p, "Michelangelo.StateSuperFlyingKick", v, &gSettings.particleHitLightVFXPath, 0);
+					sfkShake(p, f->superFlyingKickSmallHitShakeIntensity, f->superFlyingKickSmallHitShakeDuration);
+					p->sfkVictimHitTimer = f->superFlyingKickHitDelay;
+					charStartFreeze(&p->c, p->c.currentAttack->freezeDuration, false);
+					charStartFreeze(&v->c, p->c.currentAttack->freezeDuration, false);
+					p->superFlyingKickHitCount++;
+					enemyFakeHit(v, p, sfkCountsNP(p));
+				}
+			}
+		}
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickFinisherkick")) {
+			playAnimation(p, "SpecialflyingkickFall", false, 1);
+			p->c.attackState = ATTACK_RECOVERY;
+			p->c.maxSpeed.z = charGravityMax(&p->c);
+			p->c.accel.z = charGravityAccel(&p->c);
+		}
+		if (finished && (isOnGround(p) || !p->superFlyingKickHasHit) && !animIs(p, "SpecialflyingkickLanding"))
+			sfkLanding(p);
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickLanding"))
+			superFlyingKickEnd(c, moving);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, isNextStateAnAttackState(p));
+		stopTrail(p);
+		sfkReleaseVictim(p->sfkVictim);
+		p->sfkVictim = NULL;
+		break;
+	}
+}
+
+// State 55 for April: a leap; caught, the enemy takes her combo (its animation's events do the hits).
+static void stateSuperFlyingKickApril(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		sfkStart(c, true);
+		p->sfkVictim = NULL;
+		p->superFlyingKickHasHit = false;
+		p->superFlyingKickHitCount = 0;
+		p->isWaitingForCollisionUpdate = false;
+		break;
+	case STEP_TICK: {
+		if (p->isWaitingForCollisionUpdate)
+			p->isWaitingForCollisionUpdate = false;
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		bool finished = false;
+		if (p->c.attackState != ATTACK_NONE) {
+			finished = (p->c.attackState == ATTACK_RECOVERY && p->superFlyingKickHasHit) || updateAttack(p, dt, HOMING_NORMAL);
+			if (finished && p->c.attackState != ATTACK_RECOVERY && p->superFlyingKickHasHit) {
+				p->c.attackState = ATTACK_DELIVERY;
+				finished = false;
+			}
+			if (superFlyingKickAttackChecks(c, dt))
+				break;
+		}
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickStartup")) {
+			float speed = p->pf->superFlyingKickImpulse.speed, dec = p->pf->superFlyingKickImpulse.deceleration;
+			Vec3 v = startAttackAndAim(p, HOMING_SUPER, speed, false);
+			p->c.speed = (Vec3){ v.x * speed, v.y * speed, p->pf->superFlyingKickStartupVerticalSpeed };
+			p->c.maxSpeed = (Vec3){ 0, 0, 1.0f * charGravityMax(&p->c) };
+			p->c.accel = (Vec3){ 1.0f * dec, 1.0f * dec, charGravityAccel(&p->c) };
+			p->isWaitingForCollisionUpdate = true;
+		}
+		if (finished && isOnGround(p) && !p->isWaitingForCollisionUpdate && !p->superFlyingKickHasHit &&
+		    !animIs(p, "SpecialflyingkickRecovery")) {
+			playAnimation(p, "SpecialflyingkickRecovery", false, 1);
+			p->c.attackState = ATTACK_RECOVERY;
+			spawnEnvFX(p, "DustJumpLanding", 0.1f, p->c.obj.flipped);
+		}
+		if (p->c.anim.finished && (animIs(p, "SpecialflyingkickRecovery") || animIs(p, "SpecialflyingkickCombo")))
+			superFlyingKickEnd(c, moving);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, isNextStateAnAttackState(p));
+		stopTrail(p);
+		sfkReleaseVictim(p->sfkVictim);
+		p->sfkVictim = NULL;
+		break;
+	}
+}
+
+// Raphael.StateSuperFlyingKick's roll, kicking in again (SpecialflyingkickImpulse / Loop): the first time, or once
+// its attack box meets the enemy's again, a bounce off it (a hit, then the finisher on the last: a boss takes its share
+// of the hit each time); otherwise stopped short, the kick ends (true).
+static bool raphBounce(Player* p, Enemy* v, const TchrCharacter* ch)
+{
+	Scene* s = S(p);
+	const LvlPlayerFields* f = p->pf;
+	Rect ab = charAttackBox(&p->c, 0), vb = charVulnBox(&v->c, 0, true);
+	if (p->sfkVictimBounceCount == 0 || rectIntersects(ab, vb)) {
+		bool first = p->sfkVictimBounceCount == 0;
+		p->sfkVictimBounceCount++;
+		bool last = p->sfkVictimBounceCount >= f->superFlyingKickRollBounceCount;
+		if (!first) { // (a spark at a random point of the boxes' overlap)
+			Rect range = rectIntersect(ab, vb);
+			range.y = (int)v->c.obj.pos.y - range.y - range.h;
+			int rx = sceneRandomInt(s, "Raphael.StateSuperFlyingKick", range.x, range.x + range.w);
+			int ry = sceneRandomInt(s, "Raphael.StateSuperFlyingKick", range.y, range.y + range.h);
+			Vec3 pos = { (float)rx, v->c.obj.pos.y + 0.1f, (float)ry - 0.1f };
+			const char* path = last && charIsDead(&v->c) ? sceneSelectRandomizedFX(s, &gSettings.particleKOVFXPath)
+			                                             : sceneSelectRandomizedFX(s, &gSettings.particleHitHeavyVFXPath);
+			SceneObject* fx = sceneSpawnByPath(s, path, pos);
+			if (fx)
+				sceneSetObjectFlipped(fx, v->c.obj.flipped);
+		}
+		p->c.speed = (Vec3){ f->superFlyingKickRollBounceHorizontalImpulse.speed * (float)-hValue(p), 0,
+		                     f->superFlyingKickRollBounceVerticalImpulse.speed };
+		p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		p->c.accel = (Vec3){ f->superFlyingKickRollBounceHorizontalImpulse.deceleration, 0,
+		                     f->superFlyingKickRollBounceVerticalImpulse.deceleration };
+		const AttackStats* a = p->c.currentAttack;
+		const DamageInfo* dmg = p->c.currentAttackDamage.valid ? &p->c.currentAttackDamage : NULL;
+		if (last) {
+			enemyPlayAnimation(v, enemyKnockdownAscendingAnim(v));
+			v->c.customKnockdownHorizontal = f->superFlyingKickRollFinisherKnockdownHorizontalImpulse;
+			v->c.customKnockdownVertical = f->superFlyingKickRollFinisherKnockdownVerticalImpulse;
+			v->c.hasCustomKnockdownImpulses = true;
+			enemyResetKnockdownHit(v);
+			v->c.canBeHurt = true;
+			v->c.canAutoScrollOverride = -1;
+			charStartFreeze(&p->c, f->superFlyingKickRollFinisherFreezeDuration, false);
+			charStartFreeze(&v->c, f->superFlyingKickRollFinisherFreezeDuration, false);
+			p->superFlyingKickHitCount++;
+			enemyFakeHit(v, p, sfkCountsNP(p));
+			if (enemyIsBoss(v) && dmg) { // (the rest of the hit)
+				int num = (int)charGetDamage(dmg, &v->c);
+				if (num > p->superFlyingKickHitDamageAccumulated)
+					enemyHurtDirect(v, num - p->superFlyingKickHitDamageAccumulated);
+			}
+			sfkShake(p, f->superFlyingKickRollFinisherShakeIntensity, f->superFlyingKickRollFinisherShakeDuration);
+		} else if (!first) {
+			enemyPlayAnimation(v, enemyHitstunAnim(v));
+			p->sfkVictimHurtTimer = a->hurtDuration;
+			charStartFreeze(&p->c, a->freezeDuration, false);
+			charStartFreeze(&v->c, a->freezeDuration, false);
+			p->superFlyingKickHitCount++;
+			enemyFakeHit(v, p, sfkCountsNP(p));
+			if (enemyIsBoss(v) && dmg) {
+				int num2 = (int)charGetDamage(dmg, &v->c) / f->superFlyingKickRollBounceCount;
+				p->superFlyingKickHitDamageAccumulated += num2;
+				enemyHurtDirect(v, num2);
+			}
+			sceneCameraShake(s, a->cameraShakeIntensity[0], a->cameraShakeIntensity[1], a->cameraShakeDuration);
+		}
+		p->superFlyingRollWaitingForFreezeEnd = true;
+	} else if (p->c.col.camera.x != 0 || fabsf(p->c.speed.x) < 5) {
+		p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		p->c.accel = (Vec3){ 0, 0, charGravityAccel(&p->c) };
+		enemyResetKnockdownHit(v);
+		v->c.canBeHurt = true;
+		v->c.canAutoScrollOverride = -1;
+		return true;
+	}
+	return false;
+}
+
+// State 55 for Raphael: a Foot soldier caught is thrown down; anything else is bounced off a few times.
+static void stateSuperFlyingKickRaphael(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	const LvlPlayerFields* f = p->pf;
+	const TchrCharacter* ch = p->chr;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		sfkStart(c, false);
+		p->sfkVictim = NULL;
+		p->superFlyingKickHasHit = false;
+		p->superFlyingRollWaitingForFreezeEnd = false;
+		p->superFlyingKickHitCount = 0;
+		p->superFlyingKickHitDamageAccumulated = 0;
+		break;
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		bool finished = false;
+		if (p->c.attackState != ATTACK_NONE) {
+			finished = (p->c.attackState == ATTACK_RECOVERY && p->superFlyingKickHasHit) || updateAttack(p, dt, HOMING_NORMAL);
+			if (finished && p->c.attackState != ATTACK_RECOVERY && p->superFlyingKickHasHit) {
+				p->c.attackState = ATTACK_DELIVERY;
+				finished = false;
+			}
+			if (superFlyingKickAttackChecks(c, dt))
+				break;
+		}
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickStartup") && !p->sfkVictim) {
+			sfkLaunch(p);
+			spawnEnvFX(p, "Sprintdustfx", 0.1f, p->c.obj.flipped);
+		}
+		Enemy* v = p->sfkVictim;
+		if (v) {
+			if (isFootBasic(v) && p->sfkVictimRepositionTimer > 0 && !charIsFrozen(&v->c) && !charIsFrozen(&p->c)) {
+				if (!charAnimIs(&v->c, "SpecialflyingkickThrownTransition")) {
+					enemyPlayAnimation(v, "SpecialflyingkickThrownTransition");
+					charSetFlipped(&v->c, !p->c.obj.flipped);
+				}
+				p->sfkVictimRepositionTimer -= dt;
+				float k = 1.0f - p->sfkVictimRepositionTimer / f->superFlyingKickRepositionDuration;
+				k = k < 0 ? 0 : k > 1 ? 1 : k;
+				Vec3 a = p->sfkVictimRepositionStart, b = { p->c.obj.pos.x, p->c.obj.pos.y + 0.01f, p->c.obj.pos.z };
+				v->c.obj.pos = (Vec3){ a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k }; // Vector3.Lerp
+				if (p->sfkVictimRepositionTimer <= 0) {
+					enemyPlayAnimation(v, "SpecialflyingkickThrown");
+					playAnimation(p, "SpecialflyingkickThrow", false, 1);
+				}
+			} else if (enemyIsBoss(v) && !enemyIsInStateKnockdown(v) && !v->c.canBeHurt) {
+				// (a boss out of its knockdown: let go)
+				v->c.canBeHurt = true;
+				v->c.canAutoScrollOverride = -1;
+				finished = true;
+			} else if (!isFootBasic(v) && !charIsFrozen(&v->c) && !charIsFrozen(&p->c)) {
+				if (p->superFlyingRollWaitingForFreezeEnd && (animIs(p, "SpecialflyingkickImpulse") || animIs(p, "SpecialflyingkickLoop"))) {
+					playAnimation(p, "SpecialflyingkickRoll", false, 1);
+					p->superFlyingRollWaitingForFreezeEnd = false;
+				} else if (animIs(p, "SpecialflyingkickRoll")) {
+					if (p->sfkVictimBounceCount < f->superFlyingKickRollBounceCount) {
+						if (p->c.speed.x == 0 && p->c.obj.pos.z <= p->superFlyingKickRollHeight) {
+							playAnimation(p, "SpecialflyingkickStartup", false, 1);
+							float speed = p->pf->superFlyingKickImpulse.speed;
+							p->c.hasAttackLoopTimer = true;
+							p->c.attackLoopTimer = p->c.currentAttack->homingLength / speed;
+							p->c.speed = (Vec3){ 1.0f * speed * (float)hValue(p), 0, 0 };
+							p->c.maxSpeed = (Vec3){ 0, 0, 0 };
+							p->c.accel = (Vec3){ 1.0f * p->pf->superFlyingKickImpulse.deceleration, 0, 0 };
+							spawnEnvFX(p, "Sprintdustfx", 0.1f, p->c.obj.flipped);
+						}
+					} else if (isOnGround(p)) {
+						finished = true;
+					}
+				} else if (p->c.anim.finished && animIs(p, "SpecialflyingkickStartup")) {
+					playAnimation(p, "SpecialflyingkickImpulse", false, 1);
+				} else if (p->c.anim.finished && animIs(p, "SpecialflyingkickImpulse")) {
+					playAnimation(p, "SpecialflyingkickLoop", false, 1);
+				} else if (animIs(p, "SpecialflyingkickImpulse") || animIs(p, "SpecialflyingkickLoop")) {
+					if (raphBounce(p, v, ch))
+						finished = true;
+				}
+				if (p->sfkVictimHurtTimer > 0) {
+					p->sfkVictimHurtTimer -= dt;
+					if (p->sfkVictimHurtTimer <= 0)
+						enemyPlayAnimation(v, enemyIdleAnim(v));
+				}
+			}
+		}
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickThrow")) {
+			if (!p->sfkVictim || (p->sfkVictimInFinisherFreeze && !charIsFrozen(&p->c))) {
+				Enemy* e2 = p->sfkVictim;
+				if (e2) {
+					enemyPlayAnimation(e2, enemyKnockdownAscendingAnim(e2));
+					float eh = (float)(e2->c.obj.flipped ? -1 : 1);
+					e2->c.obj.pos.x += f->superFlyingKickFinisherEnemyOffset[0] * -eh;
+					e2->c.obj.pos.y += 0;
+					e2->c.obj.pos.z += f->superFlyingKickFinisherEnemyOffset[1];
+				}
+				finished = true;
+			} else if (!p->sfkVictimInFinisherFreeze) {
+				Enemy* v2 = p->sfkVictim;
+				charStartFreeze(&p->c, f->superFlyingKickFinisherFreezeDuration, false);
+				charStartFreeze(&v2->c, f->superFlyingKickFinisherFreezeDuration, false);
+				p->superFlyingKickHitCount++;
+				enemyFakeHit(v2, p, sfkCountsNP(p));
+				sfkShake(p, f->superFlyingKickFinisherShakeIntensity, f->superFlyingKickFinisherShakeDuration);
+				// The victim's first anchor (local), mirrored when the player faces right (InvertFacing(!IsFacingRight)).
+				const TanmFrame* fr = &v2->c.anim.set->frames[animatorFrame(&v2->c.anim)];
+				float ax = 0, ay = 0;
+				if (fr->anchorCount > 0) {
+					ax = v2->c.anim.set->anchors[fr->anchorFirst].x;
+					ay = v2->c.anim.set->anchors[fr->anchorFirst].y;
+				}
+				if (!p->c.obj.flipped)
+					ax = -ax;
+				Vec3 pos = { v2->c.obj.pos.x + ax, v2->c.obj.pos.y - 0.1f + 0, v2->c.obj.pos.z - ay };
+				SceneObject* fx = sceneSpawnByPath(S(p), sceneSelectRandomizedFX(S(p), &gSettings.particleHitHeavyVFXPath), pos);
+				if (fx)
+					sceneSetObjectFlipped(fx, p->c.obj.flipped);
+				sfkReleaseVictim(v2);
+				p->sfkVictimInFinisherFreeze = true;
+			}
+		}
+		if (finished && !animIs(p, "SpecialflyingkickLanding")) {
+			p->sfkVictim = NULL;
+			sfkLanding(p);
+		}
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickLanding"))
+			superFlyingKickEnd(c, moving);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, isNextStateAnAttackState(p));
+		stopTrail(p);
+		sfkReleaseVictim(p->sfkVictim);
+		p->sfkVictim = NULL;
+		break;
+	}
+	(void)ch;
+}
+
+// State 55 for Donatello (and Usagi, his subclass): a zipping dash; enemies caught float while he glides on.
+static void stateSuperFlyingKickDonatello(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	const LvlPlayerFields* f = p->pf;
+	const TchrCharacter* ch = p->chr;
+	const char* fxPath = isCharacter(p, "Usagi") ? "FX\\UsagiFX" : "FX\\DonatelloFX"; // SuperFlyingKickFXPath
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		sfkStart(c, false);
+		p->c.localTimer = 0;
+		p->sfkDustFXTimer = 0;
+		p->sfkDustFXRemaining = 0;
+		p->superFlyingKickHasHit = false;
+		p->superFlyingKickHitCount = 0;
+		break;
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		bool finished = false;
+		int attackStateBefore = p->c.attackState;
+		if (p->c.attackState != ATTACK_NONE) {
+			if (p->c.attackState != ATTACK_RECOVERY || !p->superFlyingKickHasHit)
+				finished = updateAttack(p, dt, HOMING_NORMAL);
+			if (superFlyingKickAttackChecks(c, dt))
+				break;
+		}
+		if (p->c.anim.finished && animIs(p, "SpecialflyingkickStartup")) {
+			sfkLaunch(p);
+			Vec3 pos = { p->c.obj.pos.x, p->c.obj.pos.y + 0.01f, p->c.obj.pos.z };
+			FX* fx = fxSpawn(S(p), fxPath, pos);
+			if (fx) {
+				fxPlay(fx, "SpecialflyingkickvfxZip");
+				fx->obj.flipped = p->c.obj.flipped;
+			}
+			p->c.localTimer = 0.07f;
+			p->sfkDustFXTimer = 0;
+			p->sfkDustFXRemaining = 5;
+		}
+		if (!charIsFrozen(&p->c)) {
+			if (p->c.localTimer > 0) {
+				p->c.localTimer -= dt;
+				if (p->c.localTimer <= 0) {
+					FX* fx = fxSpawn(S(p), fxPath, (Vec3){ p->c.obj.pos.x, p->c.obj.pos.y + 0.01f, p->c.obj.pos.z });
+					if (fx) {
+						fxPlay(fx, "SpecialflyingkickvfxSonicboom");
+						fx->obj.flipped = p->c.obj.flipped;
+					}
+				}
+			}
+			if (p->sfkDustFXRemaining > 0) {
+				p->sfkDustFXTimer -= dt;
+				if (p->sfkDustFXTimer <= 0) {
+					spawnEnvFX(p, "Sprintdustfx", 0.1f, p->c.obj.flipped);
+					p->sfkDustFXTimer += 0.05f;
+					p->sfkDustFXRemaining--;
+				}
+			}
+		}
+		bool noneFloating = true;
+		if (p->superFlyingKickHasHit) {
+			for (int i = 0; i < p->sfkVictimCount; i++)
+				if (p->sfkVictims[i].isFloating)
+					noneFloating = false;
+			if (noneFloating && p->c.currentAttack && animIs(p, p->c.currentAttack->animLoop)) {
+				attackStateBefore = ATTACK_NONE;
+				p->superFlyingKickHasHit = false;
+			}
+		}
+		const AttackStats* atk = p->c.currentAttack;
+		if (attackStateBefore != ATTACK_RECOVERY && p->c.attackState == ATTACK_RECOVERY) {
+			if (!noneFloating) {
+				p->c.speed = (Vec3){ 1.0f * f->superFlyingKickFloatSpeed * (float)hValue(p), 0, 0 };
+				p->c.maxSpeed = p->c.speed;
+				p->c.accel = (Vec3){ ch->walkAcceleration[0], ch->walkAcceleration[0], 0 };
+				if (atk)
+					playAnimation(p, atk->animLoop, false, 1);
+			} else {
+				spawnEnvFX(p, "DustJumpLanding", 0.1f, p->c.speed.x < 0);
+			}
+		}
+		if (atk && animIs(p, atk->animRecovery) && noneFloating) {
+			p->c.accel = (Vec3){ ch->walkAcceleration[0], ch->walkAcceleration[0], charGravityAccel(&p->c) };
+			p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		}
+		if (finished && isOnGround(p))
+			superFlyingKickEnd(c, moving);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, isNextStateAnAttackState(p));
+		stopTrail(p);
+		break;
+	}
+}
+
+
+// ---- The shooting super flying kicks: Splinter's clones, Karai's lightning ----
+
+// Character.ShootProjectileAttack for them: from the attack's projectile pool, kept in the list.
+static void sfkShoot(Player* p, Vec3 pos, Vec3 dir)
+{
+	const AttackStats* a = p->c.currentAttack && p->c.currentAttack->projectileAttack >= 0
+	                           ? attackAt(S(p)->attacks, p->c.currentAttack->projectileAttack) : NULL;
+	if (!a)
+		return;
+	Projectile* pr = projectileSpawn(S(p), &p->c.obj, a, pos, dir);
+	if (pr && p->sfkProjectileCount < (int)(sizeof(p->sfkProjectiles) / sizeof(p->sfkProjectiles[0])))
+		p->sfkProjectiles[p->sfkProjectileCount++] = pr;
+}
+
+// Message 25 from one of the player's projectiles that did damage: Splinter (and Karai during her super flying
+// kick) freezes with all its clones.
+void playerOnProjectileHit(Player* p, Projectile* proj, const AttackResult* r)
+{
+	if (!attackResultDidDamage(r) || !proj->currentAttack)
+		return;
+	bool splinter = isCharacter(p, "Splinter");
+	bool karaiSpecial = p->chr->kind == TCHR_KIND_KARAI && p->c.currentAttack && p->c.currentAttack == p->attackStats[TCHR_ATTACK_SPECIAL];
+	bool karai = p->chr->kind == TCHR_KIND_KARAI && p->c.currentAttack && p->c.currentAttack == p->attackStats[TCHR_ATTACK_SUPER_FLYING_KICK];
+	float d = proj->currentAttack->freezeDuration;
+	if (karaiSpecial) {
+		for (int i = 0; i < p->karaiSpecialProjectileCount; i++)
+			charStartFreeze(&p->karaiSpecialProjectiles[i]->c, d, false);
+		charStartFreeze(&p->c, d, false);
+		return;
+	}
+	if (!splinter && !karai)
+		return;
+	for (int i = 0; i < p->sfkProjectileCount; i++)
+		charStartFreeze(&p->sfkProjectiles[i]->c, d, false);
+	charStartFreeze(&p->c, d, false);
+}
+
+// State 55 for Splinter: a pose, then clones dash out ahead of him, one after another.
+static void stateSuperFlyingKickSplinter(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	const LvlPlayerFields* f = p->pf;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		superFlyingKickFace(c, false);
+		setupCheckHeavyAttack(c);
+		setAttackSlot(p, TCHR_ATTACK_SUPER_FLYING_KICK);
+		charResetSpeed(&p->c);
+		startSpecialActivation(p);
+		p->specialActivationCanHoldFrame = true;
+		playAnimation(p, "SpecialFlyingKickStartup", false, 1);
+		animatorSetAnim(&p->vfxLayer, animFind(p->vfxLayer.set, "SpecialFlyingKickFxStartup"));
+		break;
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		bool finished = false;
+		if (p->c.attackState != ATTACK_NONE) {
+			updateAttack(p, dt, HOMING_NORMAL);
+			finished = p->c.anim.finished && animIs(p, "SpecialFlyingKickEnd");
+			if (superFlyingKickAttackChecks(c, dt))
+				break;
+		}
+		if (p->c.anim.finished) {
+			if (animIs(p, "SpecialFlyingKickStartup")) {
+				playerStartAttack(p, p->c.currentAttack, HOMING_SUPER, false);
+				playAnimation(p, "SpecialFlyingKickEnd", false, 1);
+				animatorSetAnim(&p->vfxLayer, animFind(p->vfxLayer.set, "SpecialFlyingKickFxEnd"));
+				charStartFreeze(&p->c, 0.1f, false);
+				p->trailActive = true;
+			} else if (animIs(p, "SpecialFlyingKickEnd")) {
+				p->c.accel = (Vec3){ 0, 0, charGravityAccel(&p->c) };
+				p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+			}
+		}
+		if (animIs(p, "SpecialFlyingKickEnd") && p->c.attackState == ATTACK_ANTIC && !charIsFrozen(&p->c)) {
+			p->c.attackState = ATTACK_DELIVERY;
+			p->sfkShotCount = 0;
+			p->c.localTimer = 0;
+		}
+		if (p->c.attackState == ATTACK_DELIVERY && !charIsFrozen(&p->c) && p->sfkShotCount < f->superFlyingKickCloneCount) {
+			p->c.localTimer -= dt;
+			if (p->c.localTimer <= 0) {
+				// Splinter.SpawnSuperFlyingKickClone: a clone running his way, and a zip where he stands
+				if (p->c.currentAttack && p->c.currentAttack->projectileAttack >= 0) {
+					sfkShoot(p, charProjectileSpawnPosition(&p->c), (Vec3){ 1.0f * (float)hValue(p), 0, 0 });
+					int k = sceneRandomInt(S(p), "Splinter.SpawnSuperFlyingKickClone", -2, 2);
+					Vec3 pos = { p->c.obj.pos.x, p->c.obj.pos.y + 0.01f, (float)(16 + k * 4) };
+					FX* fx = fxSpawn(S(p), "FX\\SplinterFX", pos);
+					if (fx) {
+						fxPlay(fx, "SpecialFlyingKickvfxZip");
+						fx->obj.flipped = p->c.obj.flipped;
+					}
+				}
+				p->c.localTimer = f->superFlyingKickCloneDelay;
+				p->sfkShotCount++;
+			}
+		}
+		if (finished && isOnGround(p))
+			superFlyingKickEnd(c, moving);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, isNextStateAnAttackState(p));
+		animatorStop(&p->vfxLayer);
+		stopTrail(p);
+		break;
+	}
+}
+
+// State 55 for Karai: a leap (her animation's events start the activation and the jump); landing, lightning
+// strikes ahead of her, further each time.
+static void stateSuperFlyingKickKarai(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	const LvlPlayerFields* f = p->pf;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		superFlyingKickFace(c, false);
+		setupCheckHeavyAttack(c);
+		setAttackSlot(p, TCHR_ATTACK_SUPER_FLYING_KICK);
+		charResetSpeed(&p->c);
+		p->specialActivationCanHoldFrame = true;
+		playAnimation(p, p->c.currentAttack->anim, false, 1);
+		p->sfkShotCount = 0x7fffffff; // (int.MaxValue until she lands)
+		playerStartAttack(p, p->c.currentAttack, HOMING_SUPER, false);
+		p->trailActive = true;
+		break;
+	case STEP_TICK: {
+		if (!isOnGround(p))
+			p->timeInAir += dt;
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		bool finished = false;
+		if (p->c.attackState != ATTACK_NONE) {
+			updateAttack(p, dt, HOMING_NORMAL);
+			finished = p->c.anim.finished && animIs(p, "SpecialFlyingKickEnd");
+			if (superFlyingKickAttackChecks(c, dt))
+				break;
+		}
+		if (p->c.anim.finished) {
+			finished = true;
+			p->c.accel = (Vec3){ 0, 0, charGravityAccel(&p->c) };
+			p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		}
+		if (p->c.attackState == ATTACK_DELIVERY && !charIsFrozen(&p->c) && p->sfkShotCount < f->superFlyingKickProjectileCount) {
+			p->c.localTimer -= dt;
+			if (p->c.localTimer <= 0) {
+				// Karai.SpawnSuperFlyingKickProjectile, at GetProjectileSpawnPosition: ahead of her (kept on screen)
+				if (p->c.currentAttack && p->c.currentAttack->projectileAttack >= 0) {
+					float x = p->c.obj.pos.x + (f->superFlyingKickProjectileSpacingInitial +
+					                            f->superFlyingKickProjectileSpacing * (float)p->sfkShotCount) * (float)hValue(p);
+					Rect z = sceneScreenZone(S(p));
+					if (x > (float)(z.x + z.w) - 8.0f)
+						x = (float)(z.x + z.w) - 8.0f;
+					else if (x < (float)z.x + 8.0f)
+						x = (float)z.x + 8.0f;
+					sfkShoot(p, (Vec3){ x, p->c.obj.pos.y, p->c.obj.pos.z }, (Vec3){ 1.0f * (float)hValue(p), 0, 0 });
+				}
+				p->c.localTimer = f->superFlyingKickProjectileDelay;
+				p->sfkShotCount++;
+			}
+		}
+		if (finished && isOnGround(p))
+			superFlyingKickEnd(c, moving);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, isNextStateAnAttackState(p));
+		animatorStop(&p->vfxLayer);
+		stopTrail(p);
+		break;
+	}
+}
+
+
+// ---- Each character's own super dive kick and special ----
+
+// Usagi.StateSuperDiveKick: an attack in the air first, then the dive (at her own speed), the impact and landing.
+static void stateSuperDiveKickUsagi(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		p->currentAttack = -1;
+		p->c.currentAttack = p->usagiAirSuperDiveKick; // CurrentPlayerAttack = _superDiveKickAirAttack
+		charResetSpeed(&p->c);
+		p->trailActive = true;
+		p->specialActivationCanHoldFrame = true;
+		playerStartAttack(p, p->c.currentAttack, HOMING_NORMAL, true);
+		startSpecialActivation(p);
+		p->groundImpactVictimCount = 0;
+		p->c.localTimer = 5;
+		break;
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		p->c.localTimer -= dt;
+		if (p->c.currentAttack && p->c.currentAttack == p->usagiAirSuperDiveKick) {
+			if (updateAttack(p, dt, HOMING_NORMAL)) {
+				stopAttack(p, false);
+				p->groundImpactVictimCount = 0;
+				setAttackSlot(p, TCHR_ATTACK_SUPER_DIVE_KICK);
+				float sx = currentAttack(p)->displacement[0] * (float)hValue(p);
+				p->c.speed = (Vec3){ sx, 0, p->pf->superDiveKickInitialVerticalSpeed };
+				p->c.maxSpeed = (Vec3){ p->c.speed.x, p->c.speed.y, charGravityMax(&p->c) };
+				p->c.accel.z = playerSuperDiveKickGravity(p);
+				setupCheckHeavyAttack(c);
+				startAttack(p, p->currentAttack);
+			}
+			break;
+		}
+		updateAttack(p, dt, HOMING_NORMAL);
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (isOnGround(p) || p->c.localTimer <= 0) {
+			if (p->c.attackState != ATTACK_RECOVERY) // (her own reach and freeze)
+				doGroundImpact(p, p->pf->superDiveKickGroundImpactReach, p->pf->superDiveKickGroundImpactFreeze);
+			p->c.attackState = ATTACK_RECOVERY;
+			if (checkHeavyAttack(c, dt, false, false))
+				superDiveKickLanded(p, 0);
+			else if (!animIs(p, "SpecialdivekickRecovery") && !animIs(p, "FlyingguillotineRecovery"))
+				superDiveKickLanded(p, 1);
+			else if (!charIsFrozen(&p->c) && !doSprintCheck(c, moving))
+				checkIdleInputs(c, dt, p->c.anim.finished);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, false);
+		stopTrail(p);
+		p->groundImpactVictimCount = 0;
+		break;
+	}
+}
+
+// Mondo.StateSuperDiveKick: the dive starts once the attack delivers (keeping a backflip's horizontal speed), its
+// loop cut short on the ground; no impact, and it ends into a fall.
+static void stateSuperDiveKickMondo(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		setAttackSlot(p, TCHR_ATTACK_SUPER_DIVE_KICK);
+		p->mondoSuperDiveKickHasSpeedOverride = p->c.previousState == PLAYER_STATE_BACKFLIP;
+		p->mondoSuperDiveKickSpeedOverride = p->c.speed.x;
+		charResetSpeed(&p->c);
+		p->trailActive = true;
+		p->specialActivationCanHoldFrame = true;
+		startAttack(p, p->currentAttack);
+		p->c.hasAttackLoopTimer = true;
+		p->c.attackLoopTimer = p->pf->superDiveKickLoopDuration;
+		startSpecialActivation(p);
+		p->c.localTimer = 5;
+		break;
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		p->c.localTimer -= dt;
+		if (onGround(p))
+			p->c.attackLoopTimer = 0;
+		int before = p->c.attackState;
+		if (updateAttack(p, dt, HOMING_NORMAL)) {
+			changeState(c, PLAYER_STATE_FALL);
+		} else if (p->c.attackState == ATTACK_DELIVERY && before != ATTACK_DELIVERY) {
+			float x = p->mondoSuperDiveKickHasSpeedOverride ? p->mondoSuperDiveKickSpeedOverride
+			                                                : currentAttack(p)->displacement[0] * (float)hValue(p);
+			p->c.speed = (Vec3){ x, 0, p->pf->superDiveKickInitialVerticalSpeed };
+			p->c.maxSpeed = (Vec3){ p->c.speed.x, p->c.speed.y, charGravityMax(&p->c) };
+			p->c.accel.z = playerSuperDiveKickGravity(p);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, false);
+		stopTrail(p);
+		break;
+	}
+}
+
+// Karai.StateSuperDiveKick: a hop forward once the startup ends, then a straight dive (no gravity change, no
+// impact); landing plays the recovery.
+static void stateSuperDiveKickKarai(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		setAttackSlot(p, TCHR_ATTACK_SUPER_DIVE_KICK);
+		float sx = currentAttack(p)->displacement[0] * (float)hValue(p);
+		p->c.speed = (Vec3){ sx, 0, p->pf->superDiveKickInitialVerticalSpeed };
+		p->c.maxSpeed = p->c.speed;
+		p->trailActive = true;
+		setupCheckHeavyAttack(c);
+		p->specialActivationCanHoldFrame = true;
+		startAttack(p, p->currentAttack);
+		startSpecialActivation(p);
+		p->c.localTimer = 5;
+		break;
+	}
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		if (p->c.anim.finished && animIs(p, "SpecialdivekickStartup")) {
+			p->c.obj.pos.x += (float)(20 * hValue(p));
+			p->c.obj.pos.z += 31.0f;
+		}
+		updateAttack(p, dt, HOMING_NORMAL);
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		p->c.localTimer -= dt;
+		if (isOnGround(p) || p->c.localTimer <= 0) {
+			if (p->c.attackState != ATTACK_RECOVERY) {
+				p->c.attackState = ATTACK_RECOVERY;
+				playAnimation(p, p->c.currentAttack->animRecovery, false, 1);
+			}
+			if (!checkHeavyAttack(c, dt, false, false) && !charIsFrozen(&p->c) && !doSprintCheck(c, moving))
+				checkIdleInputs(c, dt, p->c.anim.finished);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, isNextStateAnAttackState(p));
+		stopTrail(p);
+		break;
+	}
+}
+
+// Mona.UpdateSuperDiveKickGroundMovement: on the ground she keeps sliding ahead, steerable.
+static void updateSuperDiveKickGroundMovement(Ctx* c)
+{
+	Player* p = c->p;
+	const LvlPlayerFields* f = p->pf;
+	if (f->superDiveKickMoveSpeed <= 0)
+		return;
+	float ux = f->superDiveKickMoveSpeedOnlyOnInput ? 0.0f : 1.0f;
+	p->c.maxSpeed = (Vec3){ ux * f->superDiveKickMoveSpeed * (float)hValue(p), 0, charGravityMax(&p->c) };
+	p->c.accel = (Vec3){ f->superDiveKickMoveAcceleration, f->superDiveKickMoveAcceleration, charGravityAccel(&p->c) };
+	Vec2 d = getDirection(c);
+	if (!isZero(d))
+		p->c.maxSpeed = (Vec3){ f->superDiveKickMoveSpeed * d.x, f->superDiveKickMoveSpeed * d.y, charGravityMax(&p->c) };
+}
+
+// Mona.StateSuperDiveKick (after Player's, which has no impact for her): a dive that turns into a slide on the
+// ground for a while; its recovery ends like any attack.
+static void stateSuperDiveKickMona(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	stateSuperDiveKick(c, step, dt);
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		p->c.hasAttackLoopTimer = true;
+		p->c.attackLoopTimer = p->pf->superDiveKickLoopDuration;
+		break;
+	case STEP_TICK:
+		if (!isOnGround(p) && p->c.attackState == ATTACK_DELIVERY && animIs(p, "SpecialdivekickLoop"))
+			playAnimation(p, "SpecialdivekickDive", false, 1);
+		if (isOnGround(p)) {
+			if (animIs(p, "SpecialdivekickDive"))
+				playAnimation(p, "SpecialdivekickLoop", false, 1);
+			updateSuperDiveKickGroundMovement(c);
+		}
+		break;
+	}
+	if (p->c.attackState == ATTACK_RECOVERY)
+		baseStateAttack(c, step, dt, false);
+}
+
+static void stateSuperDiveKickFor(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	if (isCharacter(p, "Usagi"))
+		stateSuperDiveKickUsagi(c, step, dt);
+	else if (isMondo(p))
+		stateSuperDiveKickMondo(c, step, dt);
+	else if (p->chr->kind == TCHR_KIND_KARAI)
+		stateSuperDiveKickKarai(c, step, dt);
+	else if (isCharacter(p, "Mona"))
+		stateSuperDiveKickMona(c, step, dt);
+	else
+		stateSuperDiveKick(c, step, dt);
+}
+
+// Karai.StateSpecialAttack (after Player's): during the loop, lightning bolts every so often, both ways in turn;
+// after the last, the recovery.
+static void stateSpecialAttackKarai(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		int max = (int)(sizeof(p->karaiSpecialAnims) / sizeof(p->karaiSpecialAnims[0]));
+		for (int i = 1; i <= 9 && p->karaiSpecialAnimCount < max; i++) // ResetSpecialAttackProjectileAvailableAnims
+			p->karaiSpecialAnims[p->karaiSpecialAnimCount++] = i;
+		p->c.hasAttackLoopTimer = false;
+		p->c.localTimer = p->pf->specialAttackProjectileSpawnDelay;
+		p->karaiSpecialProjectileCount = 0;
+		break;
+	}
+	case STEP_TICK:
+		if (p->c.stateChanged || !p->c.currentAttack || !animIs(p, p->c.currentAttack->animLoop))
+			break;
+		p->c.localTimer -= dt;
+		if (p->c.localTimer <= 0) {
+			// SpawnSpecialAttackProjectile
+			if (p->c.currentAttack->projectileAttack >= 0)
+				shootProjectileAttack(p, attackAt(S(p)->attacks, p->c.currentAttack->projectileAttack), 0);
+			if (p->karaiSpecialProjectileCount >= p->pf->specialAttackProjectileSpawnCount)
+				playAnimation(p, p->c.currentAttack->animRecovery, false, 1);
+			p->c.localTimer += p->pf->specialAttackProjectileSpawnDelay;
+		}
+		break;
+	}
+}
+
+// State 55: each character's own super flying kick (Player's throws: every playable character has one).
+static void stateSuperFlyingKick(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	if (isCharacter(p, "Leo") || isCharacter(p, "Casey"))
+		stateSuperFlyingKickDash(c, step, dt);
+	else if (isCharacter(p, "Mona"))
+		stateSuperFlyingKickMona(c, step, dt);
+	else if (isMondo(p))
+		stateSuperFlyingKickMondo(c, step, dt);
+	else if (isCharacter(p, "Michelangelo"))
+		stateSuperFlyingKickMichelangelo(c, step, dt);
+	else if (isCharacter(p, "April"))
+		stateSuperFlyingKickApril(c, step, dt);
+	else if (isCharacter(p, "Raphael"))
+		stateSuperFlyingKickRaphael(c, step, dt);
+	else if (isDonatelloLike(p))
+		stateSuperFlyingKickDonatello(c, step, dt);
+	else if (isCharacter(p, "Splinter"))
+		stateSuperFlyingKickSplinter(c, step, dt);
+	else if (p->chr->kind == TCHR_KIND_KARAI)
+		stateSuperFlyingKickKarai(c, step, dt);
+}
+
+static void stateFlyingGuillotine(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		setAttackSlot(p, TCHR_ATTACK_FLYING_GUILLOTINE);
+		startAttack(p, p->currentAttack);
+		float s = currentAttack(p)->displacement[0];
+		Vec3 v = { 1.0f * hValue(p), 0.0f * hValue(p), 0.0f * hValue(p) };
+		if (p->c.homingTarget[0]) { // (toward its homing target's depth: NormalizedOrZero, times 1 / its length)
+			float dx = currentAttack(p)->homingLength * (float)hValue(p), dy = p->c.homingTarget[0]->obj.pos.y - p->c.obj.pos.y;
+			float d2 = dx * dx + dy * dy;
+			float inv = d2 != 0 ? 1.0f / (float)sqrt((double)d2) : 0;
+			v = (Vec3){ dx * inv, dy * inv, 0 };
+		}
+		p->c.speed = (Vec3){ s * v.x, s * v.y, s * v.z };
+		p->c.maxSpeed = (Vec3){ p->c.speed.x, p->c.speed.y, charGravityMax(&p->c) };
+		p->c.accel = (Vec3){ 0, 0, playerFlyingGuillotineGravity(p) };
+		setupCheckHeavyAttack(c);
+		break;
+	}
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		updateAttack(p, dt, HOMING_NORMAL);
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (isOnGround(p) && animIs(p, "FlyingguillotineLoop")) {
+			p->c.maxSpeed = (Vec3){ 0.0f, 0.0f, 1.0f * charGravityMax(&p->c) };
+			p->c.accel = (Vec3){ curWalkAccel(p).x, curWalkAccel(p).y, charGravityAccel(&p->c) };
+			playAnimation(p, "FlyingguillotineRecovery", false, 1);
+			p->c.attackState = ATTACK_RECOVERY;
+			if (p->c.vehicleType == VEHICLE_NONE)
+				spawnEnvFX(p, "DustJumpLanding", -0.1f, p->c.obj.flipped);
+		} else if (p->c.anim.finished && animIs(p, "FlyingguillotineRecovery") && !doSprintCheck(c, moving)) {
+			selectMovementState(c, true);
+		}
+		if (!checkHeavyAttack(c, dt, false, false) && !checkSpecialAttack(c, false))
+			checkRadicalMode(c, false);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, false);
+		break;
+	}
+}
+
+static void doSomersaultAttack(Player* p)
+{
+	startAttack(p, p->currentAttack);
+	p->somersaultAttackCount++;
+	p->somersaultLoopFinishedOnce = false;
+	p->c.speed.z = fmaxf(p->c.speed.z, p->settings->somersaultGravityMaxSpeed);
+	p->c.maxSpeed.z = p->settings->somersaultGravityMaxSpeed;
+	p->c.accel.z = p->settings->somersaultGravityAcceleration;
+}
+
+static void stateSomersault(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		setAttackSlot(p, TCHR_ATTACK_SOMERSAULT);
+		startAttack(p, p->currentAttack);
+		p->somersaultAttackCount = 1;
+		p->somersaultLoopFinishedOnce = false;
+		float s = currentAttack(p)->displacement[0];
+		Vec3 v = { 1.0f * hValue(p), 0.0f * hValue(p), 0.0f * hValue(p) };
+		const Character* target = p->c.homingTarget[HOMING_NORMAL];
+		if (target) { // (towards its homing target: the attack's homing length ahead, the target's Y off; Vector3.Normalize)
+			v = (Vec3){ p->c.currentAttack->homingLength * (float)hValue(p), target->obj.pos.y - p->c.obj.pos.y, 0 };
+			float inv = 1.0f / (float)sqrt((double)(v.x * v.x + v.y * v.y + v.z * v.z));
+			v = (Vec3){ v.x * inv, v.y * inv, v.z * inv };
+		}
+		p->c.speed = (Vec3){ s * v.x, s * v.y, s * v.z };
+		p->c.maxSpeed = (Vec3){ p->c.speed.x, p->c.speed.y, charGravityMax(&p->c) };
+		p->c.accel = (Vec3){ 120, 120, p->settings->somersaultGravityAcceleration };
+		setupCheckHeavyAttack(c);
+		break;
+	}
+	case STEP_TICK: {
+		p->timeInAir += dt;
+		updateAttack(p, dt, HOMING_NORMAL);
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (checkHeavyAttack(c, dt, false, false) || checkSpecialAttack(c, false) || checkRadicalMode(c, false))
+			break;
+		if (isOnGround(p) && !animIs(p, "SommersaultLanding")) {
+			p->c.maxSpeed = (Vec3){ 0.0f, 0.0f, 1.0f * charGravityMax(&p->c) };
+			p->c.accel = (Vec3){ curWalkAccel(p).x, curWalkAccel(p).y, charGravityAccel(&p->c) };
+			playAnimation(p, "SommersaultLanding", false, 1);
+			p->somersaultLoopFinishedOnce = false;
+			p->c.attackState = ATTACK_RECOVERY;
+			if (p->c.vehicleType == VEHICLE_NONE)
+				spawnEnvFX(p, "DustJumpLanding", -0.1f, p->c.obj.flipped);
+		} else if (p->c.anim.finished) {
+			if (animIs(p, "SommersaultLanding")) {
+				if (!doSprintCheck(c, moving))
+					selectMovementState(c, true);
+			} else if (animIs(p, currentAttack(p)->anim)) {
+				p->c.currentAttackDamage.valid = false;
+				playAnimation(p, "SommersaultLoop", false, 1);
+				p->somersaultLoopFinishedOnce = false;
+				p->c.maxSpeed.z = charGravityMax(&p->c);
+				p->c.accel.z = charGravityAccel(&p->c);
+			} else if (animIs(p, "SommersaultLoop")) {
+				p->somersaultLoopFinishedOnce = true;
+			}
+		}
+		if (!isOnGround(p) && !p->c.stateChanged &&
+		    ((p->c.anim.finished && p->c.attackState == ATTACK_RECOVERY) || p->somersaultLoopFinishedOnce) &&
+		    p->somersaultAttackCount < p->settings->somersaultAttackMax && shouldAttack(p))
+			doSomersaultAttack(p);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, false);
+		break;
+	}
+}
+
+// Player.StateWhirlwindAttack: with the Whirlwind status effect, any move spins into PlayerWhirlwind, walking
+// about (still facing where it started) with its dust around it until the effect wears off.
+static void stateWhirlwindAttack(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		setAttackSlot(p, TCHR_ATTACK_WHIRLWIND);
+		startAttack(p, p->currentAttack);
+		p->c.hasAttackLoopTimer = false;
+		Vec3 pos = p->c.obj.pos;
+		FX* fx = fxSpawn(S(p), gSettings.whirlwindAttackBurstStartFX, (Vec3){ pos.x, pos.y + 0.01f, pos.z });
+		if (fx) {
+			fxPlay(fx, "WhirlwindDustBurstStart");
+			fx->obj.flipped = p->c.obj.flipped;
+			fxSetLink(fx, &p->c.obj);
+		}
+		p->c.localTimer = gSettings.whirlwindAttackFXDelay;
+		p->lastMovementFlip = p->c.obj.flipped;
+		handleMovement(c, false);
+		p->trailActive = true; // (not in radical mode: the special trail colors)
+		break;
+	}
+	case STEP_TICK: {
+		p->c.localTimer -= dt;
+		if (p->c.localTimer <= 0 && (!p->whirlwindFX || !p->whirlwindFX->obj.active)) {
+			Vec3 pos = p->c.obj.pos;
+			p->whirlwindFX = fxSpawn(S(p), gSettings.whirlwindAttackFX, (Vec3){ pos.x, pos.y + 0.01f, pos.z });
+			if (p->whirlwindFX) {
+				fxPlay(p->whirlwindFX, "WhirlwindDustLoop");
+				p->whirlwindFX->obj.flipped = p->c.obj.flipped;
+				fxSetLink(p->whirlwindFX, &p->c.obj);
+			}
+		}
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (!playerHasStatusEffect(p, PLAYER_STATUS_WHIRLWIND)) {
+			p->c.hasAttackLoopTimer = true;
+			p->c.attackLoopTimer = 0;
+			if (p->whirlwindFX && p->whirlwindFX->obj.active && !whirlwindFXIs(p, "WhirlwindDustEnd"))
+				fxPlay(p->whirlwindFX, "WhirlwindDustEnd");
+		}
+		if (updateAttack(p, dt, HOMING_NORMAL)) {
+			if (!doSprintCheck(c, moving))
+				selectMovementState(c, true);
+		} else {
+			handleMovement(c, false);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		stopAttack(p, false);
+		p->c.obj.flipped = p->lastMovementFlip;
+		if (p->whirlwindFX && p->whirlwindFX->obj.active && !whirlwindFXIs(p, "WhirlwindDustEnd"))
+			fxPlay(p->whirlwindFX, "WhirlwindDustEnd");
+		stopTrail(p);
+		break;
+	}
+}
+
+static void stateSlidingKick(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	const TchrCharacter* ch = p->chr;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		p->c.homingTarget[0] = NULL;
+		setAttackSlot(p, TCHR_ATTACK_SLIDING_KICK);
+		startAttack(p, p->currentAttack);
+		p->c.hasAttackLoopTimer = true;
+		p->c.attackLoopTimer = ch->slidingKickLoopDuration;
+		Vec3 v = { 1.0f * hValue(p), 0.0f * hValue(p), 0.0f * hValue(p) };
+		if (p->c.homingTarget[0]) { // (its homing target: straight at it, level)
+			Character* t = p->c.homingTarget[0];
+			float dx = t->obj.pos.x - p->c.obj.pos.x, dy = t->obj.pos.y - p->c.obj.pos.y;
+			if (dx != 0 || dy != 0) { // (NormalizedOrZero: Vector3.Normalize, by the length's inverse)
+				float inv = 1.0f / (float)sqrt((double)(dx * dx + dy * dy));
+				v = (Vec3){ dx * inv, dy * inv, 0 };
+			} else {
+				v = (Vec3){ 0, 0, 0 };
+			}
+		}
+		float s = p->settings->slidingKickImpulse[0];
+		p->c.speed = (Vec3){ v.x * s, v.y * s, v.z * s };
+		p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		p->c.accel = (Vec3){ p->settings->slidingKickImpulse[1], p->settings->slidingKickImpulse[1], charGravityAccel(&p->c) };
+		dashSparks(p, p->c.obj.flipped, VEHICLE_SPARK_START);
+		setupCheckHeavyAttack(c);
+		break;
+	}
+	case STEP_TICK: {
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		int attackStateBefore = p->c.attackState;
+		bool finished = updateAttack(p, dt, HOMING_NORMAL);
+		if (attackStateBefore != ATTACK_DELIVERY && p->c.attackState == ATTACK_DELIVERY) {
+			if (p->c.vehicleType == VEHICLE_NONE)
+				spawnEnvFX(p, "Slideattackdust", 0.1f, p->c.obj.flipped);
+			scenePlaySound(S(p), p->pf->slidingKickSound);
+		}
+		if (!isOnGround(p)) {
+			changeState(c, PLAYER_STATE_FALL);
+			break;
+		}
+		if (checkHeavyAttack(c, dt, false, true) || checkSpecialAttack(c, true) || checkRadicalMode(c, true))
+			break;
+		if (p->c.attackState == ATTACK_RECOVERY) {
+			if (!doSprintCheck(c, moving))
+				checkIdleInputs(c, dt, false);
+			if (p->c.stateChanged)
+				break;
+		}
+		if (finished)
+			selectMovementState(c, true);
+		if (!p->c.stateChanged)
+			dashSparks(p, p->c.obj.flipped, VEHICLE_SPARK_LOOP);
+		break;
+	}
+	case STEP_POSTTICK:
+		preventPitFalloff(c);
+		break;
+	case STEP_DESTRUCTOR:
+		dashSparks(p, p->c.obj.flipped, VEHICLE_SPARK_END);
+		stopAttack(p, false);
+		break;
+	}
+}
+
+// Mondo kicks off a wall: he stops, plays the wall animation, then jumps away from it.
+static void stateWallJump(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	(void)dt;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		p->c.accel = p->c.speed = p->c.maxSpeed = (Vec3){ 0, 0, 0 };
+		p->c.hasOverrideDecel = false;
+		playAnimation(p, "JumpWall", false, 1);
+		break;
+	case STEP_TICK:
+		if (p->c.anim.finished) {
+			p->c.obj.flipped = !p->c.obj.flipped;
+			bool flipped = p->c.obj.flipped;
+			changeState(c, PLAYER_STATE_JUMP);
+			p->c.obj.flipped = flipped;
+			p->c.speed.x = p->chr->wallJumpHorizontalImpulse * (float)hValue(p);
+			p->c.speed.z = p->chr->wallJumpVerticalImpulse;
+			p->c.maxSpeed.x = p->c.speed.x;
+			p->hasWallJumped = true;
+			p->wallJumpMovementDelayTimer = p->chr->wallJumpMovementDelay;
+		}
+		break;
+	}
+}
+
+static void stateWaitForGameLoad(Ctx* c, int step, float dt)
+{
+	(void)dt;
+	if (step == STEP_CONSTRUCTOR)
+		charSetBodyEnabled(&c->p->c, c->p->c.scene, false);
+	else if (step == STEP_DESTRUCTOR)
+		charSetBodyEnabled(&c->p->c, c->p->c.scene, true);
+}
+
+// ---- Grabs ----
+
+static void clearActionBackBuffers(Player* p);
+
+// Character.GetGrabVictim: an enemy on the ground in front within grab reach (scene order).
+static Character* getGrabVictim(Player* p)
+{
+	if (!p->c.cls->canGrab || mutApplied(p)) // (CanCurrentlyGrab: not while mutated)
+		return NULL;
+	Scene* s = S(p);
+	for (int i = 0; i < s->objectCount; i++) {
+		if (sceneKindAt(s, i) != OBJ_ENEMY)
+			continue;
+		SceneObject* o = s->objects[i];
+		Character* e = (Character*)o;
+		if (o->active && charCanCurrentlyBeGrabbed(e) && !charIsDead(e) && o->visibleOnScreen && charOnGround(e) &&
+		    (charIsFacing(&p->c, o) || fabsf(p->c.obj.pos.x - o->pos.x) < gSettings.grabFacingDistanceThreshold) &&
+		    charIsGrabVictimInRange(&p->c, e))
+			return e;
+	}
+	return NULL;
+}
+
+// StateWalk's grab trigger: walking into a grabbable enemy for a moment grabs it.
+static bool checkGrabTrigger(Ctx* c, float dt)
+{
+	Player* p = c->p;
+	Character* victim = getGrabVictim(p);
+	if (victim != p->grabTriggerPotentialTarget) {
+		p->grabTriggerPotentialTarget = victim;
+		p->grabTriggerTimer = 0;
+	}
+	if (victim && !p->htp.disallowGrabbingEnemies &&
+	    parisAngleBetween(victim->obj.pos.x - p->c.obj.pos.x, victim->obj.pos.y - p->c.obj.pos.y, p->c.maxSpeed.x,
+	                      p->c.maxSpeed.y) < 0.7853982f) {
+		p->grabTriggerTimer += dt;
+		if (p->grabTriggerTimer > gSettings.grabTriggerDelay) {
+			p->c.grabTarget = victim;
+			changeState(c, PLAYER_STATE_GRAB);
+			return true;
+		}
+	}
+	return false;
+}
+
+static void startGrabRecovery(Player* p)
+{
+	p->grabRecoveryTimer = p->pf->grabRecovery;
+	p->isInGrabRecovery = true;
+}
+
+static void stopGrabRecovery(Player* p)
+{
+	p->grabRecoveryTimer = 0;
+	p->isInGrabRecovery = false;
+}
+
+// Player.CanCurrentlyBeGrabbed
+static bool cvtCanCurrentlyBeGrabbed(const Character* ch)
+{
+	const Player* p = (const Player*)ch;
+	if (!charBaseCanCurrentlyBeGrabbed(ch) || mutApplied(p) || p->isInGrabRecovery || playerHasStatusEffect(p, PLAYER_STATUS_WHIRLWIND))
+		return false;
+	if (ch->state == PLAYER_STATE_TAUNT && playerHasStatusEffect(p, PLAYER_STATUS_TRICKSTER))
+		return false;
+	switch (ch->state) {
+	case 22: case 30: case 33: case 34: case 35: case 36: case 41: case 42: case 43: case 44: case 45: case 46: case 47:
+	case 48: case 49: case 50: case 59: case 65: case 75: case 76: case 77: case 87: case 88:
+		return false;
+	default:
+		return !charIsDead(ch);
+	}
+}
+
+// Player.StopGrab
+static void cvtStopGrab(Character* ch, Scene* s, int reason)
+{
+	Player* p = (Player*)ch;
+	if (ch->state != PLAYER_STATE_GRAB)
+		return;
+	if ((reason == STOP_GRAB_VICTIM_INTERRUPTED || reason == STOP_GRAB_SIMULTANEOUS_ARBITRATION) && ch->grabTarget) {
+		p->grabAbortTarget = ch->grabTarget;
+		Ctx c = ctxOf(p);
+		changeState(&c, PLAYER_STATE_GRAB_ABORT);
+	}
+	charStopGrab(ch, s, reason);
+}
+
+// Player.OnAttackOutcome: blocked in the air, it drops straight down; a landed aerial hit stops the rise.
+static void cvtOnAttackOutcome(Character* ch, Scene* s, const AttackResult* r)
+{
+	(void)s;
+	Player* p = (Player*)ch;
+	// (A player thrown into another player: only with more players.)
+	if (r->result == RESULT_BLOCKED && !isOnGround(p)) {
+		ch->speed.x = 0;
+		ch->maxSpeed.x = 0;
+	}
+	if (ch->state == PLAYER_STATE_SUPER_DIVE_KICK && attackResultDidDamage(r) &&
+	    p->groundImpactVictimCount < (int)(sizeof(p->groundImpactVictims) / sizeof(p->groundImpactVictims[0])))
+		p->groundImpactVictims[p->groundImpactVictimCount++] = r->victim;
+	if (ch->currentAttackDamage.valid && ch->currentAttackDamage.hasHit && isInAerialAttack(p))
+		ch->speed.z = 0;
+	// Mondo.OnAttackOutcome: his dive kick's hit, a jump next tick
+	if (isMondo(p) && ch->currentAttackDamage.valid && ch->currentAttackDamage.hasHit && ch->state == PLAYER_STATE_DIVE_KICK)
+		p->wantsToJumpAfterDiveKick = true;
+	superFlyingKickOnAttackOutcome(p, r); // (each character's override, after Player's)
+}
+
+// Player.StopGrabReaction: let go of (the grab reaction state isn't ported yet), the player can't be grabbed
+// again for a moment.
+static void cvtStopGrabReaction(Character* ch, Scene* s, int reason)
+{
+	Player* p = (Player*)ch;
+	if (ch->state == PLAYER_STATE_GRAB_REACTION) {
+		charStopGrabReaction(ch, s, reason);
+		if (reason == STOP_GRAB_ATTACKER_INTERRUPTED || reason == STOP_GRAB_ATTACKER_DISAPPEARED) {
+			Ctx c = ctxOf(p);
+			changeState(&c, PLAYER_STATE_IDLE);
+		}
+	}
+	startGrabRecovery(p);
+}
+
+// Player.StartGrabReaction: held by an enemy (message 39, PlayerGrabbed: the stage's challenges count it)
+static void cvtStartGrabReaction(Character* ch, Scene* s, Character* attacker)
+{
+	if (((Player*)ch)->htp.invincibility)
+		return;
+	charStartGrabReaction(ch, s, attacker);
+	challengesPlayerGrabbed(s);
+	Ctx c = ctxOf((Player*)ch);
+	changeState(&c, PLAYER_STATE_GRAB_REACTION);
+}
+
+static void stateGrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		charResetSpeed(ch);
+		playAnimation(p, "Held", false, 1);
+		p->showGrabReactionHUD = true;
+		p->grabReactionDuration = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY
+		                              ? ((const Enemy*)ch->grabInstigator)->data->e.grabDuration
+		                              : 2.0f;
+		ch->wasStateInterrupted = true;
+		break;
+	case STEP_TICK:
+		charUpdateGrabReaction(ch, s, dt);
+		if (!ch->grabInstigator || !ch->grabInstigator->obj.active) {
+			charStopGrabReactionV(ch, s, STOP_GRAB_ATTACKER_DISAPPEARED);
+		} else {
+			p->grabReactionDuration -= dt;
+			if (p->grabReactionDuration <= 0 || (p->in && (p->in->pressed & PLAYER_BUTTON_BACKFLIP)))
+				changeState(c, PLAYER_STATE_ROLL);
+			else if (shouldSpecialAttack(p, true)) {
+				if (specialPorted(p, PLAYER_STATE_SPECIAL_ATTACK) && tryStartAttack(p, TCHR_ATTACK_SPECIAL))
+					changeState(c, PLAYER_STATE_SPECIAL_ATTACK);
+			}
+		}
+		break;
+	case STEP_DESTRUCTOR:
+		if (ch->grabInstigator && ch->grabInstigator->obj.active)
+			charStopGrabReactionV(ch, s, ch->nextState == 51 ? STOP_GRAB_VICTIM_NORMAL_REACTION : STOP_GRAB_VICTIM_INTERRUPTED);
+		p->showGrabReactionHUD = false;
+		break;
+	}
+}
+
+bool gGrabEscapeMash = true;
+bool gAutoBackAttack = false;          // (SettingsSaveGame.StaticAutoBackAttack: DefaultAutoBackAttack)
+int  gSprintOnAnalogFlickOverride = -1; // (StaticSprintOnAnalogFlick from the options; -1: the settings' default)
+
+// (SettingsSaveGame.StaticSprintOnAnalogFlick)
+static bool sprintOnAnalogFlick(const Player* p)
+{
+	return gSprintOnAnalogFlickOverride >= 0 ? gSprintOnAnalogFlickOverride != 0 : p->settings->sprintOnAnalogFlick != 0;
+}
+
+// (NonPlayerCharacter.CanBeTargeted, EnemySpawn's: active, shown, on screen, not KO'd or knocked down, not inactive)
+static bool backKickTarget(const Enemy* e)
+{
+	const Character* c = &e->c;
+	return c->obj.active && c->visible && c->obj.visibleOnScreen && !enemyIsInStateKO(e) && !enemyIsInStateKnockdown(e) &&
+	       c->state != ENEMY_INACTIVE && !charIsDead(c);
+}
+
+// Player.ShouldDoBackKickAttack (the Automatic back attacks option): on the ground, unmutated, no enemy ahead within
+// BackKickFrontDetectionLength (64) and BackKickFrontDetectionDepth (-16, 16) but one behind within the same
+// (GameSettings' values, every level's)
+static bool shouldDoBackKickAttack(Player* p)
+{
+	if (!gAutoBackAttack || !onGround(p) || mutApplied(p))
+		return false;
+	const Scene* s = S(p);
+	Vec3 P = p->c.obj.pos;
+	bool flipped = p->c.obj.flipped;
+	int fx = (int)(flipped ? P.x - 64.0f - 1.0f : P.x + 1.0f), bx = (int)(flipped ? P.x + 1.0f : P.x - 64.0f - 1.0f);
+	int ry = (int)(P.y + -16.0f), rw = 64, rh = 32;
+	for (int pass = 0; pass < 2; pass++) {
+		int rx = pass == 0 ? fx : bx;
+		for (int i = 0; i < s->objectCount; i++) {
+			const SceneObject* o = s->objects[i];
+			if (o->kind != OBJ_ENEMY || !backKickTarget((const Enemy*)o))
+				continue;
+			// (Rectangle.Contains of its Position2D: GameObject2d's X and Y, its height not in it)
+			float x = o->pos.x, y = o->pos.y;
+			if (x >= (float)rx && x < (float)(rx + rw) && y >= (float)ry && y < (float)(ry + rh))
+				return pass == 1;
+		}
+	}
+	return false;
+}
+
+// _buttonMashAnim.Play: the prompt over the player, Buttonmash (Buttonhold with the hold to escape option), from its start
+void playerShowButtonMash(Player* p)
+{
+	p->buttonMashVisible = true;
+	p->buttonMashHold = !gGrabEscapeMash;
+	p->buttonMashSerial++;
+}
+
+// Player.IsInStateGrabReaction: held by something (a grab, a lasso, a whip, a bite...) or frozen, burnt, shocked
+static bool isInStateGrabReaction(const Character* ch)
+{
+	int st = ch->state;
+	return (st >= 40 && st <= 50) || (st >= 75 && st <= 77);
+}
+
+static bool cvtHurt(Character* ch, Scene* s, const DamageInfo* d);
+
+static void startSpecialGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions,
+                             uint8_t state);
+
+void playerStartLassoGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions)
+{
+	startSpecialGrab(p, attacker, attack, delay, repetitions, PLAYER_STATE_LASSO_GRAB_REACTION);
+}
+
+void playerStartWhipGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions)
+{
+	startSpecialGrab(p, attacker, attack, delay, repetitions, PLAYER_STATE_WHIP_GRAB_REACTION);
+}
+
+static void startSpecialGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions,
+                             uint8_t state)
+{
+	challengesPlayerGrabbed(S(p)); // (message 39)
+	p->recurringDamage = damageInfoGenerate(attack, &((Character*)attacker)->obj);
+	// (the hit a knockdown out of it starts from: new AttackResultEx(this, damage))
+	p->c.pendingHit = (AttackResult){ .valid = true, .victim = &p->c.obj, .damage = p->recurringDamage, .result = RESULT_UNAFFECTED };
+	p->c.grabInstigator = (Character*)attacker;
+	p->recurringDamageDelay = delay;
+	p->recurringDamageCount = repetitions;
+	Ctx c = ctxOf(p);
+	changeState(&c, state);
+}
+
+static void interruptSpecialGrab(Player* p, uint8_t state)
+{
+	if (p->c.state != state)
+		return;
+	p->c.wasStateInterrupted = false;
+	Ctx c = ctxOf(p);
+	selectMovementState(&c, true);
+}
+
+void playerInterruptLassoGrab(Player* p) { interruptSpecialGrab(p, PLAYER_STATE_LASSO_GRAB_REACTION); }
+
+void playerStartGrabRecovery(Player* p) { startGrabRecovery(p); }
+
+bool playerCanCurrentlyBeSmallBiteGrabbed(const Player* p)
+{
+	// (base.CanCurrentlyBeGrabbed: Character's, not Player's)
+	return charBaseCanCurrentlyBeGrabbed(&p->c) && !mutApplied(p) && p->smallBiteGrabTimer <= 0 && p->c.state != PLAYER_STATE_ROLL;
+}
+
+void playerStartSmallBiteGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions,
+                              bool immediateFromSpawn)
+{
+	charFaceObject(&p->c, &((Character*)attacker)->obj);
+	p->smallBiteImmediateFromSpawn = immediateFromSpawn;
+	startSpecialGrab(p, attacker, attack, delay, repetitions, PLAYER_STATE_SMALL_BITE_GRAB_REACTION);
+}
+
+void playerInterruptSmallBiteGrab(Player* p)
+{
+	if (p->c.state != PLAYER_STATE_SMALL_BITE_GRAB_REACTION)
+		return;
+	Ctx c = ctxOf(p);
+	selectMovementState(&c, true);
+}
+
+void playerStartBigBiteGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions)
+{
+	startSpecialGrab(p, attacker, attack, delay, repetitions, PLAYER_STATE_BIG_BITE_GRAB_REACTION);
+	scenePlaySound(S(p), p->pf->infoBittenSound);
+}
+
+void playerStartPizzaMonsterBiteGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, float delay, int repetitions)
+{
+	startSpecialGrab(p, attacker, attack, delay, repetitions, PLAYER_STATE_PIZZA_MONSTER_BITE_GRAB_REACTION);
+}
+
+void playerInterruptPizzaMonsterBiteGrab(Player* p)
+{
+	if (p->c.state != PLAYER_STATE_PIZZA_MONSTER_BITE_GRAB_REACTION)
+		return;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_JUMP);
+}
+
+void playerInterruptBigBiteGrab(Player* p)
+{
+	if (p->c.state != PLAYER_STATE_BIG_BITE_GRAB_REACTION)
+		return;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_JUMP);
+}
+
+// Player.StartGrabReactionRecurringDamage
+static void startRecurringDamage(Player* p, bool removeGravity)
+{
+	Character* ch = &p->c;
+	if (removeGravity) {
+		charResetSpeed(ch);
+	} else {
+		ch->accel = (Vec3){ 0, 0, charGravityAccel(ch) };
+		ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+	}
+	p->grabReactionDuration = isinf(p->recurringDamageDelay) ? INFINITY : p->recurringDamageDelay * (float)p->recurringDamageCount;
+	p->grabReactionDurationMaxTimeRemoved = p->grabReactionDuration * (1.0f - gSettings.grabReactionMinimumLengthFactor);
+	p->recurringDamageTimer = p->recurringDamageDelay;
+	p->grabReactionDurationTimeRemoved = 0;
+	p->grabReactionAlternateAnimTimer = 9999;
+}
+
+// Player.UpdateGrabReactionRecurringDamage: 0 none, 1 KO, 2 ended (out of it)
+static int updateRecurringDamage(Ctx* c, float dt, bool doDamage)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	if (doDamage) {
+		p->recurringDamageTimer -= dt;
+		if (p->recurringDamageTimer <= 0) {
+			p->recurringDamageTimer += p->recurringDamageDelay;
+			bool alive = !charIsDead(ch);
+			if ((!p->recurringDamageHitsLimited || p->recurringDamageHitsBeforeCleared > 0) && p->recurringDamage.valid) {
+				bool canBeHurt = ch->canBeHurt;
+				ch->canBeHurt = true;
+				cvtHurt(ch, s, &p->recurringDamage);
+				ch->canBeHurt = canBeHurt;
+				if (p->recurringDamageHitsLimited)
+					p->recurringDamageHitsBeforeCleared--;
+			}
+			if (charIsDead(ch) && alive)
+				return 1;
+		}
+	}
+	p->grabReactionDuration -= dt;
+	Character* gi = ch->grabInstigator;
+	if (p->grabReactionDuration <= 0 || (!p->grabReactionFrozen && (!gi || charIsDead(gi) || !gi->obj.active))) // (IsKO: dead)
+		return 2;
+	if (!isinf(p->grabReactionDuration) &&
+	    (pressed(c, PLAYER_BUTTON_ATTACK) || pressed(c, PLAYER_BUTTON_JUMP) || pressed(c, PLAYER_BUTTON_SPECIAL) ||
+	     pressed(c, PLAYER_BUTTON_BACKFLIP))) {
+		p->grabReactionAlternateAnimTimer = 0.5f;
+		if (animIs(p, "GrabbedMauser")) {
+			charPlayAnimation(gi, "GrabMash", true, 1);
+			playAnimation(p, "GrabbedMauserMash", true, 1);
+		} else if (animIs(p, "GrabbedMothermauserLoop")) {
+			playAnimation(p, "GrabbedMothermauserMash", true, 1);
+		} else if (animIs(p, "HeldLasso")) {
+			playAnimation(p, "HeldLassoMash", true, 1);
+		} else if (!animIs(p, "GrabbedMauserMash") && !animIs(p, "GrabbedMothermauserStart") &&
+		           !animIs(p, "GrabbedMothermauserMash") && !animIs(p, "HeldLassoMash")) {
+			charStartShake(ch, gSettings.grabReactionShakeDuration, gSettings.grabReactionShakeFrequency,
+			               gSettings.grabReactionShakeAmplitude);
+		}
+		if (p->grabReactionDurationTimeRemoved < p->grabReactionDurationMaxTimeRemoved) {
+			p->grabReactionDurationTimeRemoved += gSettings.grabReactionLengthReductionPerInput;
+			p->grabReactionDuration -= gSettings.grabReactionLengthReductionPerInput;
+		}
+	}
+	if (!gGrabEscapeMash && !isinf(p->grabReactionDuration) && p->grabReactionAlternateAnimTimer < 9999 &&
+	    (held(c, PLAYER_BUTTON_ATTACK) || held(c, PLAYER_BUTTON_JUMP) || held(c, PLAYER_BUTTON_SPECIAL) ||
+	     held(c, PLAYER_BUTTON_BACKFLIP))) {
+		p->grabReactionAlternateAnimTimer += dt;
+		if (p->grabReactionDurationTimeRemoved < p->grabReactionDurationMaxTimeRemoved) {
+			p->grabReactionDurationTimeRemoved += dt;
+			p->grabReactionDuration -= dt;
+		}
+	}
+	p->grabReactionAlternateAnimTimer -= dt;
+	if (p->grabReactionAlternateAnimTimer <= 0) {
+		if (animIs(p, "GrabbedMauserMash")) {
+			charPlayAnimation(gi, "Grab", true, 1);
+			playAnimation(p, "GrabbedMauser", true, 1);
+		} else if (animIs(p, "GrabbedMothermauserMash")) {
+			playAnimation(p, "GrabbedMothermauserLoop", true, 1);
+		} else if (animIs(p, "HeldLassoMash")) {
+			playAnimation(p, "HeldLasso", true, 1);
+		}
+	}
+	return 0;
+}
+
+static void updateHowToPlayHurtReactionDelay(Player* p, float dt);
+static bool shouldEscapeRoll(Player* p);
+static bool shouldWakeUpRoll(Player* p);
+static void startEscapeRoll(Ctx* c);
+static void startWakeUpRoll(Ctx* c);
+
+bool playerCanCurrentlyBeGrabbedForBigGrab(const Player* p)
+{
+	// (base.CanCurrentlyBeGrabbed: Character's, not Player's)
+	return charBaseCanCurrentlyBeGrabbed(&p->c) && !mutApplied(p) && p->c.state != 22 && p->c.state != PLAYER_STATE_ROLL;
+}
+
+void playerStartRatKingGrab(Player* p, struct Enemy* attacker, const AttackStats* attack, int swingCount)
+{
+	p->ratKingSwingCount = swingCount;
+	challengesPlayerGrabbed(S(p)); // (message 39; its recurring damage never ends by time)
+	p->recurringDamage = damageInfoGenerate(attack, &((Character*)attacker)->obj);
+	p->c.pendingHit = (AttackResult){ .valid = true, .victim = &p->c.obj, .damage = p->recurringDamage, .result = RESULT_UNAFFECTED };
+	p->c.grabInstigator = (Character*)attacker;
+	p->recurringDamageDelay = INFINITY;
+	p->recurringDamageCount = 0x7FFFFFFF;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_RAT_KING_GRAB_REACTION);
+	scenePlaySound(S(p), p->pf->infoSwangAroundSound);
+}
+
+void playerPreEndRatKingGrab(Player* p)
+{
+	p->c.wasStateInterrupted = false;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_RAT_KING_GRAB_REACTION_END);
+}
+
+void playerEndRatKingGrab(Player* p, const DamageInfo* dmg)
+{
+	p->damageOnLand = true;
+	p->landDamage = charGetDamage(dmg, &p->c);
+	// (its current hit: this one)
+}
+
+void playerStartMouserModel3Grab(Player* p, struct Enemy* attacker, const AttackStats* attack, int swingCount)
+{
+	p->ratKingSwingCount = swingCount; // (_ratKingSwingCount)
+	challengesPlayerGrabbed(S(p)); // (message 39; its recurring damage never ends by time)
+	p->recurringDamage = damageInfoGenerate(attack, &((Character*)attacker)->obj);
+	p->c.pendingHit = (AttackResult){ .valid = true, .victim = &p->c.obj, .damage = p->recurringDamage, .result = RESULT_UNAFFECTED };
+	p->c.grabInstigator = (Character*)attacker;
+	p->recurringDamageDelay = INFINITY;
+	p->recurringDamageCount = 0x7FFFFFFF;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION);
+	scenePlaySound(S(p), p->pf->infoSwangAroundSound);
+}
+
+void playerStartMouserModel3Swing(Player* p)
+{
+	Character* ch = &p->c;
+	if (!ch->grabInstigator || ch->state != PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION)
+		return;
+	Vec3 g = ch->grabInstigator->obj.pos;
+	ch->obj.pos = (Vec3){ g.x, g.y - 0.1f, g.z };
+	playAnimation(p, "SwingingChargeGrabAntic", false, 1);
+}
+
+void playerInterruptMouserModel3Grab(Player* p)
+{
+	if (p->c.state != PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION)
+		return;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_IDLE);
+}
+
+void playerPreEndMouserModel3Grab(Player* p)
+{
+	p->c.wasStateInterrupted = false;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION_END);
+}
+
+void playerEndMouserModel3Grab(Player* p, const DamageInfo* dmg)
+{
+	p->damageOnLand = true;
+	p->landDamage = charGetDamage(dmg, &p->c);
+}
+
+void playerStartSuperShredderGrab(Player* p, struct Enemy* attacker, const AttackStats* attack)
+{
+	challengesPlayerGrabbed(S(p)); // (message 39; its recurring damage never ends by time)
+	p->recurringDamage = damageInfoGenerate(attack, &((Character*)attacker)->obj);
+	p->c.pendingHit = (AttackResult){ .valid = true, .victim = &p->c.obj, .damage = p->recurringDamage, .result = RESULT_UNAFFECTED };
+	p->c.grabInstigator = (Character*)attacker;
+	p->recurringDamageDelay = INFINITY;
+	p->recurringDamageCount = 0x7FFFFFFF;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_SUPER_SHREDDER_GRAB_REACTION);
+	scenePlaySound(S(p), p->pf->infoSwangAroundSound);
+}
+
+void playerInterruptSuperShredderGrab(Player* p)
+{
+	if (p->c.state != PLAYER_STATE_SUPER_SHREDDER_GRAB_REACTION)
+		return;
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_IDLE);
+}
+
+void playerEndSuperShredderGrab(Player* p, const DamageInfo* dmg)
+{
+	p->damageOnLand = true;
+	p->landDamage = charGetDamage(dmg, &p->c);
+	if (p->c.state == PLAYER_STATE_FROZEN_REACTION) { // (_currentHitReceivedResult: the throw's, for the crystal)
+		p->recurringDamage = *dmg;
+		p->c.currentHit = (AttackResult){ .valid = true, .victim = &p->c.obj, .damage = *dmg, .result = RESULT_UNAFFECTED };
+	}
+}
+
+void playerSetGrabReactionPosition(Player* p, Vec3 pos)
+{
+	if (!isInStateGrabReaction(&p->c))
+		return;
+	p->c.localTimer = 5;
+	p->c.obj.pos = (Vec3){ pos.x, pos.y + 0.001f, pos.z };
+}
+
+void playerStartThrown(Player* p, Character* instigator, Vec3 startPosition, float dir, Impulse horizontal, Impulse vertical,
+                       const float impulseFactors[2], Impulse depth, const DamageInfo* throwDamage)
+{
+	charStartThrown(&p->c, S(p), instigator, startPosition, dir, horizontal, vertical, impulseFactors, depth, throwDamage);
+	Ctx c = ctxOf(p);
+	extern bool enemyIsParadoxShredder(const SceneObject* o);
+	if (instigator && enemyIsParadoxShredder(&instigator->obj)) { // (Player.StartThrown: his crystal)
+		p->recurringDamageDelay = gSettings.frozenDamageDelay;
+		p->recurringDamageCount = gSettings.frozenDamageParadoxShredderRepetitions;
+		p->recurringDamageHitsLimited = true;
+		p->recurringDamageHitsBeforeCleared = 1;
+		p->frozenCanBeHurtFromOutside = true;
+		p->frozenParadoxCrystal = true;
+		changeState(&c, PLAYER_STATE_FROZEN_REACTION);
+		return;
+	}
+	changeState(&c, PLAYER_STATE_THROWN);
+}
+
+// Where the MouserModel3's claw holds the player: at its arms' end and so far ahead
+static Vec3 mouserModel3HoldPosition(const Character* g, float ahead)
+{
+	const struct Enemy* e = (const struct Enemy*)g;
+	float h = g->obj.flipped ? -1.0f : 1.0f;
+	return (Vec3){ g->obj.pos.x + enemyMouserModel3ArmsTileLength(e) + ahead * h, g->obj.pos.y - 0.1f, g->obj.pos.z };
+}
+
+// Player.StateMouserModel3GrabReaction: pulled in by the claw, then swung round (the grabber places it)
+static void stateMouserModel3GrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	bool mm3 = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY &&
+	           enemyIsMouserModel3((const struct Enemy*)ch->grabInstigator);
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		startRecurringDamage(p, true);
+		if (mm3) {
+			charFaceObject(ch, &ch->grabInstigator->obj);
+			playAnimation(p, "Grabbedm3", false, 1);
+			ch->obj.pos = mouserModel3HoldPosition(ch->grabInstigator, 64);
+			enemyMouserModel3OnGrabbedPlayer((struct Enemy*)ch->grabInstigator);
+			charResetSpeed(ch);
+		}
+		charStartSyncedAnimSync(ch);
+		ch->canBeHurt = false;
+		p->specialGrabInstigator = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY ? (struct Enemy*)ch->grabInstigator : NULL;
+		ch->wasStateInterrupted = true;
+		ch->localTimer = 5;
+		break;
+	case STEP_TICK:
+		charUpdateGrabReaction(ch, s, dt);
+		if (animIs(p, "SwingingChargeGrabAntic"))
+			charUpdateSyncedAnimSync(ch, ch->grabInstigator, dt);
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0) {
+			selectMovementState(c, true);
+			break;
+		}
+		if (updateRecurringDamage(c, 0, false) == 2) {
+			selectMovementState(c, true);
+			break;
+		}
+		if (animIs(p, "Grabbedm3") && mm3)
+			ch->obj.pos = mouserModel3HoldPosition(ch->grabInstigator, 61);
+		if (ch->anim.finished && animIs(p, "SwingingChargeGrabAntic")) {
+			playAnimation(p, "SwingingChargeGrab", false, 1);
+			Vec3 g = ch->grabInstigator->obj.pos;
+			ch->obj.pos = (Vec3){ g.x, g.y + 0.001f, g.z };
+		}
+		break;
+	case STEP_DESTRUCTOR:
+		ch->canBeHurt = true;
+		if (ch->wasStateInterrupted && p->specialGrabInstigator && p->specialGrabInstigator->c.obj.active)
+			enemyOnSpecialGrabVictimInterrupt(p->specialGrabInstigator, s, p);
+		p->specialGrabInstigator = NULL;
+		ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+		p->recurringDamage.valid = false;
+		p->recurringDamageHitsLimited = false;
+		break;
+	}
+}
+
+// Player.StateSuperShredderGrabReaction: held by the face in Super Shredder's hand (where he is), until he throws
+static void stateSuperShredderGrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		startRecurringDamage(p, true);
+		if (ch->grabInstigator) {
+			extern bool enemyIsParadoxShredder(const SceneObject* o);
+			charSetFlipped(ch, !ch->grabInstigator->obj.flipped);
+			playAnimation(p, enemyIsParadoxShredder(&ch->grabInstigator->obj) ? "FacegrabbedCrystal" : "Facegrabbed", false, 1);
+			Vec3 g = ch->grabInstigator->obj.pos;
+			ch->obj.pos = (Vec3){ g.x, g.y - 0.001f, g.z };
+			charResetSpeed(ch);
+		}
+		ch->canBeHurt = false;
+		p->specialGrabInstigator = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY ? (struct Enemy*)ch->grabInstigator : NULL;
+		ch->wasStateInterrupted = true;
+		ch->localTimer = 5;
+		break;
+	case STEP_TICK:
+		charUpdateGrabReaction(ch, s, dt);
+		if (ch->grabInstigator) {
+			Vec3 g = ch->grabInstigator->obj.pos;
+			ch->obj.pos = (Vec3){ g.x, g.y - 0.001f, g.z };
+		}
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0)
+			selectMovementState(c, true);
+		else if (updateRecurringDamage(c, 0, false) == 2)
+			selectMovementState(c, true);
+		break;
+	case STEP_DESTRUCTOR:
+		ch->canBeHurt = true;
+		if (ch->wasStateInterrupted && p->specialGrabInstigator && p->specialGrabInstigator->c.obj.active)
+			enemyOnSpecialGrabVictimInterrupt(p->specialGrabInstigator, s, p);
+		p->specialGrabInstigator = NULL;
+		if (ch->nextState != 75) {
+			ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+			p->recurringDamage.valid = false;
+			p->recurringDamageHitsLimited = false;
+		}
+		break;
+	}
+}
+
+// Player.StateRatKingGrabReaction: in the Rat King's grip, swung round (it holds the player where it wants)
+static void stateRatKingGrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		startRecurringDamage(p, true);
+		// (its body isn't moved by its tick: the grabber places it)
+		if (ch->grabInstigator) {
+			charFaceObject(ch, &ch->grabInstigator->obj);
+			playAnimation(p, "SwingingChargeGrabAntic", false, 1);
+			ch->obj.pos = (Vec3){ ch->grabInstigator->obj.pos.x, ch->grabInstigator->obj.pos.y + 0.001f, ch->grabInstigator->obj.pos.z };
+			charResetSpeed(ch);
+		}
+		ch->canBeHurt = false;
+		p->specialGrabInstigator = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY ? (struct Enemy*)ch->grabInstigator : NULL;
+		ch->wasStateInterrupted = true;
+		ch->localTimer = (float)p->ratKingSwingCount;
+		break;
+	case STEP_TICK:
+		charUpdateGrabReaction(ch, s, dt);
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0)
+			selectMovementState(c, true);
+		else if (updateRecurringDamage(c, 0, false) == 2)
+			selectMovementState(c, true);
+		else if (ch->anim.finished && animIs(p, "SwingingChargeGrabAntic"))
+			playAnimation(p, "SwingingChargeGrab", false, 1);
+		break;
+	case STEP_DESTRUCTOR:
+		ch->canBeHurt = true;
+		if (ch->wasStateInterrupted && p->specialGrabInstigator && p->specialGrabInstigator->c.obj.active)
+			enemyOnSpecialGrabVictimInterrupt(p->specialGrabInstigator, s, p);
+		p->specialGrabInstigator = NULL;
+		ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+		p->recurringDamage.valid = false;
+		p->recurringDamageHitsLimited = false;
+		break;
+	}
+}
+
+// Player.StateRatKingGrabReactionEnd: swung out of its grip, waiting to be thrown
+static void stateRatKingGrabReactionEnd(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		ch->canBeHurt = false;
+		playAnimation(p, "SwingingChargeGrabEnd", false, 1);
+		ch->obj.pos.y -= 0.1f;
+		ch->localTimer = 5;
+		break;
+	case STEP_TICK:
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0)
+			selectMovementState(c, true);
+		break;
+	case STEP_DESTRUCTOR:
+		ch->canBeHurt = true;
+		break;
+	}
+}
+
+// Player.StateThrown: thrown by an enemy (the Rat King): its flight, hurt on landing, the bounce, then up or down
+static void stateThrown(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		extern bool enemyIsSuperShredder(const SceneObject* o);
+		if (ch->syncedReactionInstigator && enemyIsSuperShredder(&ch->syncedReactionInstigator->obj))
+			playAnimation(p, "FacegrabbedKnockdownUp", false, 1);
+		else
+			playAnimation(p, ch->speed.z > 0 ? "KnockdownUp" : "KnockdownFall", false, 1);
+		ch->isWaitingForCollisionUpdate = true;
+		charApplyThrownImpulse(ch);
+		ch->hasBounced = false;
+		break;
+	}
+	case STEP_TICK: {
+		charUpdateThrown(ch, s, dt);
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (ch->isWaitingForCollisionUpdate) {
+			ch->isWaitingForCollisionUpdate = false;
+		} else if (isOnGround(p)) {
+			updateHowToPlayHurtReactionDelay(p, dt);
+			if (p->damageOnLand) {
+				charHurtDirect(ch, (int)p->landDamage);
+				p->damageOnLand = false;
+				p->landDamage = 0;
+			}
+			if (!ch->hasBounced) { // (ShouldThrownBounce)
+				charStartThrownBounce(ch, s);
+				playAnimation(p, charIsDead(ch) && !hasOtherPlayerToReviveMe(p) ? "KnockdownKoBounce" : "KnockdownBounce", false, 1);
+			} else if (shouldWakeUpRoll(p)) {
+				startWakeUpRoll(c);
+			} else if (ch->anim.finished) {
+				changeState(c, charIsDead(ch) ? koState(p) : PLAYER_STATE_GET_UP);
+			}
+		} else if (ch->speed.z <= 0 && animIs(p, "FacegrabbedKnockdownUp")) {
+			playAnimation(p, "FacegrabbedKnockdownFall", false, 1);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		charStopThrown(ch);
+		break;
+	}
+}
+
+// Its animation's first anchor, unflipped (Animator.GetAnchorPoint(0, global: false)), as a 3D offset facing
+// `right` (To3D: up the screen is up in z)
+static Vec3 anchorOffset3D(const Character* ch, bool right)
+{
+	const AnimSet* set = ch->anim.set;
+	float ax = 0, ay = 0;
+	if (set) {
+		const TanmFrame* fr = &set->frames[animatorFrame(&ch->anim)];
+		if (fr->anchorCount > 0) {
+			ax = (float)set->anchors[fr->anchorFirst].x;
+			ay = (float)set->anchors[fr->anchorFirst].y;
+		}
+	}
+	return (Vec3){ right ? ax : -ax, 0, -ay };
+}
+
+// Player.StateSmallBiteGrabReaction: a mouser hangs on, biting now and then, until it's over or struggled off;
+// it lets go at the player's hand
+static void stateSmallBiteGrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		startRecurringDamage(p, false);
+		playAnimation(p, "GrabbedMauser", false, 1);
+		p->specialGrabInstigator = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY ? (struct Enemy*)ch->grabInstigator : NULL;
+		ch->wasStateInterrupted = true;
+		playerShowButtonMash(p); // (_buttonMashAnim.Play: Buttonmash, or Buttonhold to hold)
+		break;
+	case STEP_TICK: {
+		charUpdateGrabReactionEx(ch, s, dt, true); // (keepOwnPlayfieldPassiveSpeed: a conveyor takes the mouser along)
+		int result = updateRecurringDamage(c, dt, true);
+		if (result == 2)
+			selectMovementState(c, true);
+		else if (result == 1)
+			changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+		break;
+	}
+	case STEP_DESTRUCTOR: {
+		p->buttonMashVisible = false;
+		Vec3 a = anchorOffset3D(ch, !ch->obj.flipped);
+		p->smallBiteEndGrabPosition = (Vec3){ ch->obj.pos.x + a.x, ch->obj.pos.y + a.y, ch->obj.pos.z + a.z };
+		if (p->specialGrabInstigator && p->specialGrabInstigator->c.obj.active)
+			enemyOnSpecialGrabVictimInterrupt(p->specialGrabInstigator, s, p);
+		p->specialGrabInstigator = NULL;
+		ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+		p->recurringDamage.valid = false;
+		p->recurringDamageHitsLimited = false;
+		p->smallBiteImmediateFromSpawn = false;
+		p->smallBiteGrabTimer = gSettings.playerSmallBiteGrabCooldown;
+		break;
+	}
+	}
+}
+
+// Player.StatePizzaMonsterBiteGrabReaction: in the pizza monster's jaws, bitten every so often until it's over or
+// struggled out of (it jumps out)
+static void statePizzaMonsterBiteGrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		startRecurringDamage(p, true);
+		playAnimation(p, "GrabbedPizzamonster", false, 1);
+		ch->canBeHurt = false;
+		p->specialGrabInstigator = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY ? (struct Enemy*)ch->grabInstigator : NULL;
+		if (ch->grabInstigator)
+			charSetFlipped(ch, !ch->grabInstigator->obj.flipped);
+		ch->wasStateInterrupted = true;
+		playerShowButtonMash(p); // (_buttonMashAnim.Play: Buttonmash, or Buttonhold to hold)
+		ch->localTimer = 5;
+		break;
+	case STEP_TICK: {
+		charUpdateGrabReaction(ch, s, dt);
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0) {
+			selectMovementState(c, true);
+			break;
+		}
+		p->recurringDamageTimer -= dt;
+		if (p->recurringDamageTimer <= 0) {
+			p->recurringDamageTimer += p->recurringDamageDelay;
+			ch->canBeHurt = true;
+			bool alive = !charIsDead(ch);
+			if (p->recurringDamage.valid)
+				cvtHurt(ch, s, &p->recurringDamage);
+			ch->canBeHurt = false;
+			if (charIsDead(ch) && alive) {
+				changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+				break;
+			}
+		}
+		int result = updateRecurringDamage(c, dt, false);
+		if (result == 2)
+			playerInterruptPizzaMonsterBiteGrab(p);
+		else if (result == 1)
+			changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		p->buttonMashVisible = false;
+		ch->canBeHurt = true;
+		if (ch->wasStateInterrupted && p->specialGrabInstigator && p->specialGrabInstigator->c.obj.active)
+			enemyOnSpecialGrabVictimInterrupt(p->specialGrabInstigator, s, p);
+		p->specialGrabInstigator = NULL;
+		ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+		p->recurringDamage.valid = false;
+		p->recurringDamageHitsLimited = false;
+		break;
+	}
+}
+
+// Player.StateBigBiteGrabReaction: in the mother mouser's mouth (out of the fight, its body off), bitten every so
+// often until it's over or struggled out of (it jumps out)
+static void stateBigBiteGrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		startRecurringDamage(p, true);
+		playAnimation(p, "GrabbedMothermauserStart", false, 1);
+		ch->canBeHurt = false;
+		p->specialGrabInstigator = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY ? (struct Enemy*)ch->grabInstigator : NULL;
+		if (ch->grabInstigator) {
+			const Character* gi = ch->grabInstigator;
+			Vec3 a = anchorOffset3D(gi, !ch->obj.flipped);
+			ch->obj.pos = (Vec3){ gi->obj.pos.x + a.x, gi->obj.pos.y + a.y + 0.001f, gi->obj.pos.z + a.z };
+			charSetFlipped(ch, !gi->obj.flipped);
+		}
+		ch->wasStateInterrupted = true;
+		playerShowButtonMash(p); // (_buttonMashAnim.Play: Buttonmash, or Buttonhold to hold)
+		ch->localTimer = 5;
+		charSetBodyEnabled(ch, s, false);
+		break;
+	}
+	case STEP_TICK: {
+		if (ch->bodyEnabled)
+			charSetBodyEnabled(ch, s, false);
+		charUpdateGrabReaction(ch, s, dt);
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0) {
+			selectMovementState(c, true);
+			break;
+		}
+		if (ch->grabInstigator) {
+			const Character* gi = ch->grabInstigator;
+			Vec3 a = anchorOffset3D(gi, !ch->obj.flipped);
+			ch->obj.pos = (Vec3){ gi->obj.pos.x + a.x, gi->obj.pos.y + a.y + 0.001f, gi->obj.pos.z + a.z };
+		}
+		if (ch->anim.finished && animIs(p, "GrabbedMothermauserStart"))
+			playAnimation(p, "GrabbedMothermauserLoop", false, 1);
+		p->recurringDamageTimer -= dt;
+		if (p->recurringDamageTimer <= 0) {
+			p->recurringDamageTimer += p->recurringDamageDelay;
+			ch->canBeHurt = true;
+			bool alive = !charIsDead(ch);
+			if (p->recurringDamage.valid)
+				cvtHurt(ch, s, &p->recurringDamage);
+			ch->canBeHurt = false;
+			if (charIsDead(ch) && alive) {
+				changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+				break;
+			}
+		}
+		int result = updateRecurringDamage(c, dt, false);
+		if (result == 2)
+			playerInterruptBigBiteGrab(p);
+		else if (result == 1)
+			changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		p->buttonMashVisible = false;
+		ch->canBeHurt = true;
+		charSetBodyEnabled(ch, s, true);
+		charRepositionOutsideWalls(ch, s);
+		if (ch->wasStateInterrupted && p->specialGrabInstigator && p->specialGrabInstigator->c.obj.active)
+			enemyOnSpecialGrabVictimInterrupt(p->specialGrabInstigator, s, p);
+		p->specialGrabInstigator = NULL;
+		ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+		p->recurringDamage.valid = false;
+		p->recurringDamageHitsLimited = false;
+		break;
+	}
+}
+void playerInterruptWhipGrab(Player* p) { interruptSpecialGrab(p, PLAYER_STATE_WHIP_GRAB_REACTION); }
+
+// Player.StateLassoGrabReaction (and StateWhipGrabReaction, the same but level with the whip's Foot): held by the lasso, hurt every so often (StartGrabReactionRecurringDamage /
+// UpdateGrabReactionRecurringDamage) until it's over or struggled out of; let go early, Rodney recovers.
+static void stateLassoGrabReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Scene* s = S(p);
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		charResetSpeed(ch);
+		p->grabReactionDuration = p->recurringDamageDelay * (float)p->recurringDamageCount;
+		p->grabReactionDurationMaxTimeRemoved = p->grabReactionDuration * (1.0f - gSettings.grabReactionMinimumLengthFactor);
+		p->recurringDamageTimer = p->recurringDamageDelay;
+		p->grabReactionDurationTimeRemoved = 0;
+		p->grabReactionAlternateAnimTimer = 9999;
+		playAnimation(p, "HeldLasso", false, 1);
+		scenePlaySound(s, p->pf->startLassoGrabSound);
+		p->specialGrabInstigator = ch->grabInstigator && ch->grabInstigator->obj.kind == OBJ_ENEMY ? (struct Enemy*)ch->grabInstigator : NULL;
+		if (ch->state == PLAYER_STATE_WHIP_GRAB_REACTION && ch->grabInstigator)
+			ch->obj.pos.y = ch->grabInstigator->obj.pos.y + 0.001f;
+		ch->wasStateInterrupted = true;
+		playerShowButtonMash(p); // (_buttonMashAnim.Play: Buttonmash, or Buttonhold to hold)
+		break;
+	case STEP_TICK: {
+		charUpdateGrabReaction(ch, s, dt);
+		int result = 0; // GrabReactionRecurringDamageResult: none, KO, ended
+		p->recurringDamageTimer -= dt;
+		if (p->recurringDamageTimer <= 0) {
+			p->recurringDamageTimer += p->recurringDamageDelay;
+			bool alive = !charIsDead(ch);
+			if (p->recurringDamage.valid) {
+				bool canBeHurt = ch->canBeHurt;
+				ch->canBeHurt = true;
+				cvtHurt(ch, s, &p->recurringDamage);
+				ch->canBeHurt = canBeHurt;
+			}
+			if (charIsDead(ch) && alive)
+				result = 1;
+		}
+		if (!result) {
+			p->grabReactionDuration -= dt;
+			const Character* gi = ch->grabInstigator;
+			if (p->grabReactionDuration <= 0 || !gi || charIsDead(gi) || !gi->obj.active) {
+				result = 2;
+			} else {
+				if (pressed(c, PLAYER_BUTTON_ATTACK) || pressed(c, PLAYER_BUTTON_JUMP) || pressed(c, PLAYER_BUTTON_SPECIAL) ||
+				    pressed(c, PLAYER_BUTTON_BACKFLIP)) {
+					p->grabReactionAlternateAnimTimer = 0.5f;
+					if (animIs(p, "HeldLasso"))
+						playAnimation(p, "HeldLassoMash", true, 1);
+					if (p->grabReactionDurationTimeRemoved < p->grabReactionDurationMaxTimeRemoved) {
+						p->grabReactionDurationTimeRemoved += gSettings.grabReactionLengthReductionPerInput;
+						p->grabReactionDuration -= gSettings.grabReactionLengthReductionPerInput;
+					}
+				}
+				if (!gGrabEscapeMash && p->grabReactionAlternateAnimTimer < 9999 &&
+				    (held(c, PLAYER_BUTTON_ATTACK) || held(c, PLAYER_BUTTON_JUMP) || held(c, PLAYER_BUTTON_SPECIAL) ||
+				     held(c, PLAYER_BUTTON_BACKFLIP))) {
+					p->grabReactionAlternateAnimTimer += dt;
+					if (p->grabReactionDurationTimeRemoved < p->grabReactionDurationMaxTimeRemoved) {
+						p->grabReactionDurationTimeRemoved += dt;
+						p->grabReactionDuration -= dt;
+					}
+				}
+				p->grabReactionAlternateAnimTimer -= dt;
+				if (p->grabReactionAlternateAnimTimer <= 0 && animIs(p, "HeldLassoMash"))
+					playAnimation(p, "HeldLasso", true, 1);
+			}
+		}
+		if (result == 2)
+			selectMovementState(c, true);
+		else if (result == 1)
+			changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		p->buttonMashVisible = false;
+		if (ch->wasStateInterrupted && p->specialGrabInstigator && p->specialGrabInstigator->c.obj.active)
+			enemyOnSpecialGrabVictimInterrupt(p->specialGrabInstigator, s, p);
+		p->specialGrabInstigator = NULL;
+		ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+		p->recurringDamage.valid = false;
+		p->recurringDamageHitsLimited = false;
+		break;
+	}
+}
+
+// Player.StateBurntReaction: set alight (an explosion, a flame), knocked back burning until the hurt is over,
+// then briefly invulnerable.
+static void stateBurntReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		charStartKnockdownHit(ch, ch->scene);
+		const DamageInfo* d = &ch->currentHit.damage;
+		charInitializePushback(ch, ch->currentHit.valid ? d->pushbackImpulse : (Impulse){ 0, 0 }, ch->currentHit.normal);
+		p->actionBuffers[BUFFER_BACKFLIP] = 0;
+		ch->accel = (Vec3){ 0, 0, charGravityAccel(ch) };
+		ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+		playAnimation(p, "HitstunBurntStart", false, 1);
+		int fx = p->vfxLayer.set ? animFind(p->vfxLayer.set, "HitstunBurntFlamefx") : -1; // (its flames)
+		if (fx >= 0) {
+			animatorSetAnim(&p->vfxLayer, fx);
+			animatorReplay(&p->vfxLayer);
+		}
+		// (their priority the player's + 0.0001: under the depth buffer, beneath him. Their frames are his silhouette
+		// filled with flame, around him as an outline)
+		p->vfxBehind = true;
+		if (charIsFrozen(ch))
+			charSetPaused(ch, true);
+		scenePlaySound(S(p), p->pf->startBurntReactionSound);
+		p->burntHurtDuration = ch->currentHit.valid ? d->hurtDuration * ch->cls->hurtDurationFactor : 0;
+		ch->localTimer = p->burntHurtDuration;
+		ch->canBeHurt = false;
+		break;
+	}
+	case STEP_TICK:
+		charUpdateNormalHit(ch, ch->scene, dt);
+		updateHowToPlayHurtReactionDelay(p, dt);
+		if (animIs(p, "HitstunBurntEnd") && shouldEscapeRoll(p)) {
+			startEscapeRoll(c);
+			break;
+		}
+		if (ch->anim.finished) {
+			if (p->burntHurtDuration <= 0 && !animIs(p, "HitstunBurntEnd")) {
+				if (charIsDead(ch)) {
+					changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+					break;
+				}
+				playAnimation(p, "HitstunBurntEnd", false, 1);
+				ch->canBeHurt = true;
+			} else if (animIs(p, "HitstunBurntStart")) {
+				playAnimation(p, "HitstunBurntLoop", false, 1);
+				p->vfxLayer.visible = true;
+			} else if (animIs(p, "HitstunBurntEnd")) {
+				selectMovementState(c, true);
+				break;
+			}
+		}
+		if (charIsFrozen(ch) || !(ch->localTimer > 0))
+			break;
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0) {
+			if (charIsDead(ch)) {
+				changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+			} else if (!animIs(p, "HitstunBurntEnd")) {
+				playAnimation(p, "HitstunBurntEnd", false, 1);
+				ch->canBeHurt = true;
+			}
+		}
+		break;
+	case STEP_DESTRUCTOR:
+		ch->canBeHurt = true;
+		ch->isInvulnerable = true;
+		p->invulnerabilityTimer = gSettings.playerBurntInvulnerabilityDuration;
+		p->vfxBehind = false; // (_vfxLayerAnimatorPriorityOverride = -1)
+		break;
+	}
+}
+
+// Player.StartFrozenReaction (the paradox crystal: hurt once, and hittable inside it)
+static void startFrozenReaction(Player* p, SceneObject* attacker, const AttackStats* attack, float delay, int repetitions,
+                                bool paradoxCrystalFreeze)
+{
+	p->recurringDamage = damageInfoGenerate(attack, attacker);
+	p->recurringDamage.damageProperties &= ~DAMAGE_FLAG_NO_IMMEDIATE_DAMAGE;
+	p->c.pendingHit = (AttackResult){ .valid = true, .victim = &p->c.obj, .damage = p->recurringDamage, .result = RESULT_UNAFFECTED };
+	p->recurringDamageDelay = delay;
+	p->recurringDamageCount = repetitions;
+	if (paradoxCrystalFreeze) {
+		p->recurringDamageHitsLimited = true;
+		p->recurringDamageHitsBeforeCleared = 1;
+		p->frozenCanBeHurtFromOutside = true;
+		p->frozenParadoxCrystal = true;
+	}
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_FROZEN_REACTION);
+}
+
+// The ice breaking off (HitstunFrozenVFXPath)
+static void spawnFrozenEndFX(Player* p)
+{
+	Character* ch = &p->c;
+	FX* fx = fxSpawn(S(p), gSettings.hitstunFrozenVFXPath, (Vec3){ ch->obj.pos.x, ch->obj.pos.y + 0.1f, ch->obj.pos.z });
+	if (fx) {
+		fxPlay(fx, p->frozenParadoxCrystal ? "HitstunFrozenCrystalEndVfx" : "HitstunFrozenEndVfx");
+		fx->obj.flipped = ch->obj.flipped;
+	}
+}
+
+// Player.StateFrozenReaction: iced in place, hurt now and then, until it's over or struggled out of
+static void stateFrozenReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		ch->currentHit = ch->pendingHit; // (StartGrabReactionRecurringDamage(GrabType.Frozen))
+		{ SceneObject* in = ch->currentHit.valid ? attackResultInstigator(&ch->currentHit) : NULL;
+		  ch->grabInstigator = in && (in->kind == OBJ_PLAYER || in->kind == OBJ_ENEMY || in->kind == OBJ_PROJECTILE || in->kind == OBJ_BREAKABLE) ? (Character*)in : NULL; }
+		p->grabReactionFrozen = true;
+		startRecurringDamage(p, true);
+		if (!onGround(p)) {
+			ch->accel = (Vec3){ 0, 0, charGravityAccel(ch) };
+			ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+		}
+		playAnimation(p, p->frozenParadoxCrystal ? "HitstunFrozenCrystalStart" : "HitstunFrozenStart", false, 1);
+		scenePlaySound(S(p), p->pf->startFrozenReactionSound);
+		ch->wasStateInterrupted = true;
+		playerShowButtonMash(p);
+		if (!p->frozenCanBeHurtFromOutside)
+			ch->canBeHurt = false;
+		p->frozenBrokeFree = false;
+		break;
+	case STEP_TICK:
+		if (ch->anim.finished) {
+			if (animIs(p, p->frozenParadoxCrystal ? "HitstunFrozenCrystalStart" : "HitstunFrozenStart")) {
+				playAnimation(p, p->frozenParadoxCrystal ? "HitstunFrozenCrystalLoop" : "HitstunFrozenLoop", false, 1);
+			} else if (animIs(p, "HitstunFrozenEnd")) {
+				selectMovementState(c, true);
+				break;
+			}
+		}
+		if (!p->frozenBrokeFree) {
+			int result = updateRecurringDamage(c, dt, true);
+			if (result == 2 || p->currentCutscene) {
+				playAnimation(p, "HitstunFrozenEnd", false, 1);
+				spawnFrozenEndFX(p);
+				p->buttonMashVisible = false;
+				ch->canBeHurt = true;
+				p->frozenBrokeFree = true;
+			} else if (result == 1) {
+				spawnFrozenEndFX(p);
+				changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+			}
+		}
+		break;
+	case STEP_DESTRUCTOR:
+		if (!p->frozenBrokeFree)
+			spawnFrozenEndFX(p);
+		ch->grabInstigator = NULL; // (EndGrabReactionRecurringDamage)
+		p->recurringDamage.valid = false;
+		p->recurringDamageHitsLimited = false;
+		p->grabReactionFrozen = false;
+		ch->canBeHurt = true;
+		p->buttonMashVisible = false;
+		p->frozenCanBeHurtFromOutside = false;
+		p->frozenParadoxCrystal = false;
+		break;
+	}
+}
+
+// Player.StateElectrocutedReaction: shocked in place (an electric hazard) for its hurt, then the shock's end
+static void stateElectrocutedReaction(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		if (onGround(p) || isInStateGrabReaction(ch))
+			ch->speed = (Vec3){ 0, 0, 0 };
+		ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+		ch->accel.z = charGravityAccel(ch);
+		charStartNormalHit(ch, ch->scene, false);
+		if (ch->currentHit.valid)
+			charFaceObject(ch, attackResultInstigator(&ch->currentHit));
+		playAnimation(p, "HitstunElectrifiedLoop", false, 1);
+		scenePlaySound(S(p), p->pf->startElectrifiedReactionSound);
+		if (!charIsDead(ch)) {
+			int ai = animFind(ch->anim.set, "HitstunElectrifiedEnd");
+			float end = 0;
+			if (ai >= 0) { // (GetAnimationDuration)
+				const TanmAnim* an = &ch->anim.set->anims[ai];
+				for (int k = 0; k < an->frameCount; k++)
+					end += ch->anim.set->frames[an->firstFrame + k].duration;
+			}
+			ch->localTimer = ch->hurtDuration - end;
+		}
+		if (charIsFrozen(ch))
+			charSetPaused(ch, true);
+		p->actionBuffers[BUFFER_BACKFLIP] = 0;
+		p->actionBuffers[BUFFER_SPECIAL] = 0;
+		p->isSprintJump = false;
+		p->isSuperJump = false;
+		break;
+	}
+	case STEP_TICK: {
+		if (isOnGround(p))
+			ch->speed.z = 0;
+		charUpdateNormalHit(ch, ch->scene, dt);
+		bool moving = !isZero(getDirection(c));
+		if (!charIsDead(ch)) {
+			startSprintCheck(c);
+			updateSprintCheck(p, dt, moving);
+		}
+		updateHowToPlayHurtReactionDelay(p, dt);
+		if (charIsFrozen(ch))
+			break;
+		ch->localTimer -= dt;
+		if (!(ch->localTimer <= 0))
+			break;
+		if (!animIs(p, "HitstunElectrifiedEnd")) {
+			if (charIsDead(ch))
+				changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+			else
+				playAnimation(p, "HitstunElectrifiedEnd", false, 1);
+		} else if (ch->anim.finished) {
+			if (!doSprintCheck(c, moving))
+				selectMovementState(c, true);
+		} else if (!charIsDead(ch)) {
+			if (shouldEscapeRoll(p)) {
+				startEscapeRoll(c);
+			} else if (shouldSpecialAttack(p, true)) {
+				if (specialPorted(p, PLAYER_STATE_SPECIAL_ATTACK) && tryStartAttack(p, TCHR_ATTACK_SPECIAL))
+					changeState(c, PLAYER_STATE_SPECIAL_ATTACK);
+			} else if (shouldTaunt(p)) {
+				if (canUseRadicalMode(p))
+					changeState(c, PLAYER_STATE_RADICAL_MODE_START);
+			}
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		charStopNormalHit(ch, false);
+		break;
+	}
+}
+
+// Player.StateSquished: flattened (a car), lying flat until the hurt is over, then getting up.
+static void stateSquished(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		charStartKnockdownHit(ch, ch->scene);
+		ch->accel = (Vec3){ 0, 0, charGravityAccel(ch) };
+		ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+		ch->speed = (Vec3){ 0, 0, 0 };
+		playAnimation(p, "KnockdownSquishedStartup", false, 1);
+		if (charIsFrozen(ch))
+			charSetPaused(ch, true);
+		scenePlaySound(S(p), p->pf->startSquishedSound);
+		ch->shadowVisible = false;
+		p->burntHurtDuration = ch->currentHit.valid ? ch->currentHit.damage.hurtDuration * ch->cls->hurtDurationFactor : 0;
+		ch->localTimer = p->burntHurtDuration;
+		ch->canBeHurt = false;
+		p->drawFlat = true; // (AnimatorOrientation: Flat)
+		break;
+	case STEP_TICK:
+		if (ch->anim.finished) {
+			if (p->burntHurtDuration <= 0 && !animIs(p, "KnockdownGetup")) {
+				playAnimation(p, "KnockdownGetup", false, 1);
+			} else if (animIs(p, "KnockdownSquishedStartup")) {
+				playAnimation(p, "KnockdownSquishedLoop", false, 1);
+			} else if (animIs(p, "KnockdownGetup")) {
+				selectMovementState(c, true);
+				break;
+			}
+		}
+		if (!charIsFrozen(ch) && ch->localTimer > 0) {
+			ch->localTimer -= dt;
+			if (ch->localTimer <= 0) {
+				playAnimation(p, "KnockdownGetup", false, 1);
+				ch->canBeHurt = true;
+				ch->shadowVisible = true;
+			}
+		}
+		break;
+	case STEP_DESTRUCTOR:
+		ch->canBeHurt = true;
+		ch->shadowVisible = true;
+		p->drawFlat = false;
+		break;
+	}
+}
+
+// Player.StateFallInHole: down a manhole or a pit, then back up at the climb-out position (a pit's damage taken
+// then). (Message 37 to everyone: the stage's challenges.)
+static void stateFallInHole(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	Scene* s = S(p);
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		challengesPlayerFellInPit(s);
+		ch->canBeHurt = false;
+		charResetSpeed(ch);
+		ch->collideWithBoundaryX = false;
+		ch->localTimer = gSettings.fallInHoleDuration;
+		playAnimation(p, "Dropinhole", false, 1);
+		scenePlaySound(s, p->pf->infoFallInManholeSound);
+		if (ch->vehicle.hasAnim && ch->vehicleType != VEHICLE_NONE) // (its ride hidden down there)
+			ch->vehicle.anim.visible = false;
+		break;
+	case STEP_TICK:
+		if (ch->vehicle.hasAnim && ch->vehicleType != VEHICLE_NONE)
+			ch->vehicle.anim.visible = false;
+		if (ch->anim.finished) {
+			charStopAnimation(ch);
+			ch->shadowVisible = false;
+		}
+		ch->localTimer -= dt;
+		if (!(ch->localTimer <= 0))
+			break;
+		if (p->fallInHoleDamage > 0) {
+			charHurtDirect(ch, p->fallInHoleDamage);
+			p->fallInHoleDamage = 0;
+		}
+		ch->isInvulnerable = true; // DamageTaker.StartInvulnerability
+		ch->invulnerabilityTimer = gSettings.damageTakerInvulnerabilityDuration;
+		ch->blinkAccumulatedTime = 0;
+		teleportToClimbOutPosition(c, false, 0);
+		if (charIsDead(ch)) {
+			playerKill(c);
+			break;
+		}
+		{
+			float bottom = s->camera->y + (float)CAMERA_FRAME_H;
+			if (ch->obj.pos.y + (float)ch->box.y + (float)ch->box.h > bottom)
+				ch->obj.pos.y = bottom;
+		}
+		charRepositionOutsideWalls(ch, s);
+		p->hudSpawnIDShowTimer = 0;
+		changeState(c, PLAYER_STATE_IDLE);
+		break;
+	case STEP_DESTRUCTOR:
+		p->fallInHoleDamage = 0;
+		p->hudSpawnIDShowTimer = 0;
+		ch->canBeHurt = true;
+		animatorResume(&ch->anim); // (Animator.Resume: the Animator alone)
+		ch->shadowVisible = true;
+		ch->collideWithBoundaryX = true;
+		if (ch->vehicle.hasAnim && ch->vehicleType != VEHICLE_NONE)
+			ch->vehicle.anim.visible = true;
+		break;
+	}
+}
+
+static void abortGrab(Ctx* c)
+{
+	c->p->grabAbortTarget = c->p->c.grabTarget;
+	changeState(c, PLAYER_STATE_GRAB_ABORT);
+}
+
+static void stateGrab(Ctx* c, int step, float dt)
+{
+	(void)dt;
+	Player* p = c->p;
+	Scene* s = S(p);
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		charStartGrab(&p->c, s);
+		p->c.speed = (Vec3){ 0, 0, 0 };
+		p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		playAnimation(p, "Grab", false, 1);
+		break;
+	case STEP_TICK: {
+		Character* t = p->c.grabTarget;
+		Enemy* e = t && t->obj.kind == OBJ_ENEMY ? (Enemy*)t : NULL;
+		if (shouldAttack(p) && e) {
+			Vec2 d = getDirection(c);
+			if (isZero(d) || (d.x != 0 && fabsf(d.x) >= fabsf(d.y))) {
+				if (!enemyIsWeakEnoughToBeGrabbed(e)) {
+					abortGrab(c);
+					break;
+				}
+				bool suplex = p->pf->hasSuplex;
+				if (d.x != 0)
+					charSetFlipped(&p->c, suplex ? d.x > 0 : d.x < 0);
+				t->obj.pos = (Vec3){ p->c.obj.pos.x, p->c.obj.pos.y - 1.0f, p->c.obj.pos.z };
+				DamageInfo dmg = damageInfoGenerate(suplex ? p->suplexAttack : p->shoulderThrowAttack, &p->c.obj);
+				dmg.depth = charVulnBoxDepth(t);
+				if (p->radicalModeTimer > 0)
+					dmg.damage *= gSettings.radicalModeDmgMultiplier;
+				if (suplex) {
+					enemyStartSuplexed(e, s, p->c.obj.flipped ? -1.0f : 1.0f, &dmg);
+					challengesThrown(s, p->shoulderThrowAttack->name); // (message 28, CharacterThrown)
+					p->c.syncedReactionTarget = t;
+					changeState(c, PLAYER_STATE_SUPLEX);
+				} else {
+					float dir = d.x == 0 ? (float)hValue(p) : d.x;
+					const AttackStats* a = p->shoulderThrowAttack;
+					enemyStartThrown(e, s, &p->c, (Vec3){ p->c.obj.pos.x, p->c.obj.pos.y - 0.1f, p->c.obj.pos.z }, dir,
+					                 a->knockdownHorizontalImpulse, a->knockdownVerticalImpulse, p->pf->impulseFactors,
+					                 (Impulse){ 0, 0 }, &dmg);
+					challengesThrown(s, a->name); // (message 28, CharacterThrown: the stage's challenges)
+					changeState(c, PLAYER_STATE_THROW);
+				}
+				break;
+			}
+			if (fabsf(d.y) > fabsf(d.x)) {
+				if (!enemyIsWeakEnoughToBeGrabbed(e)) {
+					abortGrab(c);
+					break;
+				}
+				if (d.y < 0) {
+					DamageInfo dmg = damageInfoGenerate(p->flingSlamAttack, &p->c.obj);
+					dmg.depth = charVulnBoxDepth(t);
+					if (p->radicalModeTimer > 0)
+						dmg.damage *= gSettings.radicalModeDmgMultiplier;
+					if (hasCustomSlam(p)) // (Player.HasCustomSlam: Mona and Karai)
+						enemyStartCustomSlammed(e, s, &dmg,
+						                        p->chr->kind == TCHR_KIND_KARAI ? p->pf->isSlamVictimHittingOthers : true);
+					else
+						enemyStartSlammed(e, s, &dmg);
+					p->c.syncedReactionTarget = t;
+					changeState(c, PLAYER_STATE_SLAM);
+				} else {
+					enemyStartTossed(e, s);
+					changeState(c, PLAYER_STATE_TOSS);
+				}
+				break;
+			}
+		} else {
+			if (shouldSpecialAttack(p, true)) {
+				if (specialPorted(p, PLAYER_STATE_SPECIAL_ATTACK) && tryStartAttack(p, TCHR_ATTACK_SPECIAL))
+					changeState(c, PLAYER_STATE_SPECIAL_ATTACK);
+				break;
+			}
+			if (shouldBackflip(p)) {
+				doBackflipOrRoundoff(c, getDirection(c));
+				break;
+			}
+		}
+		if (p->c.grabTarget && !p->c.grabTarget->obj.active)
+			changeState(c, PLAYER_STATE_IDLE);
+		break;
+	}
+	case STEP_DESTRUCTOR: {
+		uint8_t n = p->c.nextState;
+		bool thrown = n == PLAYER_STATE_THROW || n == PLAYER_STATE_SLAM || n == PLAYER_STATE_TOSS || n == PLAYER_STATE_SUPLEX;
+		charStopGrabV(&p->c, s, thrown ? STOP_GRAB_VICTIM_NORMAL_REACTION : STOP_GRAB_ATTACKER_INTERRUPTED);
+		clearActionBackBuffers(p);
+		break;
+	}
+	}
+}
+
+static void stateGrabAbort(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		playAnimation(p, "HitstunDizzyEnd", false, 1);
+		charResetSpeed(&p->c);
+		charInitializePushback(&p->c, gSettings.weakGrabAbortPushbackImpulse, (Vec3){ -(float)hValue(p), 0, 0 });
+		charApplyPushback(&p->c, p->grabAbortTarget);
+		Rect box = charAnimVulnBox(&p->c, "Grab", 0, 0);
+		AttackResult r = { .valid = true, .result = RESULT_BLOCKED, .victim = p->grabAbortTarget ? &p->grabAbortTarget->obj : NULL };
+		r.overlap = p->c.obj.flipped ? (Rect){ box.x, box.y + box.h / 2, 1, 1 } : (Rect){ box.x + box.w, box.y + box.h / 2, 1, 1 };
+		r.normal = (Vec3){ (float)hValue(p), 0, 0 };
+		if (p->grabAbortTarget) {
+			charInitializePushback(p->grabAbortTarget, gSettings.weakGrabAbortPushbackImpulse, r.normal);
+			charApplyPushback(p->grabAbortTarget, &p->c);
+		}
+		attackResultSpawnHitFX(S(p), &r);
+		scenePlaySound(S(p), p->c.cls->blockSound);
+		p->grabTriggerTimer = 0;
+		setupCheckHeavyAttack(c);
+		break;
+	}
+	case STEP_TICK: {
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (p->c.anim.finished && !checkHeavyAttack(c, dt, false, false) && !doSprintCheck(c, moving))
+			selectMovementState(c, true);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		p->grabAbortTarget = NULL;
+		break;
+	}
+}
+
+// Throw, Slam, Toss and Suplex: the grab attack's animation, then back to moving.
+static void stateGrabAttack(Ctx* c, int step, float dt, const AttackStats* attack)
+{
+	Player* p = c->p;
+	uint8_t st = p->c.state;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		setAttackSlot(p, -1);
+		p->c.currentAttack = attack;
+		playAnimation(p, attack->anim, false, 1);
+		if (st == PLAYER_STATE_SLAM) // (Player.StateSlam / StateToss: message 31)
+			challengesPlayerAction(S(p), "FlingSlam");
+		else if (st == PLAYER_STATE_TOSS)
+			challengesPlayerAction(S(p), "FlingToss");
+		if (st == PLAYER_STATE_THROW)
+			p->enemiesThrown++;
+		if (st == PLAYER_STATE_THROW || st == PLAYER_STATE_SUPLEX)
+			scenePlaySound(S(p), p->pf->infoShoulderThrowSound);
+		// (The fling messages for the HUD aren't ported.)
+		break;
+	case STEP_TICK: {
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (p->c.anim.finished) {
+			if (st == PLAYER_STATE_SLAM)
+				charSetFlipped(&p->c, !p->c.obj.flipped);
+			if (!checkHeavyAttack(c, dt, false, false) && !doSprintCheck(c, moving))
+				selectMovementState(c, true);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		p->c.currentAttack = NULL;
+		if (st == PLAYER_STATE_SLAM || st == PLAYER_STATE_SUPLEX)
+			p->c.syncedReactionTarget = NULL;
+		break;
+	}
+}
+
+static bool hasCustomSlam(const Player* p) { return isCharacter(p, "Mona") || p->chr->kind == TCHR_KIND_KARAI; }
+
+static Enemy* slamVictim(Player* p)
+{
+	Character* t = p->c.syncedReactionTarget;
+	return t && t->obj.kind == OBJ_ENEMY ? (Enemy*)t : NULL;
+}
+
+// Mona.StateSlam: her flip throw (the victim is thrown on its FlingslamThrow event).
+static void stateSlamMona(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Enemy* v = slamVictim(p);
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		if (v) {
+			charResetSpeed(&p->c);
+			charResetSpeed(&v->c);
+		}
+		setAttackSlot(p, -1);
+		p->c.currentAttack = p->flingSlamAttack;
+		playAnimation(p, p->flingSlamAttack->anim, false, 1);
+		challengesPlayerAction(S(p), "FlingSlam"); // (Mona.StateSlam: message 31)
+		break;
+	case STEP_TICK: {
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (p->c.anim.finished) {
+			if (v)
+				v->isCustomSlammedDone = true;
+			if (!checkHeavyAttack(c, dt, false, false) && !doSprintCheck(c, moving))
+				selectMovementState(c, true);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		p->c.currentAttack = NULL;
+		if (v)
+			v->isCustomSlammedDone = true;
+		p->c.syncedReactionTarget = NULL;
+		break;
+	}
+}
+
+// Karai.RepositionFlingSlamSyncTarget: the victim held overhead, by her animation's frame.
+static void repositionFlingSlamSyncTarget(Player* p)
+{
+	Enemy* v = slamVictim(p);
+	if (!v)
+		return;
+	Vec3 q = p->c.obj.pos;
+	switch (p->c.anim.frame) {
+	case 0:  charSetPosition(&v->c, (Vec3){ q.x - 10, q.y - 0.1f, q.z + 44 }); charSetFlipped(&v->c, false); break;
+	case 1:  charSetPosition(&v->c, (Vec3){ q.x - 34, q.y + 0.1f, q.z + 44 }); charSetFlipped(&v->c, false); break;
+	case 2:  charSetPosition(&v->c, (Vec3){ q.x + 0, q.y - 0.1f, q.z + 44 }); charSetFlipped(&v->c, true); break;
+	default: charSetPosition(&v->c, (Vec3){ q.x + 26, q.y - 0.1f, q.z + 44 }); charSetFlipped(&v->c, true); break;
+	}
+}
+
+// Karai.StateSlam: she leaps up with the victim overhead, then drives it into the ground (her Slam event).
+static void stateSlamKarai(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Enemy* v = slamVictim(p);
+	const LvlPlayerFields* f = p->pf;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		charSetFlipped(&p->c, false);
+		p->groundImpactVictimCount = 0;
+		if (v) {
+			charResetSpeed(&p->c);
+			charResetSpeed(&v->c);
+			enemyPlayAnimation(v, enemyKnockdownDescendingAnim(v));
+			if (v->c.hasEquip)
+				animatorStop(&v->c.equip); // StopEquipmentAnimation
+			v->c.animRotation = 3.14159265358979323846f / 180.0f * 90.0f;
+			charSetFlipped(&v->c, p->c.obj.flipped);
+			p->groundImpactVictims[p->groundImpactVictimCount++] = &v->c.obj;
+		}
+		p->c.maxSpeed = (Vec3){ 0, 0, f->slamUpwardMaxSpeed };
+		p->c.accel = (Vec3){ 0, 0, f->slamUpwardAcceleration };
+		p->c.collideWithCameraTop = false;
+		p->karaiSlamInitialZ = p->c.obj.pos.z;
+		p->karaiHasSlammedOnGround = false;
+		p->c.localTimer = f->slamUpwardDuration;
+		setAttackSlot(p, -1);
+		p->c.currentAttack = p->flingSlamAttack;
+		playAnimation(p, p->flingSlamAttack->anim, false, 1);
+		scenePlaySound(S(p), "Karai_Rising"); // (IzunaDropStartSound, IzunaDropVOSound)
+		scenePlaySound(S(p), "VO\\Karai\\IzunaDrop");
+		repositionFlingSlamSyncTarget(p);
+		challengesPlayerAction(S(p), "FlingSlam"); // (Karai.StateSlam: message 31)
+		break;
+	case STEP_TICK:
+		if (animIs(p, p->flingSlamAttack->anim)) {
+			p->c.localTimer -= dt;
+			if (p->c.localTimer <= 0) {
+				playAnimation(p, p->flingSlamAttack->animRecovery, false, 1);
+				charSetPosition(&p->c, (Vec3){ p->c.obj.pos.x, p->c.obj.pos.y, p->karaiSlamInitialZ });
+				charResetSpeed(&p->c);
+				if (p->c.syncedReactionTarget)
+					animatorStop(&p->c.syncedReactionTarget->anim);
+			}
+		} else {
+			if (!p->karaiHasSlammedOnGround || charIsFrozen(&p->c))
+				break;
+			if (!p->karaiIsSlammedVictimThawed && !charIsFrozen(&p->c)) {
+				if (v) {
+					const char* bounce = enemyKnockdownBounceAnim(v);
+					enemyPlayAnimation(v, bounce);
+					animatorSetFrame(&v->c.anim, 1);
+					charPlayAnimation(&v->c, bounce, true, 1);
+				}
+				p->karaiIsSlammedVictimThawed = true;
+				break;
+			}
+			startSprintCheck(c);
+			bool moving = !isZero(getDirection(c));
+			updateSprintCheck(p, dt, moving);
+			if (p->c.anim.finished) {
+				if (v)
+					v->isCustomSlammedDone = true;
+				if (!checkHeavyAttack(c, dt, false, false) && !doSprintCheck(c, moving))
+					selectMovementState(c, true);
+			}
+		}
+		break;
+	case STEP_POSTTICK:
+		if (animIs(p, p->flingSlamAttack->anim))
+			repositionFlingSlamSyncTarget(p);
+		break;
+	case STEP_DESTRUCTOR:
+		p->c.collideWithCameraTop = true;
+		p->c.accel = (Vec3){ 0, 0, charGravityAccel(&p->c) };
+		p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		p->groundImpactVictimCount = 0;
+		p->c.currentAttack = NULL;
+		if (v)
+			v->isCustomSlammedDone = true;
+		p->c.syncedReactionTarget = NULL;
+		break;
+	}
+}
+
+// Player.StateKO: down; after a moment (with lives left) back on safe ground, dropping in.
+static void stateKO(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	Scene* s = S(p);
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		ch->canBeHurt = false;
+		playerClearStatusEffects(p);
+		if (s->difficulty != 0) // (kept on easy)
+			setNinjaPowerStacks(p, 0);
+		p->radicalModeTimer = 0;
+		p->radicalModeTrailActive = false;
+		p->radicalModeWaitingToActivate = false;
+		if (ch->flash.active && (ch->flash.anim == &p->radicalModeFlash || ch->flash.anim == &p->infiniteNinjaPowerFlash))
+			flashStop(&ch->flash);
+		// (off a hover board: falling away)
+		playAnimation(p, charHasFlyingVehicle(ch) ? "KnockdownFall" : ch->previousState == 63 ? "KnockdownKoBounce" : "KnockdownKo",
+		              false, 1);
+		ch->maxSpeed = (Vec3){ 0, 0, ch->maxSpeed.z };
+		ch->localTimer = s->localPlayerCount > 1 && hasOtherPlayerToReviveMe(p) && gSettings.koDurationMulti > 0
+		                   ? gSettings.koDurationMulti : gSettings.koDurationSingle;
+		p->lifeCount--;
+		if (gSurvival && p->lifeCount <= 0) // (survival out of lives: the game over's wait)
+			ch->localTimer = gSurvival->data->koSurvivalGameOver;
+		scenePlaySound(s, p->pf->koSound);
+		scenePlaySound(s, p->pf->infoKOSound);
+		charEnableFallOffBottomIfKO(ch);
+		p->isKOAtRest = false;
+		break;
+	case STEP_TICK:
+		if (ch->anim.finished && animIs(p, "KnockdownKoBounce"))
+			playAnimation(p, "KnockdownKo", false, 1);
+		ch->localTimer -= dt;
+		if (charHasFlyingVehicle(ch)) {
+			// (off a hover board: once it's fallen out of sight and its board has blinked away)
+			if (!(ch->obj.pos.z <= -128) || !(ch->vehicle.deathTimer >= gSettings.deathBlinkVehicleDuration + 0.5f))
+				break;
+		} else if (!(ch->localTimer <= 0)) {
+			break;
+		}
+		if (p->survivalGameOverActive)
+			break;
+		if (p->lifeCount <= 0 && ch->obj.active) {
+			// Out of lives: message 150 (game over) to everyone, once (only players take it: at rest). MainHUD takes the
+			// game over from here (game.c).
+			p->isKOAtRest = true;
+			break;
+		}
+		// A cutscene running or the level won: it stands up into that instead (a hover board's rider back on it)
+		if (p->currentCutscene) {
+			if (charHasFlyingVehicle(ch))
+				teleportToClimbOutPosition(c, true, 0);
+			changeState(c, PLAYER_STATE_CUTSCENE);
+			break;
+		}
+		if (p->shouldCelebrate) {
+			if (charHasFlyingVehicle(ch))
+				teleportToClimbOutPosition(c, true, 0);
+			changeState(c, PLAYER_STATE_LEVEL_CELEBRATION);
+			break;
+		}
+		ch->isInvulnerable = true; // DamageTaker.StartInvulnerability
+		ch->invulnerabilityTimer = gSettings.damageTakerInvulnerabilityDuration;
+		ch->blinkAccumulatedTime = 0;
+		teleportToClimbOutPosition(c, true, (float)CAMERA_FRAME_H);
+		{
+			float bottom = s->camera->y + (float)CAMERA_FRAME_H;
+			if (ch->obj.pos.y + (float)ch->box.y + (float)ch->box.h > bottom)
+				ch->obj.pos.y = bottom;
+		}
+		charRepositionOutsideWalls(ch, s);
+		ch->speed = (Vec3){ 0, 0, 0 };
+		ch->accel = (Vec3){ 0, 0, charGravityAccel(&p->c) };
+		ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+		p->hudSpawnIDShowTimer = 0;
+		scenePlaySound(s, p->pf->infoSpawnSound);
+		changeState(c, PLAYER_STATE_FALL);
+		break;
+	case STEP_DESTRUCTOR:
+		if (!gSurvival || gSurvival->info->kidsMode || ch->hp == 0)
+			ch->hp = ch->maxHP;
+		if (gSurvival) // (message 46: the survival manager puts the perks back on)
+			survivalMessage(gSurvival, 46, (intptr_t)p);
+		ch->canBeHurt = true;
+		ch->collideWithCameraBottom = true;
+		p->isKOAtRest = false;
+		p->survivalGameOverActive = false;
+		break;
+	}
+}
+
+static void stateHurt(Ctx* c, int step, float dt);
+static void stateKnockdownFall(Ctx* c, int step, float dt);
+static void stateDizzy(Ctx* c, int step, float dt);
+static void stateGetUp(Ctx* c, int step, float dt);
+static void stateRoll(Ctx* c, int step, float dt);
+
+static void stateSuckedInSurvivalPortal(Ctx* c, int step, float dt);
+static void stateTeleportRandom(Ctx* c, int step, float dt);
+
+static void runState(Ctx* c, uint8_t state, int step, float dt)
+{
+	switch (state) {
+	case PLAYER_STATE_IDLE:               stateIdle(c, step, dt); break;
+	case PLAYER_STATE_WALK:               stateWalk(c, step, dt); break;
+	case PLAYER_STATE_SPRINT:             stateSprint(c, step, dt); break;
+	case PLAYER_STATE_JUMP:               stateJump(c, step, dt); break;
+	case PLAYER_STATE_FALL:               stateFall(c, step, dt); break;
+	case PLAYER_STATE_LAND:               stateLand(c, step, dt); break;
+	case 6: case 7: case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: case 16: case 17:
+	case 18: case 19: case 20:
+		stateComboAttack(c, step, dt);
+		break;
+	case PLAYER_STATE_SHOULDER_BASH:        stateShoulderBash(c, step, dt); break;
+	case PLAYER_STATE_HEAVY_SWING_CHARGING: stateHeavySwingCharging(c, step, dt); break;
+	case PLAYER_STATE_HEAVY_SWING:
+		stateHeavySwing(c, step, dt);
+		if (step == STEP_DESTRUCTOR && c->p->c.hasEquip)
+			animatorStop(&c->p->c.equip); // (Karai.StateHeavySwingAttack)
+		break;
+	case PLAYER_STATE_HEAVY_SWING_SECOND:   stateHeavySwingSecond(c, step, dt); break;
+	case PLAYER_STATE_DIVE_KICK:            stateDiveKick(c, step, dt); break;
+	case PLAYER_STATE_RISING_KICK:          stateRisingKick(c, step, dt); break;
+	case PLAYER_STATE_BACKFLIP:             stateBackflip(c, step, dt); break;
+	case PLAYER_STATE_FLYING_KICK:          stateFlyingKick(c, step, dt); break;
+	case PLAYER_STATE_SPECIAL_ATTACK:
+		stateSpecialAttack(c, step, dt);
+		if (c->p->chr->kind == TCHR_KIND_KARAI)
+			stateSpecialAttackKarai(c, step, dt);
+		break;
+	case PLAYER_STATE_TAUNT:                stateTaunt(c, step, dt); break;
+	case PLAYER_STATE_RADICAL_MODE_START:   stateRadicalModeStart(c, step, dt); break;
+	case PLAYER_STATE_CUTSCENE:             stateCutscene(c, step, dt); break;
+	case PLAYER_STATE_LEVEL_CELEBRATION:    stateLevelCelebration(c, step, dt); break;
+	case PLAYER_STATE_HOWTOPLAY_HOP:        stateHowToPlayHop(c, step, dt); break;
+	case PLAYER_STATE_HOWTOPLAY_DRAMATIC_PAUSE: stateHowToPlayDramaticPause(c, step, dt); break;
+	case PLAYER_STATE_SUPER_DIVE_KICK:      stateSuperDiveKickFor(c, step, dt); break;
+	case PLAYER_STATE_SUPER_FLYING_KICK:    stateSuperFlyingKick(c, step, dt); break;
+	case PLAYER_STATE_FLYING_GUILLOTINE:    stateFlyingGuillotine(c, step, dt); break;
+	case PLAYER_STATE_SOMERSAULT:           stateSomersault(c, step, dt); break;
+	case PLAYER_STATE_ROUND_OFF:            stateRoundOff(c, step, dt); break;
+	case PLAYER_STATE_SLIDING_KICK:         stateSlidingKick(c, step, dt); break;
+	case PLAYER_STATE_WHIRLWIND_ATTACK:     stateWhirlwindAttack(c, step, dt); break;
+	case PLAYER_STATE_DIZZY:                stateDizzy(c, step, dt); break;
+	case PLAYER_STATE_LASSO_GRAB_REACTION:  stateLassoGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_WHIP_GRAB_REACTION:   stateLassoGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_SMALL_BITE_GRAB_REACTION: stateSmallBiteGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_BIG_BITE_GRAB_REACTION:   stateBigBiteGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_PIZZA_MONSTER_BITE_GRAB_REACTION: statePizzaMonsterBiteGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_RAT_KING_GRAB_REACTION:   stateRatKingGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_RAT_KING_GRAB_REACTION_END: stateRatKingGrabReactionEnd(c, step, dt); break;
+	case PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION: stateMouserModel3GrabReaction(c, step, dt); break;
+	case PLAYER_STATE_SUPER_SHREDDER_GRAB_REACTION: stateSuperShredderGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_MOUSER_MODEL3_GRAB_REACTION_END: stateRatKingGrabReactionEnd(c, step, dt); break; // (the same)
+	case PLAYER_STATE_THROWN:                   stateThrown(c, step, dt); break;
+	case PLAYER_STATE_BURNT_REACTION:       stateBurntReaction(c, step, dt); break;
+	case PLAYER_STATE_FROZEN_REACTION:      stateFrozenReaction(c, step, dt); break;
+	case PLAYER_STATE_ELECTROCUTED_REACTION: stateElectrocutedReaction(c, step, dt); break;
+	case PLAYER_STATE_SQUISHED:             stateSquished(c, step, dt); break;
+	case PLAYER_STATE_FALL_IN_HOLE:         stateFallInHole(c, step, dt); break;
+	case 83:                                stateMutationAttack(c, step, dt); break;
+	case 84:                                stateMutationHitWall(c, step, dt); break;
+	case 85:                                stateMutationPose(c, step, dt); break;
+	case 86:                                stateMutationMorph(c, step, dt); break;
+	case PLAYER_STATE_WAIT_FOR_GAME_LOAD:   stateWaitForGameLoad(c, step, dt); break;
+	case PLAYER_STATE_GRAB:                 stateGrab(c, step, dt); break;
+	case PLAYER_STATE_GRAB_ABORT:           stateGrabAbort(c, step, dt); break;
+	case PLAYER_STATE_THROW:                stateGrabAttack(c, step, dt, c->p->shoulderThrowAttack); break;
+	case PLAYER_STATE_SLAM:
+		if (c->p->chr->kind == TCHR_KIND_KARAI)
+			stateSlamKarai(c, step, dt);
+		else if (isCharacter(c->p, "Mona"))
+			stateSlamMona(c, step, dt);
+		else
+			stateGrabAttack(c, step, dt, c->p->flingSlamAttack);
+		break;
+	case PLAYER_STATE_TOSS:                 stateGrabAttack(c, step, dt, c->p->flingTossAttack); break;
+	case PLAYER_STATE_SUPLEX:               stateGrabAttack(c, step, dt, c->p->suplexAttack); break;
+	case PLAYER_STATE_GRAB_REACTION:        stateGrabReaction(c, step, dt); break;
+	case PLAYER_STATE_KO:                   stateKO(c, step, dt); break;
+	case PLAYER_STATE_KO_BNO:               stateKOBNO(c, step, dt); break;
+	case PLAYER_STATE_CHEER_UP:             stateCheerUp(c, step, dt); break;
+	case PLAYER_STATE_CHEERED_UP:
+	case PLAYER_STATE_CHEERED_UP_NO_EFFECT: stateCheeredUp(c, step, dt); break;
+	case PLAYER_STATE_REVIVE:               stateRevive(c, step, dt); break;
+	case PLAYER_STATE_REVIVE_RECOVERY:      stateReviveRecovery(c, step, dt); break;
+	case PLAYER_STATE_REVIVE_REACTION:      stateReviveReaction(c, step, dt); break;
+	case PLAYER_STATE_HURT:                 stateHurt(c, step, dt); break;
+	case PLAYER_STATE_KNOCKDOWN_FALL:       stateKnockdownFall(c, step, dt); break;
+	case PLAYER_STATE_GET_UP:               stateGetUp(c, step, dt); break;
+	case PLAYER_STATE_ROLL:                 stateRoll(c, step, dt); break;
+	case PLAYER_STATE_WALL_JUMP:            if (isMondo(c->p)) stateWallJump(c, step, dt); break;
+	case PLAYER_STATE_SUCKED_IN_SURVIVAL_PORTAL: stateSuckedInSurvivalPortal(c, step, dt); break;
+	case PLAYER_STATE_TELEPORT_RANDOM:      stateTeleportRandom(c, step, dt); break;
+	}
+}
+
+
+// ---- Getting hit ----
+
+static void clearActionBackBuffers(Player* p)
+{
+	for (int i = 0; i < 6; i++)
+		p->actionBuffers[i] = 0;
+	p->attackButtonHeldTimer = 0;
+	p->specialButtonHeldTimer = 0;
+	p->attackButtonForceReleaseHold = true;
+	p->specialButtonForceReleaseHold = true;
+}
+
+// Player.UpdateHowToPlayHurtReactionDelay: hurt, a How To Play player with a scripted reaction counts to it
+static void updateHowToPlayHurtReactionDelay(Player* p, float dt)
+{
+	if (p->htp.hasBeenHurt && (p->htp.escapeRollOnHit || p->htp.wakeUpRollOnHit || p->htp.quickStandOnHit))
+		p->htp.hurtReactionDelayTimer += dt;
+}
+
+// Player.ShouldStartRollReaction (ShouldEscapeRoll, ShouldWakeUpRoll) / ShouldQuickStand: the button, or How To Play's
+// scripted reaction a moment after the hit
+#define HOWTOPLAY_REACTION_DELAY 0.15f
+static bool shouldRollReaction(Player* p, bool howToPlayFlag)
+{
+	return !charIsDead(&p->c) && (shouldBackflip(p) || (howToPlayFlag && p->htp.hurtReactionDelayTimer >= HOWTOPLAY_REACTION_DELAY));
+}
+static bool shouldEscapeRoll(Player* p) { return shouldRollReaction(p, p->htp.escapeRollOnHit); }
+static bool shouldWakeUpRoll(Player* p) { return shouldRollReaction(p, p->htp.wakeUpRollOnHit); }
+static bool shouldQuickStand(Player* p)
+{
+	return !charIsDead(&p->c) && !mutApplied(p) && !p->isDoingQuickStand &&
+	       (shouldJump(p) || (p->htp.quickStandOnHit && p->htp.hurtReactionDelayTimer >= HOWTOPLAY_REACTION_DELAY));
+}
+
+// Player.StartRollReaction (StartEscapeRoll and StartWakeUpRoll): message 31, then the roll (How To Play's scripted
+// one: invincible, after a dramatic pause)
+static void startRollReaction(Ctx* c, bool howToPlayFlag)
+{
+	Player* p = c->p;
+	if (howToPlayFlag)
+		p->htp.invincibility = true;
+	challengesPlayerAction(S(p), "EscapeRoll");
+	if (howToPlayFlag) {
+		p->htp.dramaticPauseNextState = PLAYER_STATE_ROLL;
+		changeState(c, PLAYER_STATE_HOWTOPLAY_DRAMATIC_PAUSE);
+	} else {
+		changeState(c, PLAYER_STATE_ROLL);
+	}
+}
+static void startEscapeRoll(Ctx* c) { startRollReaction(c, c->p->htp.escapeRollOnHit); }
+static void startWakeUpRoll(Ctx* c) { startRollReaction(c, c->p->htp.wakeUpRollOnHit); }
+
+static void startQuickStand(Ctx* c)
+{
+	Player* p = c->p;
+	if (p->htp.quickStandOnHit)
+		p->htp.invincibility = true;
+	challengesPlayerAction(S(p), "QuickStand"); // (message 31)
+	if (animIs(p, "KnockdownDown"))
+		playAnimation(p, "KnockdownGetup", false, gSettings.quickStandAnimationSpeedMultiplier);
+	else
+		charSetAnimationSpeed(&p->c, gSettings.quickStandAnimationSpeedMultiplier);
+	clearActionBackBuffers(p);
+	p->isDoingQuickStand = true;
+	if (p->htp.quickStandOnHit) {
+		p->htp.dramaticPauseNextState = PLAYER_STATE_GET_UP;
+		changeState(c, PLAYER_STATE_HOWTOPLAY_DRAMATIC_PAUSE);
+	} else {
+		changeState(c, PLAYER_STATE_GET_UP);
+	}
+}
+
+// Player.PlayRandomHitstunAnim
+static void playRandomHitstunAnim(Player* p)
+{
+	int n = sceneRandomInt(p->c.scene, "Player.PlayRandomHitstunAnim", 1, 3);
+	if ((double)p->c.hurtDuration < 0.4)
+		playAnimation(p, n == 2 ? "Hitstun2" : n == 3 ? "HitstunStomachLight" : "Hitstun1", false, 1);
+	else
+		playAnimation(p, n == 2 ? "Hitstun2Heavy" : n == 3 ? "HitstunStomach" : "Hitstun1Heavy", false, 1);
+}
+
+static void stateHurt(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		ch->speed = (Vec3){ 0, 0, 0 };
+		ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+		charStartNormalHit(ch, ch->scene, false);
+		p->actionBuffers[BUFFER_BACKFLIP] = 0;
+		p->actionBuffers[BUFFER_SPECIAL] = 0;
+		SceneObject* inst = attackResultInstigator(&ch->currentHit);
+		if (ch->previousState == 40) {
+			charFaceObject(ch, inst);
+		} else if (ch->currentHit.valid && inst) {
+			const DamageInfo* d = &ch->currentHit.damage;
+			int reaction = d->attack ? d->attack->hitDirectionType : HIT_DIR_RELATIVE_TO_PIVOT;
+			int n = -charHitDirection(reaction, inst, &ch->obj, (int)signf(ch->currentHit.normal.x));
+			ch->localTimer = ch->hurtDuration;
+			if (n == hValue(p)) {
+				if (ch->currentHit.result == RESULT_POKE_HURT)
+					playAnimation(p, "HitstunStomachLight", false, 1);
+				if (d->valid && d->damageType == DAMAGE_STOMACH)
+					playAnimation(p, "HitstunStomach", false, 1);
+				else
+					playRandomHitstunAnim(p);
+			} else {
+				playAnimation(p, "HitstunHitfrombehind", false, 1);
+			}
+			if (charIsFrozen(ch))
+				charSetPaused(ch, true);
+		}
+		break;
+	}
+	case STEP_TICK: {
+		charUpdateNormalHit(ch, ch->scene, dt);
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		updateHowToPlayHurtReactionDelay(p, dt);
+		if (charIsFrozen(ch))
+			break;
+		ch->localTimer -= dt;
+		if (ch->localTimer <= 0) {
+			if (!doSprintCheck(c, moving))
+				selectMovementState(c, true);
+		} else if (shouldEscapeRoll(p)) {
+			startEscapeRoll(c);
+		} else if (shouldSpecialAttack(p, true)) {
+			if (specialPorted(p, PLAYER_STATE_SPECIAL_ATTACK) && tryStartAttack(p, TCHR_ATTACK_SPECIAL))
+				changeState(c, PLAYER_STATE_SPECIAL_ATTACK);
+		} else if (shouldTaunt(p)) {
+			if (canUseRadicalMode(p))
+				changeState(c, PLAYER_STATE_RADICAL_MODE_START);
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		charStopNormalHit(ch, false);
+		break;
+	}
+	if (mutApplied(p)) // (PlayerMutation.OnStateHurt)
+		mutOnStateHurt(p, step);
+}
+
+// Player.StateDizzy: stunned (a blinding flash); stars until the time's up, then back to it
+static void stateDizzy(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		playAnimation(p, "HitstunDizzyStart", false, 1);
+		int ai = animFind(ch->anim.set, "HitstunDizzyEnd");
+		float end = 0;
+		if (ai >= 0) { // (GetAnimationDuration)
+			const TanmAnim* an = &ch->anim.set->anims[ai];
+			for (int k = 0; k < an->frameCount; k++)
+				end += ch->anim.set->frames[an->firstFrame + k].duration;
+		}
+		ch->localTimer = p->dizzyDuration - end;
+		charStartNormalHit(ch, ch->scene, false);
+		if (!isOnGround(p)) {
+			ch->speed = (Vec3){ 0, 0, 0 };
+			ch->accel = (Vec3){ 0, 0, charGravityAccel(ch) };
+			ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+		}
+		p->isSprintJump = false;
+		p->isSuperJump = false;
+		break;
+	}
+	case STEP_TICK:
+		scenePlaySound(ch->scene, "Player_KnockdownStun_Loop");
+		if (isOnGround(p)) {
+			ch->speed = (Vec3){ 0, 0, 0 };
+			ch->accel = (Vec3){ 0, 0, charGravityAccel(ch) };
+			ch->maxSpeed = (Vec3){ 0, 0, charGravityMax(ch) };
+		}
+		charUpdateNormalHit(ch, ch->scene, dt);
+		if (ch->anim.finished && animIs(p, "HitstunDizzyStart"))
+			playAnimation(p, "HitstunDizzyLoop", false, 1);
+		ch->localTimer -= dt;
+		if (!(ch->localTimer <= 0))
+			break;
+		if (!animIs(p, "HitstunDizzyEnd")) {
+			if (charIsDead(ch))
+				changeState(c, PLAYER_STATE_KNOCKDOWN_FALL);
+			else
+				playAnimation(p, "HitstunDizzyEnd", false, 1);
+		} else if (ch->anim.finished) {
+			selectMovementState(c, true);
+		}
+		break;
+	case STEP_DESTRUCTOR:
+		charStopNormalHit(ch, false);
+		break;
+	}
+}
+
+static void stateKnockdownFall(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		playAnimation(p, "KnockdownUp", false, 1);
+		charStartKnockdownHit(ch, ch->scene);
+		ch->canBeHurt = false;
+		ch->isWaitingForCollisionUpdate = true;
+		p->isDoingQuickStand = false;
+		ch->hasSpawnedLandingDust = false;
+		p->knockdownEscapeRollWindowTimer = gSettings.rollFromKnockdownDuration;
+		charEnableFallOffBottomIfKO(ch);
+		scenePlaySound(S(p), p->pf->infoKnockDownSound);
+		break;
+	case STEP_TICK: {
+		charUpdateKnockdownHit(ch, ch->scene, dt);
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (!ch->hasStartedHitReaction)
+			return;
+		if (ch->isWaitingForCollisionUpdate) {
+			ch->isWaitingForCollisionUpdate = false;
+			return;
+		}
+		updateHowToPlayHurtReactionDelay(p, dt);
+		if (p->knockdownEscapeRollWindowTimer > 0 && shouldEscapeRoll(p))
+			startEscapeRoll(c);
+		p->knockdownEscapeRollWindowTimer -= dt;
+		if (isOnGround(p)) {
+			if (!ch->hasSpawnedLandingDust) {
+				spawnEnvFX(p, "Dustjumplanding", -0.1f, ch->obj.flipped);
+				ch->hasSpawnedLandingDust = true;
+			}
+			if (p->damageOnLand) { // (a throw's damage, on landing)
+				charHurtDirect(ch, (int)p->landDamage);
+				p->damageOnLand = false;
+				p->landDamage = 0;
+			}
+			updateHowToPlayHurtReactionDelay(p, dt); // (again)
+			if (shouldQuickStand(p)) {
+				startQuickStand(c);
+				return;
+			}
+			if (!ch->hasBounced && !p->isDoingQuickStand && !mutApplied(p)) {
+				charStartKnockdownBounce(ch, ch->scene, true);
+				playAnimation(p, charIsDead(ch) && !hasOtherPlayerToReviveMe(p) ? "KnockdownKoBounce" : "KnockdownBounce", false, 1);
+				break;
+			}
+			if (shouldWakeUpRoll(p)) {
+				startWakeUpRoll(c);
+				return;
+			}
+			if (!ch->anim.finished && !mutApplied(p))
+				break;
+			if (charIsDead(ch) && mutApplied(p)) {
+				notifyDeactivateMutation(p, true);
+				return;
+			}
+			changeState(c, charIsDead(ch) ? koState(p) : PLAYER_STATE_GET_UP);
+			return;
+		}
+		if (ch->speed.z <= 0 && animIs(p, "KnockdownUp"))
+			playAnimation(p, "KnockdownFall", false, 1);
+		break;
+	}
+	case STEP_POSTTICK:
+		charPostUpdateKnockdownHit(ch, ch->scene, dt);
+		break;
+	case STEP_DESTRUCTOR:
+		charStopKnockdownHit(ch);
+		charSetAnimationSpeed(ch, 1);
+		ch->canBeHurt = true;
+		break;
+	}
+	if (mutApplied(p))
+		mutOnStateKnockdownFall(p, step);
+}
+
+static void stateGetUp(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		charStartIdleMovement(ch);
+		if (mutApplied(p)) { // (the mutation's animator)
+			Animator* ma = &p->mutation.anim;
+			if (p->isDoingQuickStand) {
+				animatorSetAnim(ma, animFind(ma->set, p->mutation.info->getUpAnim));
+				ma->playSpeed = gSettings.quickStandAnimationSpeedMultiplier;
+			} else {
+				animatorSetAnim(ma, animFind(ma->set, p->mutation.info->downAnim));
+			}
+		} else if (p->isDoingQuickStand) {
+			playAnimation(p, "KnockdownGetup", false, gSettings.quickStandAnimationSpeedMultiplier);
+		} else {
+			playAnimation(p, "KnockdownDown", false, 1);
+		}
+		setupCheckHeavyAttack(c);
+		break;
+	case STEP_TICK: {
+		Animator* an = mutApplied(p) ? &p->mutation.anim : &ch->anim;
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		updateHowToPlayHurtReactionDelay(p, dt);
+		if (shouldWakeUpRoll(p)) {
+			startWakeUpRoll(c);
+			return;
+		}
+		if (shouldQuickStand(p)) {
+			startQuickStand(c);
+		} else if (an->finished) {
+			extern int strcasecmp(const char*, const char*);
+			if (!strcasecmp(animatorName(an), mutApplied(p) ? p->mutation.info->downAnim : "KnockdownDown")) {
+				if (mutApplied(p)) {
+					animatorSetAnim(an, animFind(an->set, p->mutation.info->getUpAnim));
+					an->playSpeed = p->isDoingQuickStand ? gSettings.quickStandAnimationSpeedMultiplier : 1;
+				} else {
+					playAnimation(p, "KnockdownGetup", false, p->isDoingQuickStand ? gSettings.quickStandAnimationSpeedMultiplier : 1);
+				}
+			} else if (!checkHeavyAttack(c, dt, false, false) && !doSprintCheck(c, moving)) {
+				selectMovementState(c, true);
+			}
+		}
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		ch->isInvulnerable = true;
+		p->invulnerabilityTimer = gSettings.playerGetUpInvulnerabilityDuration;
+		break;
+	}
+	if (mutApplied(p))
+		mutOnStateGetUp(p, step);
+}
+
+static void stateRoll(Ctx* c, int step, float dt)
+{
+	Player* p = c->p;
+	Character* ch = &p->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		float n = (float)-hValue(p);
+		Vec2 d = getDirection(c);
+		if (d.x != 0)
+			n = d.x;
+		ch->speed = (Vec3){ 0, 0, 0 };
+		ch->accel = (Vec3){ gSettings.rollAcceleration, 0, charGravityAccel(ch) };
+		ch->maxSpeed = (Vec3){ gSettings.rollSpeed * n, 0, charGravityMax(ch) };
+		playAnimation(p, (float)hValue(p) == n ? "Rollforward" : "Rollbackward", false, 1);
+		ch->canBeHurt = false;
+		setupCheckHeavyAttack(c);
+		dashSparks(p, ch->obj.flipped, VEHICLE_SPARK_START);
+		break;
+	}
+	case STEP_TICK: {
+		startSprintCheck(c);
+		bool moving = !isZero(getDirection(c));
+		updateSprintCheck(p, dt, moving);
+		if (ch->anim.finished) {
+			if (onGround(p)) {
+				if (!checkHeavyAttack(c, dt, false, false) && !doSprintCheck(c, moving))
+					selectMovementState(c, true);
+			} else {
+				changeState(c, PLAYER_STATE_FALL);
+			}
+		}
+		if (!ch->stateChanged)
+			dashSparks(p, ch->obj.flipped, VEHICLE_SPARK_LOOP);
+		break;
+	}
+	case STEP_DESTRUCTOR:
+		dashSparks(p, ch->obj.flipped, VEHICLE_SPARK_END);
+		ch->canBeHurt = true;
+		break;
+	}
+}
+
+// FSM.ChangeState (Character's FSM runs the player's states through cvtRunState).
+static void changeState(Ctx* c, uint8_t state) { charChangeState(&c->p->c, c->p->c.scene, state); }
+
+static void cvtRunState(Character* ch, Scene* s, uint8_t state, int step, float dt)
+{
+	(void)s;
+	Ctx c = ctxOf((Player*)ch);
+	runState(&c, state, step, dt);
+}
+
+// ---- Character hooks ----
+
+static void cvtPlayAnimation(Character* ch, const char* name, bool keepFrame, float speed)
+{
+	playAnimation((Player*)ch, name, keepFrame, speed);
+}
+
+static void cvtTickComponents(Character* ch, float dt)
+{
+	Player* p = (Player*)ch;
+	// OverlayComponent.Tick: Mondo's skateboard runs while he's visible (and it isn't paused, even hidden); Karai's
+	// lightning mode overlay the same
+	if ((isMondo(p) || p->chr->kind == TCHR_KIND_KARAI) && ch->visible)
+		animatorTick(&p->underlay, dt);
+}
+
+// Karai's _overlay (OverlayComponent "LightningMode overlay": her own set, drawn just behind her; the player's underlay
+// animator, which Mondo's skateboard uses): Play (shown, from its start) and Stop (hidden)
+static void karaiOverlayPlay(Player* p, const char* name)
+{
+	int a = p->underlay.set ? animFind(p->underlay.set, name) : -1;
+	if (a < 0)
+		return;
+	animatorSetAnim(&p->underlay, a);
+	animatorReplay(&p->underlay);
+	p->underlay.paused = false;
+	p->underlayVisible = true;
+	p->underlayOver = false;
+}
+
+static void karaiOverlayStop(Player* p)
+{
+	animatorStop(&p->underlay);
+	p->underlayVisible = false;
+}
+
+// Player.Paused: the VFX layer pauses with the player while it shows.
+static void cvtSetPaused(Character* ch, bool paused)
+{
+	Player* p = (Player*)ch;
+	if (mutApplied(p))
+		p->mutation.anim.paused = paused;
+	if (p->vfxLayer.visible)
+		p->vfxLayer.paused = paused;
+	if (isMondo(p))
+		p->underlay.paused = paused; // (Character.Paused: every component, Mondo's skateboard too)
+}
+
+static void underlayEvent(void* ctx, const Animator* a, const char* event)
+{
+	Player* p = ctx;
+	// (AnimatedGameObject.AnimationMessageReceived with the underlay's animator: its SpawnFX at its anchors,
+	// such as Mondo's skateboard fumes)
+	fxSpawnFromMessage(p->c.scene, event, p->c.obj.pos, a, p->c.obj.flipped, p->c.obj.flipped);
+	onAnimationEvent(&p->c, p->c.scene, event);
+}
+
+static const char* cvtIdleAnim(const Character* ch) { return ((const Player*)ch)->chr->idleAnim; }
+static bool cvtIsInStateKO(const Character* ch) { return ch->state == 62 || ch->state == 63; }
+static bool cvtIsInStateKnockdown(const Character* ch) { return ch->state == 38; }
+static bool cvtIsInStateHurt(const Character* ch) { return ch->state == 37; }
+static bool cvtFalse(const Character* ch) { (void)ch; return false; }
+static bool cvtCanBeFrozen(const Character* ch) { return ch->canCurrentlyBeFrozen; }
+static bool cvtCanCurrentlyDoDamage(const Character* ch)
+{
+	const Player* p = (const Player*)ch;
+	bool can;
+	if (cvtIsInStateKO(ch) || charIsDead(ch))
+		can = ch->isThrownByOpponent; // (Character)
+	else if (ch->state == PLAYER_STATE_DIVE_KICK || ch->state == PLAYER_STATE_SUPER_DIVE_KICK)
+		can = ch->speed.z < 0; // (Player: the dive kicks hurt on the way down)
+	else
+		can = true;
+	if (!can && isCharacter(p, "Usagi")) // (Usagi: her super dive kick's opening attack does too)
+		return ch->currentAttack && ch->currentAttack == p->usagiAirSuperDiveKick;
+	return can;
+}
+static void cvtOnAttackAnticEnd(Character* ch, Scene* s) { charOnAttackAnticEnd(ch, s); }
+static void cvtOnAttackRecoveryStart(Character* ch, Scene* s) { charOnAttackRecoveryStart(ch, s); }
+static void cvtStopAttack(Character* ch, Scene* s, bool cont) { stopAttack((Player*)ch, cont); (void)s; }
+static void cvtWallSplat(Character* ch, Scene* s) { (void)ch; (void)s; }
+// Player.ProcessAttackResult
+static void cvtProcessAttackResult(Character* ch, Scene* s, const AttackResult* r, bool local)
+{
+	Player* p = (Player*)ch;
+	charProcessAttackResult(ch, s, r, local);
+	if (attackResultDidDamage(r))
+		enemyPlayerDamaged(s);
+	Ctx c = ctxOf(p);
+	switch (r->result) {
+	case RESULT_HURT:
+	case RESULT_POKE_HURT:
+		changeState(&c, onGround(p) || isInStateGrabReaction(ch) ? PLAYER_STATE_HURT : PLAYER_STATE_KNOCKDOWN_FALL);
+		break;
+	case RESULT_ARMORED:
+		charStartNormalHit(ch, s, true);
+		charStartTintedFlash(ch, &gFlashHurt, FLASH_PLAY_ONCE); // (TintedFlashAnimation.HURT)
+		charStopNormalHit(ch, true);
+		break;
+	case RESULT_BLOCKED:
+		charStartNormalHit(ch, s, true);
+		charStopNormalHit(ch, true);
+		break;
+	case RESULT_KNOCKDOWN:
+		changeState(&c, PLAYER_STATE_KNOCKDOWN_FALL);
+		break;
+	case RESULT_BURNT:
+		changeState(&c, PLAYER_STATE_BURNT_REACTION);
+		break;
+	case RESULT_ELECTROCUTED:
+		changeState(&c, PLAYER_STATE_ELECTROCUTED_REACTION);
+		break;
+	case RESULT_FROZEN:
+	case RESULT_PARADOX_CRYSTAL_FROZEN:
+		if (ch->state != PLAYER_STATE_FROZEN_REACTION) // (StartFrozenReaction)
+			startFrozenReaction(p, attackResultInstigator(r), r->damage.attack, gSettings.frozenDamageDelay,
+			                    gSettings.frozenDamageRepetitions, r->result == RESULT_PARADOX_CRYSTAL_FROZEN);
+		break;
+	case RESULT_SQUISHED:
+		changeState(&c, PLAYER_STATE_SQUISHED);
+		break;
+	case RESULT_FALL_IN_HOLE:
+		changeState(&c, PLAYER_STATE_FALL_IN_HOLE);
+		break;
+	case RESULT_DIZZY:
+		if (mutApplied(p)) { // (a mutation isn't dizzied: just hurt)
+			changeState(&c, PLAYER_STATE_HURT);
+			break;
+		}
+		p->dizzyDuration = r->damage.valid ? r->damage.dizzyDuration : gSettings.defaultDizzyDuration;
+		changeState(&c, PLAYER_STATE_DIZZY);
+		break;
+	default:
+		break; // (dizziness and the other elemental reactions aren't ported yet)
+	}
+}
+
+// Player.ComputeMovementSpeedMultiplier (the survival rush aside), and Karai's: her lightning mode's speed.
+static void computeMovementSpeedMultiplier(Player* p)
+{
+	p->movementSpeedMultiplier = 1;
+	if (gSurvival && playerHasStatusEffect(p, PLAYER_STATUS_RUSH)) { // (survival's Rush perk: faster with the combo)
+		float k = (float)p->comboPoints * gSurvival->data->rushComboPointsFactor, max = gSurvival->data->rushSpeedMultiplierMax;
+		p->movementSpeedMultiplier += k < max ? k : max;
+	}
+	if (p->chr->kind == TCHR_KIND_KARAI && p->lightningModeActive) {
+		float k = 1.0f + p->lightningModeValue;
+		if (p->movementSpeedMultiplier < k)
+			p->movementSpeedMultiplier = k;
+	}
+}
+
+// Karai.OnComboPointsChanged: a long enough combo starts (or feeds) her lightning mode.
+static void karaiOnComboPointsChanged(Player* p, int prev, int now)
+{
+	if (playerIsMutationApplied(p)) // (none while mutated)
+		return;
+	int gain = now - prev;
+	bool changed = false;
+	if (p->lightningModeActive && gain > 0 && (float)now < p->lightningModeComboPointsHigh) {
+		float h = p->lightningModeComboPointsHigh + (float)gain;
+		p->lightningModeComboPointsHigh = h < (float)gSettings.karaiLightningModeComboPointsMax ? h : (float)gSettings.karaiLightningModeComboPointsMax;
+		changed = true;
+	} else if (now >= gSettings.karaiLightningModeComboPointsMin) {
+		float h = (float)now > p->lightningModeComboPointsHigh ? (float)now : p->lightningModeComboPointsHigh;
+		p->lightningModeComboPointsHigh = h < (float)gSettings.karaiLightningModeComboPointsMax ? h : (float)gSettings.karaiLightningModeComboPointsMax;
+		changed = true;
+	}
+	if (changed) {
+		p->lightningModeActive = true;
+		p->lightningModeValue = p->lightningModeComboPointsHigh * 0.01f * gSettings.karaiLightningModeComboPointsFactor;
+		charSetAnimationSpeed(&p->c, 1.0f + p->lightningModeValue);
+		computeMovementSpeedMultiplier(p);
+	}
+}
+
+// The ComboPoints setter: the count restarts its expiry, and the speed follows (Karai's lightning too).
+static void setComboPoints(Player* p, int value)
+{
+	int prev = p->comboPoints;
+	// (GamePlayerInfo.ComboPoints: the stage's hit tally and longest streak follow it)
+	if (value > prev)
+		p->totalHitCount += value - prev;
+	if (value > p->longestStreak)
+		p->longestStreak = value;
+	p->comboPoints = value;
+	if (gSurvival) // (the survival context's manager: the Chef perk)
+		survivalOnComboPointsChanged(gSurvival, p, p->comboPoints);
+	if (p->comboPoints >= 250)
+		achievementUnlock(ACH_COWABUNGA);
+	p->comboPointsExpirationTimer = gSettings.comboExpirationTime;
+	computeMovementSpeedMultiplier(p);
+	if (p->chr->kind == TCHR_KIND_KARAI)
+		karaiOnComboPointsChanged(p, prev, p->comboPoints);
+}
+
+// Player.Hurt: a hit also ends the combo count and empties the ninja power gauge (outside easy).
+static bool cvtHurt(Character* ch, Scene* s, const DamageInfo* d)
+{
+	if (d && d->valid && mutApplied((Player*)ch) && !mutBeforeHurt((Player*)ch)) // (PlayerMutation.BeforeHurt: a counter)
+		return false;
+	Player* p = (Player*)ch;
+	if (p->htp.invincibility || p->postBossInvincibility)
+		return false;
+	if (playerHasStatusEffect(p, PLAYER_STATUS_WHIRLWIND) || ch->state == 30 || ch->state == 87 || ch->state == 88)
+		return false;
+	bool hurt = charHurt(ch, s, d);
+	if (hurt) {
+		setComboPoints(p, 0);
+		if (s->difficulty != 0) // (kept on easy)
+			setNP(p, 0);
+		p->htp.hasBeenHurt = true;
+		if (ch->state == PLAYER_STATE_TAUNT) // (still in it: the hurt state comes next)
+			achievementUnlock(ACH_COME_ON);
+		if (playerHasStatusEffect(p, PLAYER_STATUS_ULTRA_RAD)) { // (message 143: hurt, the Ultra Rad perk is lost)
+			removeStatusEffect(p, PLAYER_STATUS_ULTRA_RAD);
+			p->radicalModeTimer = 0.0001f;
+			if (gSurvival)
+				survivalRemoveUltraRadFrom(gSurvival, p);
+		}
+	}
+	return hurt;
+}
+
+// Player.GetAttackAnimator / GetAttackBox's: the mutation's animator in its states
+static Animator* cvtAttackAnimator(Character* ch, const AttackStats* a)
+{
+	(void)a;
+	Player* p = (Player*)ch;
+	return mutShowsAnimator(p) ? &p->mutation.anim : &ch->anim;
+}
+
+static const Animator* cvtOwnBoxAnimator(const Character* ch)
+{
+	const Player* p = (const Player*)ch;
+	return mutShowsAnimator(p) ? &p->mutation.anim : NULL;
+}
+
+static const CharacterVT playerVT = {
+	.runState = cvtRunState,
+	.processAttackResult = cvtProcessAttackResult,
+	.onAttackAnticEnd = cvtOnAttackAnticEnd,
+	.onAttackRecoveryStart = cvtOnAttackRecoveryStart,
+	.stopAttack = cvtStopAttack,
+	.hurt = cvtHurt,
+	.onAnimationEvent = onAnimationEvent,
+	.wallSplat = cvtWallSplat,
+	.idleAnim = cvtIdleAnim,
+	.isInStateKO = cvtIsInStateKO,
+	.isInStateKnockdown = cvtIsInStateKnockdown,
+	.isInStateHurt = cvtIsInStateHurt,
+	.canWallSplat = cvtFalse,
+	.canBeFrozen = cvtCanBeFrozen,
+	.canCurrentlyDoDamage = cvtCanCurrentlyDoDamage,
+	.isInSynchronizedAttackAsVictim = cvtFalse,
+	.playAnimation = cvtPlayAnimation,
+	.tickComponents = cvtTickComponents,
+	.setPaused = cvtSetPaused,
+	.canCurrentlyBeGrabbed = cvtCanCurrentlyBeGrabbed,
+	.stopGrab = cvtStopGrab,
+	.stopGrabReaction = cvtStopGrabReaction,
+	.startGrabReaction = cvtStartGrabReaction,
+	.onAttackOutcome = cvtOnAttackOutcome,
+	.attackAnimator = cvtAttackAnimator,
+	.ownBoxAnimator = cvtOwnBoxAnimator,
+	.ownBoxFlipped = cvtOwnBoxFlipped,
+};
+
+// ---- Setup ----
+
+static float sceneRandom(void* ctx, float min, float max)
+{
+	Player* p = ctx;
+	return sceneRandomFloat(p->c.scene, "Player.StateIdle", min, max);
+}
+
+static void objPreTick(SceneObject* o, Scene* s);
+static void objTick(SceneObject* o, Scene* s, float dt);
+static void objPostTick(SceneObject* o, Scene* s, float dt);
+static void objVisibility(SceneObject* o, Scene* s);
+static void objTickFreezeFrame(SceneObject* o, Scene* s, float dt);
+
+// Player.OnLevelCompleted (arcade mode): the level's reward for the difficulty, the award's bonus to its winner,
+// then celebrate. (Alone, the award winner is the player whenever an award is valid: here, having defeated enemies;
+// level 1 can't be completed without.)
+static void onLevelCompleted(Player* p, Scene* s)
+{
+	// (GameInfo.CreateLevelCompleteInfo, made just before)
+	s->levelCompleted = true;
+	s->levelCompleteTime = s->timeInStage;
+	s->levelCompleteHits = p->totalHitCount;
+	s->levelCompleteStreak = p->longestStreak;
+	s->levelCompleteKOs = p->enemiesDefeated;
+	int difficulty = s->difficulty < 0 ? 0 : s->difficulty > 2 ? 2 : s->difficulty;
+	// (survival: GameMode.Survival has no level reward, and SurvivalManager sends message 74 without the info, so no
+	// award either: an arena's clear scores nothing)
+	if (!gSurvival) {
+		if (s->story) // (a point reward for each life left)
+			playerIncrementScore(p, gSettings.levelCompleteScorePerLifeReward * p->lifeCount);
+		else
+			playerIncrementScore(p, gSettings.arcadeLevelCompleteScoreReward[difficulty]);
+		if (p->enemiesDefeated > 0)
+			playerIncrementScore(p, gSettings.specialRewardScoreBonus);
+	}
+	p->shouldCelebrate = true;
+	p->shouldCelebrateWithVO = true; // (the local host player: there are no award winners alone)
+}
+
+// The HUD over the player, as Player.Tick keeps it: the 1-UP's time, the special attack reminder (stage 1 and 2's:
+// after a while with a stack, blinking in and out), the spawn ID bubble's time while in control, and the score popups.
+static void tickHUD(Player* p, float dt)
+{
+	// (NinjaPowerStackCount's setter: losing a stack, or having one, starts the reminder's wait over)
+	if (p->ninjaPowerStacks < p->hudLastNinjaPowerStacks ||
+	    (p->ninjaPowerStacks != p->hudLastNinjaPowerStacks && p->ninjaPowerStacks == 1))
+		p->specialAttackReminderDelayTimer = gSettings.specialAttackReminderInitialDelay;
+	p->hudLastNinjaPowerStacks = p->ninjaPowerStacks;
+	if (p->hudOneUpTimer > 0)
+		p->hudOneUpTimer -= dt;
+	// (_showReviveInstigatorHUD: standing or walking with a downed player in reach to revive, or reviving one)
+	p->showReviveInstigatorHUD = ((p->c.state == PLAYER_STATE_IDLE || p->c.state == PLAYER_STATE_WALK) && findPlayerToRevive(p)) ||
+	                             (p->c.state == PLAYER_STATE_REVIVE && p->reviveTarget);
+	// UpdateSpecialAttackReminder (none with the button mash, the revive's bubble or button over it)
+	p->showSpecialAttackReminderHUD = false;
+	if (playerNinjaPowerStackCount(p) > 0 && !charIsDead(&p->c) && !p->buttonMashVisible && !p->reviveAnimVisible &&
+	    !p->showReviveInstigatorHUD) {
+		p->specialAttackReminderDelayTimer -= dt;
+		if (p->specialAttackReminderDelayTimer <= 0) {
+			p->specialAttackReminderShowTimer += dt;
+			float duration = gSettings.specialAttackReminderDuration, interval = gSettings.specialAttackReminderBlinkInterval;
+			if (p->specialAttackReminderShowTimer >= duration) {
+				p->specialAttackReminderShowTimer = 0;
+				p->specialAttackReminderDelayTimer = gSettings.specialAttackReminderRepeatDelay;
+			}
+			float t = p->specialAttackReminderShowTimer;
+			bool on = false;
+			if (t >= gSettings.specialAttackReminderBlinkInDuration) {
+				if (t < duration - gSettings.specialAttackReminderBlinkOutDuration)
+					on = true;
+				else if (interval > 0 && fmodf(duration - t, interval * 2) < interval)
+					on = true;
+			} else if (interval > 0 && fmodf(t, interval * 2) < interval) {
+				on = true;
+			}
+			// (only on the first two stages)
+			if (on && p->c.scene->stageNumber >= 1 && p->c.scene->stageNumber <= 2)
+				p->showSpecialAttackReminderHUD = playerHasControl(p) && p->c.state != PLAYER_STATE_GRAB_REACTION &&
+				                                  playerCanBeAttacked(p);
+		}
+	}
+	if (playerHasControl(p))
+		p->hudSpawnIDShowTimer += dt;
+	for (int i = p->scorePopupCount - 1; i >= 0; i--) {
+		p->scorePopups[i].timer -= dt;
+		if ((p->scorePopups[i].type == 1 && !playerHasStatusEffect(p, PLAYER_STATUS_INFINITE_NINJA_POWER)) ||
+		    p->scorePopups[i].timer <= 0) {
+			memmove(&p->scorePopups[i], &p->scorePopups[i + 1], (size_t)(p->scorePopupCount - i - 1) * sizeof(p->scorePopups[0]));
+			p->scorePopupCount--;
+		}
+	}
+}
+
+// HealthBlinkPlayer.Tick: at low health (and in control) the player pulses red, looping, unless another flash is
+// showing; back above it (or out of control), the pulse stops.
+static void tickHealthBlink(Player* p)
+{
+	uint8_t st = p->c.state;
+	bool hasControl = p->c.obj.active && p->c.hp > 0 && st != PLAYER_STATE_WAIT_FOR_GAME_LOAD && st != 64 && st != 88 &&
+	                  st != PLAYER_STATE_LEVEL_CELEBRATION;
+	float hpRatio = p->c.maxHP == 0 ? 0 : (float)p->c.hp / (float)p->c.maxHP;
+	bool low = hasControl && hpRatio <= gSettings.playerHealthBlinkHPRatio && gPlayerHealthBlink.count > 0;
+	TintedFlash* f = &p->c.flash;
+	bool blinking = f->active && f->anim == &gPlayerHealthBlink;
+	if (low && !f->active)
+		charStartTintedFlash(&p->c, &gPlayerHealthBlink, FLASH_LOOP);
+	else if (!low && blinking)
+		playerStopTintedFlash(p); // StopTintedFlashEffect
+}
+
+// Player.ProcessMessage: a cutscene that locks the players started (find it), or the lock ended; its own killing
+// blow on a breakable that shoots on its death (a trap set off).
+static void objMessage(SceneObject* o, Scene* s, SceneObject* sender, int message, const void* param)
+{
+	Player* p = (Player*)o;
+	if (message == MSG_ATTACK_RESULT) { // (27: AttackResultExtraInfo, KillingBlow the victim dead)
+		const AttackResult* r = param;
+		if (r && r->damage.valid && r->damage.owner == &p->c.obj && r->victim && r->victim->kind == OBJ_BREAKABLE &&
+		    sender == r->victim && charIsDead((const Character*)r->victim)) {
+			const Breakable* b = (const Breakable*)r->victim;
+			if (b->attackOnDeath && b->attackOnDeath->cls == ATTACK_CLASS_PROJECTILE) // (ShootsProjectileOnDeath)
+				scenePlaySound(s, p->pf->infoActivateTrapSound);
+		}
+		return;
+	}
+	if (message == MSG_CUTSCENE_LOCK)
+		detectCutsceneLock(p);
+	else if (message == MSG_CUTSCENE_UNLOCK)
+		p->currentCutscene = NULL;
+	else if (message == MSG_LEVEL_COMPLETE)
+		onLevelCompleted(p, s);
+	else if (message == MSG_BOSS_STARTED)
+		p->postBossInvincibility = false;
+	else if (message == MSG_BOSS_DEFEATED)
+		p->postBossInvincibility = true;
+}
+
+void playerCutscenePlayAnimation(Player* p, const char* anim) { playAnimation(p, anim, false, 1); }
+
+void playerLinkMessages(Player* p)
+{
+	sceneLink(p->c.scene, MSG_CUTSCENE_LOCK, &p->c.obj);
+	sceneLink(p->c.scene, MSG_CUTSCENE_UNLOCK, &p->c.obj);
+	sceneLink(p->c.scene, MSG_LEVEL_COMPLETE, &p->c.obj);
+	sceneLink(p->c.scene, MSG_BOSS_STARTED, &p->c.obj);
+	sceneLink(p->c.scene, MSG_BOSS_DEFEATED, &p->c.obj);
+	sceneLink(p->c.scene, MSG_ATTACK_RESULT, &p->c.obj);
+}
+
+static const ObjectVT playerObjVT = {
+	.message = objMessage,
+	.preTick = objPreTick,
+	.tick = objTick,
+	.postTick = objPostTick,
+	.updateVisibility = objVisibility,
+	.tickFreezeFrame = objTickFreezeFrame,
+};
+
+// The class settings Character needs, from the character data.
+static void fillClass(CharClass* cls, const TchrCharacter* chr)
+{
+	memset(cls, 0, sizeof(*cls));
+	cls->gravityAcceleration = chr->gravityAcceleration;
+	cls->gravityMaxSpeed = chr->gravityMaxSpeed;
+	cls->jumpGravityAcceleration = chr->jumpGravityAcceleration;
+	cls->walkSpeed = chr->walkSpeed;
+	strncpy(cls->idleAnim, chr->idleAnim, sizeof(cls->idleAnim) - 1);
+	strncpy(cls->turnAnim, chr->turnAnim, sizeof(cls->turnAnim) - 1);
+	cls->collisionBox = (BodyBox){ chr->collisionRect[0], chr->collisionRect[1], chr->collisionRect[2], chr->collisionRect[3] };
+	cls->cameraMarginX = chr->cameraMarginX;
+	cls->cameraMarginY = chr->cameraMarginY;
+	cls->vulnerabilityBoxDepth = (Range){ -8, 8 };
+	cls->maxHP = 1;
+	cls->knockdownImpulseScale = 1;
+	cls->pushbackSpeedFactor = 1;
+	cls->hurtDurationFactor = 1;
+	cls->canKnockdown = true;
+	cls->shakeOnHurt = true;
+	cls->canCollideWithCamera = true;
+	cls->knockdownThreshold = -1;
+	cls->juggleHitLimit = -1;
+}
+
+void playerInit(Player* p, const TchrCharacter* chr, const TchrSettings* settings, const AnimSet* set,
+                const AttackList* attacks, Scene* s, PlayerRandomFn random, void* randomCtx)
+{
+	memset(p, 0, sizeof(*p));
+	p->loadedMutationIndex = p->activeMutationIndex = 255;
+	p->chr = chr;
+	p->settings = settings;
+	p->random = random ? random : sceneRandom;
+	p->randomCtx = random ? randomCtx : p;
+	gSettings.maxHopStepSize = settings->maxHopStepSize;
+	for (int i = 0; i < TCHR_ATTACK_COUNT; i++)
+		p->attackStats[i] = (chr->attacks[i].flags & TCHR_ATTACK_PRESENT) && attacks ? attackFind(attacks, chr->attacks[i].name) : NULL;
+	fillClass(&p->cls, chr);
+	// Player's grab settings until a class is set (the game's defaults).
+	p->defaultPf.shoulderThrowAttack = -1;
+	p->defaultPf.impulseFactors[0] = p->defaultPf.impulseFactors[1] = 1;
+	p->defaultPf.grabRecovery = 0.5f;
+	p->pf = &p->defaultPf;
+	if (attacks) {
+		p->shoulderThrowAttack = attackFind(attacks, "PlayerShoulderThrow");
+		p->c.thrownAttack = attackFind(attacks, "PlayerThrownOnOthers"); // (Player.Init: _thrownAttack)
+		p->flingSlamAttack = attackFind(attacks, "PlayerFlingSlam");
+		// Mona.Init / Karai.Init: their own slams
+		if (!strcmp(chr->name, "Mona"))
+			p->flingSlamAttack = attackFind(attacks, "MonaFlingSlam");
+		else if (chr->kind == TCHR_KIND_KARAI) {
+			p->flingSlamAttack = attackFind(attacks, "KaraiFlingSlam");
+			p->karaiSlamGroundImpactAttack = attackFind(attacks, "KaraiFlingSlamGroundImpact");
+		}
+		p->flingTossAttack = attackFind(attacks, "PlayerFlingToss");
+		p->suplexAttack = attackFind(attacks, "PlayerSuplex");
+	}
+	p->c.obj.vt = &playerObjVT;
+	p->c.obj.kind = OBJ_PLAYER;
+	p->c.obj.name = chr->name;
+	p->c.obj.active = p->c.obj.startActive = true;
+	charInit(&p->c, &playerVT, &p->cls, set, s);
+	p->c.blinkWhenInvulnerable = true; // (Player.Init: it blinks while invulnerable, as after respawning)
+	if (chr->kind == TCHR_KIND_KARAI) {
+		// Karai's chain: an equipment animator on her own set, with no animation pairs
+		charInitEquipment(&p->c, set, NULL, 0);
+		animatorStop(&p->c.equip);
+	}
+	p->c.canStepHop = true;
+	p->c.faceRightOnStart = true;
+	animatorInit(&p->underlay, set);
+	p->underlay.audible = NULL; // (never told its audibility: always audible)
+	p->underlay.onEvent = underlayEvent;
+	p->underlay.eventCtx = p;
+	if (attacks)
+		p->superFlyingKickPreAttack = attackFind(attacks, "MondoPreSuperFlyingKick");
+	if (attacks)
+		p->usagiAirSuperDiveKick = attackFind(attacks, "UsagiAirSuperDiveKick");
+	// Player.Init/Reset: the VFX layer uses the player's set, hidden until an animation has an "Fx" one.
+	animatorInit(&p->vfxLayer, set);
+	p->vfxLayer.audible = NULL; // (never told its audibility: always audible)
+	animatorReset(&p->vfxLayer);
+	p->vfxLayer.visible = false;
+	p->vfxBehind = false;
+	ringInit(&p->ring, p);
+	sceneAdd(s, &p->c.obj);
+	// Player.Reset and what it inherits: the body stops, facing right, with only playfield collision,
+	// no buffered input, and the player waits for its player info.
+	p->c.accel = (Vec3){ 0, 0, charGravityAccel(&p->c) };
+	p->c.maxSpeed = (Vec3){ 0, 0, charGravityMax(&p->c) };
+	p->c.bodyEnabled = true;
+	p->c.collisionType = COL_PLAYER;
+	p->c.collisionMask = COL_PLAYFIELD;
+	p->c.collideWithCameraTop = p->c.collideWithCameraBottom = true;
+	p->c.collideWithBoundaryX = p->c.collideWithBoundaryY = true;
+	p->c.affectedByPassiveSpeed = true; // (RigidBody.Reset)
+	charVehicleReset(&p->c); // (Character.Reset: its starting ride, and its effects allowed)
+	// (Character.Reset: _tintedFlashFX.Reset, its Stop: none showing, and interruptible, so the next one starts: the
+	// low health blink, the special's flash...)
+	flashStop(&p->c.flash);
+	// The player's health lives in its player info: an arcade game starts with the game's starting HP.
+	p->c.maxHP = gSettings.startingMaxHP > 0 ? gSettings.startingMaxHP : 1;
+	p->maxNPStacks = 1; // (an arcade game's: GamePlayerInfo.StartGame)
+	p->powerLevel = 0;
+	p->unlockedSpecialAir = p->unlockedSpecialDodge = true; // (Player.LoadPlayerInfo in Arcade)
+	p->unlockedRadicalMode = false;
+	p->powerLevelUps = 0;
+	{
+		// (an arcade game's: CharacterSelectionPanel sets the lives for the difficulty)
+		int difficulty = s->difficulty < 0 ? 0 : s->difficulty > 2 ? 2 : s->difficulty;
+		p->lifeCount = gSettings.arcadeStartingLifeCount[difficulty];
+	}
+	p->c.hp = p->c.maxHP;
+	p->c.canBeHurt = true;
+	p->c.canDoDamage = true;
+	p->c.canCurrentlyBeFrozen = true;
+	p->c.visible = true;
+	p->attackButtonForceReleaseHold = p->specialButtonForceReleaseHold = true;
+	p->smallBiteGrabTimer = 0; // (Player.Reset)
+	p->radicalModeTimer = 0;
+	p->radicalModeTrailActive = p->radicalModeWaitingToActivate = false;
+	memset(&p->radicalHud, 0, sizeof(p->radicalHud)); // (MainHUD's RadicalModeHUD.Reset: hidden)
+	p->radicalHud.backgroundShown = 1; // (its box as the menu has it: its color)
+	p->damageOnLand = false;
+	p->landDamage = 0;
+	p->smallBiteImmediateFromSpawn = false;
+	setAttackSlot(p, -1);
+	ringReset(&p->ring, s);
+	p->sfkVictimCount = 0; // (Donatello.Reset: nobody caught)
+	p->sfkProjectileCount = 0; // (Splinter.Reset, Karai.Reset)
+	p->superDiveKickDunked = false;
+	p->underlayVisible = false; // (OverlayComponent.Reset: stopped)
+	p->underlay.paused = true;
+	p->karaiSpecialProjectileCount = 0;
+	p->monaShotFlyingKickLoopProjectile = false; // (Mona.Reset)
+	p->movementSpeedMultiplier = 1;
+	p->lightningModeActive = false; // (Karai.Reset)
+	p->lightningModeComboPointsHigh = 0;
+	// (the HUD over it)
+	p->hudSpawnIDShowTimer = p->hudOneUpTimer = 0;
+	p->scorePopupCount = 0;
+	p->showGrabReactionHUD = p->showSpecialAttackReminderHUD = p->showReviveInstigatorHUD = false;
+	p->buttonMashVisible = false; // (_buttonMashAnim.Reset, hidden)
+	p->specialAttackReminderDelayTimer = gSettings.specialAttackReminderInitialDelay;
+	p->specialAttackReminderShowTimer = 0;
+	p->hudLastNinjaPowerStacks = p->ninjaPowerStacks;
+	p->statusEffectCount = 0; // (ClearStatusEffects)
+	p->lastMovementFlip = p->c.obj.flipped;
+	if (p->whirlwindFX) {
+		p->whirlwindFX->obj.active = false;
+		p->whirlwindFX = NULL;
+	}
+	sceneInvalidate(s, &p->c.obj);
+	Ctx c = ctxOf(p);
+	changeState(&c, PLAYER_STATE_WAIT_FOR_GAME_LOAD);
+}
+
+void playerSpawn(Player* p, float x, float y, float z, bool forced)
+{
+	mutSelectStartState(p); // (SelectStartState: a mutation its info has back on)
+	p->c.obj.pos = p->c.previousPos = p->climbOutPos = (Vec3){ x, y, z };
+	p->climbOutRepositionDelay = 0;
+	p->hudSpawnIDShowTimer = 0; // (Player.JustSpawned)
+	// Player.SpawnIn at the start of a stage, then SelectStartState.
+	float ground = (float)physicsHeightAt(p->c.scene->map, x, y, NULL);
+	p->spawnDroppingIn = z > ground && !forced;
+	p->cutsceneCollisionsEnabled = true; // (Player.Reset)
+	detectCutsceneLock(p);
+	Ctx c = ctxOf(p);
+	if (p->currentCutscene)
+		changeState(&c, PLAYER_STATE_CUTSCENE);
+	else
+		changeState(&c, z > ground ? PLAYER_STATE_FALL : PLAYER_STATE_IDLE);
+}
+
+void playerSetInput(Player* p, const PlayerInput* in) { p->in = in; }
+
+bool playerHasControl(const Player* p)
+{
+	uint8_t st = p->c.state;
+	return p->c.obj.active && p->c.hp > 0 && st != PLAYER_STATE_WAIT_FOR_GAME_LOAD && st != 64 && st != 88 && st != 73;
+}
+
+bool playerShouldCameraTarget(const Player* p)
+{
+	if (charIsDead(&p->c) && p->c.state != PLAYER_STATE_KNOCKDOWN_FALL)
+		return p->c.state == 63; // CanBeRevived
+	return true;
+}
+
+bool playerCameraPoint(const Player* p, float* x, float* y)
+{
+	if (!p->c.obj.active || !playerShouldCameraTarget(p))
+		return false;
+	*x = p->c.obj.pos.x + (float)(p->c.box.x + p->c.box.w / 2); // (Rectangle.Center)
+	*y = p->c.obj.pos.y + (float)(p->c.box.y + p->c.box.h / 2) - p->c.floorHeight;
+	return true;
+}
+
+void playerSetClass(Player* p, const LvlPlayerClass* pc)
+{
+	charClassFromLevel(&p->cls, &pc->cls);
+	p->pf = &pc->p;
+	p->reviveFlash = (FlashAnim){ pc->p.reviveFlash.delay, (uint8_t)pc->p.reviveFlash.mode, pc->p.reviveFlash.count,
+	                              (uint8_t(*)[4])pc->p.reviveFlash.colors };
+	p->superJumpFlash = (FlashAnim){ pc->p.superJumpFlash.delay, (uint8_t)pc->p.superJumpFlash.mode,
+	                                 pc->p.superJumpFlash.count, (uint8_t(*)[4])pc->p.superJumpFlash.colors };
+	p->whirlwindFlash = (FlashAnim){ pc->p.whirlwindFlash.delay, (uint8_t)pc->p.whirlwindFlash.mode,
+	                                 pc->p.whirlwindFlash.count, (uint8_t(*)[4])pc->p.whirlwindFlash.colors };
+	p->infiniteNinjaPowerFlash = (FlashAnim){ pc->p.infiniteNinjaPowerFlash.delay, (uint8_t)pc->p.infiniteNinjaPowerFlash.mode,
+	                                          pc->p.infiniteNinjaPowerFlash.count,
+	                                          (uint8_t(*)[4])pc->p.infiniteNinjaPowerFlash.colors };
+	p->ninjaPowerGainFlash = (FlashAnim){ pc->p.ninjaPowerGainFlash.delay, (uint8_t)pc->p.ninjaPowerGainFlash.mode,
+	                                      pc->p.ninjaPowerGainFlash.count, (uint8_t(*)[4])pc->p.ninjaPowerGainFlash.colors };
+	if (pc->p.shoulderThrowAttack >= 0 && p->c.scene->attacks)
+		p->shoulderThrowAttack = attackAt(p->c.scene->attacks, pc->p.shoulderThrowAttack);
+	p->c.box = p->cls.collisionBox;
+	// (Character.Init's SetupPushback, at the pool's creation in survival: no modifier then; SetActiveModifier sets it
+	// on the players in the scene, and a pooled player spawned again keeps it: PlayerCarry.keepsPushback)
+	p->c.pbSpeedFactor = p->cls.pushbackSpeedFactor;
+}
+
+// ---- Frame ----
+
+static void playerTick(Player* p, float dt)
+{
+	tickDonatelloVictims(p, dt);
+	Ctx c = ctxOf(p);
+	if (isDoingRoomExit(p)) { // (on its way out: through the walls, past the camera's edge)
+		if (p->roomExitStartTimer > 0)
+			p->roomExitStartTimer -= dt;
+		p->c.collideWithBoundaryX = false;
+		p->c.ignoreWalls = true;
+	}
+	// Player.Tick: pushed into a wall by the camera's edge (or far outside it) for over a second, the
+	// player is put back on safe ground and drops in.
+	Vec3 cc = p->c.col.camera, pf = p->c.col.correction;
+	if (!charIsDead(&p->c) && ((fabsf(cc.x) > 4 && fabsf(pf.x) > 4 && (cc.x > 0) == (pf.x < 0)) ||
+	    (fabsf(cc.y) > 4 && fabsf(pf.y) > 4 && (cc.y > 0) == (pf.y < 0)) ||
+	    (!p->spawnDroppingIn && fabsf(cc.x) > (float)CAMERA_FRAME_W * 0.5f))) {
+		p->crushedTimer += dt;
+		if (p->crushedTimer > 1) {
+			float dx = p->c.obj.pos.x - p->climbOutPos.x, dy = p->c.obj.pos.y - p->climbOutPos.y;
+			if (sqrtf(dx * dx + dy * dy) < 5)
+				p->climbOutPos = (Vec3){ -FLT_MAX, -FLT_MAX, 0 };
+			teleportToClimbOutPosition(&c, true, (float)CAMERA_FRAME_H);
+			p->c.col.camera = p->c.col.correction = (Vec3){ 0, 0, 0 };
+			p->c.colIsStill = false;
+			changeState(&c, PLAYER_STATE_FALL);
+			p->crushedTimer = 0;
+		}
+	} else {
+		p->crushedTimer = 0;
+	}
+	// (the VFX layer here, before the state machine: an animation it starts this frame isn't ticked till the next, like
+	// its character's)
+	if (p->vfxLayer.visible)
+		animatorTick(&p->vfxLayer, dt);
+	uint8_t st = p->c.state;
+	if (playerHasControl(p) && st != 65)
+		updateClimbOutPosition(&c, dt); // (and in state 63 on a conveyor: one player, never)
+	// The camera holds the player on screen, except while down, in a cutscene, or falling into a pit (a BeatEmUpCamera
+	// only).
+	if (!S(p)->plainCamera)
+		setCollideWithCamera(p, !(st == PLAYER_STATE_KO || st == 64 || st == 65 ||
+		                          ((st == PLAYER_STATE_FALL || st == PLAYER_STATE_KNOCKDOWN_FALL) && p->c.obj.pos.z < 0 && p->c.speed.z < 0) ||
+		                          isDoingRoomExit(p)));
+	updateActionBackBuffers(&c, dt);
+	updateStatusEffects(p, dt);
+	ringTick(&p->ring, p->c.scene, dt);
+	if (p->whirlwindFX && whirlwindFXIs(p, "WhirlwindDustEnd") && p->whirlwindFX->anim.finished) {
+		p->whirlwindFX->obj.active = false;
+		p->whirlwindFX = NULL;
+	}
+	mutPlayerTick(p, dt);
+	charTick(&p->c, p->c.scene, dt);
+	if (!charIsFrozen(&p->c))
+		tickTrail(p, dt); // (Character.Tick)
+	if (p->lightmote.set) // (Character.Tick: its overlay animator, survival's game over lightmote)
+		animatorTick(&p->lightmote, dt);
+	// The status effects' looping flashes (the trail's hue follows infinite ninja power's: drawing only)
+	if (!charIsDead(&p->c) && !p->currentCutscene) {
+		if (playerHasStatusEffect(p, PLAYER_STATUS_INFINITE_NINJA_POWER) && p->infiniteNinjaPowerFlash.count > 0 &&
+		    (!p->c.flash.active || p->c.flash.anim != &p->infiniteNinjaPowerFlash))
+			charStartTintedFlash(&p->c, &p->infiniteNinjaPowerFlash, FLASH_LOOP);
+		if (playerHasStatusEffect(p, PLAYER_STATUS_WHIRLWIND) && p->whirlwindFlash.count > 0 &&
+		    (!p->c.flash.active || p->c.flash.anim != &p->whirlwindFlash))
+			charStartTintedFlash(&p->c, &p->whirlwindFlash, FLASH_LOOP);
+		// (survival's Vampire perk: a point of health drained now and then while in control, never the last one)
+		if (playerHasStatusEffect(p, PLAYER_STATUS_VAMPIRE) && playerHasControl(p) && gSurvival) {
+			p->vampireHPLossTimer -= dt;
+			if (p->vampireHPLossTimer <= 0) {
+				p->vampireHPLossTimer += 1.0f / gSurvival->data->vampireHPLossPerSec;
+				if (p->c.hp > 1)
+					charHurtDirect(&p->c, 1);
+			}
+		}
+	}
+	if (!charIsDead(&p->c) && p->isInGrabRecovery) {
+		p->grabRecoveryTimer -= dt;
+		if (p->grabRecoveryTimer < 0)
+			stopGrabRecovery(p);
+	}
+	// The combo count expires a while after the last hit (not in cutscenes).
+	if (p->comboPointsExpirationTimer > 0 && !p->currentCutscene && (!gSurvival || gSurvival->info->canComboPointsExpire)) {
+		p->comboPointsExpirationTimer -= dt;
+		if (p->comboPointsExpirationTimer <= 0)
+			setComboPoints(p, 0);
+	}
+	if (p->radicalModeTimer > 0) { // (its end: the trail and the flash stop; meanwhile the flash kept going)
+		p->radicalModeTimer -= dt;
+		if (p->radicalModeTimer <= 0) {
+			p->radicalModeTrailActive = false;
+			playerStopTintedFlash(p);
+		} else if (!p->c.flash.active && p->radicalModeFlashBuilt) {
+			charStartTintedFlash(&p->c, &p->radicalModeFlash, FLASH_LOOP);
+		}
+	}
+	if (p->smallBiteGrabTimer > 0)
+		p->smallBiteGrabTimer -= dt;
+
+	if (isOnGround(p) && !charIsDead(&p->c) && !(p->c.state == 62 || p->c.state == 63)) {
+		// A cutscene started: the player stands in it once on the ground; the level done, it celebrates.
+		if (p->currentCutscene && p->c.state != PLAYER_STATE_CUTSCENE)
+			changeState(&c, PLAYER_STATE_CUTSCENE);
+		else if (p->shouldCelebrate)
+			changeState(&c, PLAYER_STATE_LEVEL_CELEBRATION);
+	}
+	if (isOnGround(p)) {
+		p->hasDoneAerialRisingKick = false;
+		p->isFullJump = false;
+		p->isDoubleJump = false;
+	}
+	if (isOnGround(p) && onGround(p) && fabsf(p->c.obj.pos.z - p->c.previousPos.z) < 16 && p->c.obj.visibleOnScreen &&
+	    p->spawnDroppingIn)
+		p->spawnDroppingIn = false;
+	tickHealthBlink(p);
+	// (after the state machine: a get-up's invulnerability starts counting down the frame it ends)
+	if (p->invulnerabilityTimer > 0) {
+		p->invulnerabilityTimer -= dt;
+		if (p->invulnerabilityTimer <= 0 && !(p->c.invulnerabilityTimer > 0)) // !IsInvulnerableByInternalTimer
+			p->c.isInvulnerable = false;
+	}
+
+	tickHUD(p, dt);
+	if (isMondo(p) && isOnGround(p)) {
+		p->hasWallJumped = false;
+		p->hasAirDodged = false;
+	}
+	tickSuperDiveKickImpact(p, dt);
+	mutPlayerTickEnd(p, dt);
+	// Karai.Tick (after Player's; nothing while mutated): her lightning mode wears off once the combo has ended, and keeps
+	// her animations sped up while she's in control; its overlay ("LightningMode overlay", her own set behind her)
+	// activates, loops, decays (its sound), and stops when it's over or she's out of control
+	bool hasControl = playerHasControl(p); // (as it is now)
+	if (p->chr->kind == TCHR_KIND_KARAI && p->lightningModeActive && !mutApplied(p)) {
+		if (hasControl) {
+			if (!p->underlayVisible)
+				karaiOverlayPlay(p, "LightningmodeActivate");
+			else if (p->underlay.finished && !strcmp(animatorName(&p->underlay), "LightningmodeActivate"))
+				karaiOverlayPlay(p, "Lightningmode");
+			if (p->comboPoints == 0) {
+				p->lightningModeComboPointsHigh -= gSettings.karaiLightningModeDecay * dt;
+				if (strcmp(animatorName(&p->underlay), "LightningmodeDecay") != 0) {
+					karaiOverlayPlay(p, "LightningmodeDecay");
+					scenePlaySound(S(p), "Karai_ElectricDecay"); // (LightningDecaySound)
+				}
+				if (p->lightningModeComboPointsHigh > (float)gSettings.karaiLightningModeComboPointsMin) {
+					p->lightningModeValue = p->lightningModeComboPointsHigh * 0.01f * gSettings.karaiLightningModeComboPointsFactor;
+				} else {
+					p->lightningModeActive = false;
+					p->lightningModeComboPointsHigh = 0;
+					karaiOverlayStop(p);
+				}
+				computeMovementSpeedMultiplier(p);
+			} else if (strcmp(animatorName(&p->underlay), "Lightningmode") != 0 &&
+			           strcmp(animatorName(&p->underlay), "LightningmodeActivate") != 0) {
+				karaiOverlayPlay(p, "Lightningmode");
+			}
+			charSetAnimationSpeed(&p->c, 1.0f + (p->lightningModeActive ? p->lightningModeValue : 0.0f));
+		} else if (p->underlayVisible) {
+			karaiOverlayStop(p);
+		}
+	}
+}
+
+static void playerPostTick(Player* p, float dt)
+{
+	charPostTick(&p->c, p->c.scene, dt);
+	if (mutApplied(p)) { // (PlayerMutation.PostTick: its sub-states')
+		mutSubRun(p, p->mutation.subState, STEP_POSTTICK, dt);
+		return;
+	}
+	// Player.CheckAttackInterrupted: an attack whose animation was replaced by the idle one is over.
+	if (isAttackState(p->c.state) && animIs(p, p->chr->idleAnim)) {
+		Ctx c = ctxOf(p);
+		changeState(&c, PLAYER_STATE_IDLE);
+	}
+}
+
+static void objPreTick(SceneObject* o, Scene* s)
+{
+	charPreTick((Character*)o, s);
+	Player* p = (Player*)o;
+	if (mutApplied(p))
+		p->mutation.subChanged = false; // (PlayerMutation.PreTick: its sub-state machine's)
+}
+static void objTick(SceneObject* o, Scene* s, float dt)
+{
+	(void)s;
+	Player* p = (Player*)o;
+	if (p->inputRefresh)
+		p->inputRefresh(p->inputRefreshCtx);
+	playerTick(p, dt);
+}
+static void objPostTick(SceneObject* o, Scene* s, float dt) { (void)s; playerPostTick((Player*)o, dt); }
+// Player.OnMovedOutsideScene: fallen into a pit, down the hole (hurting, unless the stage scrolls by itself)
+static void playerOnMovedOutsideScene(Player* p, Scene* s)
+{
+	Character* ch = &p->c;
+	if (ch->state == PLAYER_STATE_CUTSCENE || ch->state == PLAYER_STATE_SUCKED_IN_SURVIVAL_PORTAL ||
+	    ch->state == PLAYER_STATE_FALL_IN_HOLE || isDoingRoomExit(p) || ch->obj.pos.z > -128)
+		return;
+	// (survival: no hurt while voting for a portal, GamePlayerInfo.CanVote)
+	if (!sceneAutoScroll(s) && !charIsDead(ch) && !(gSurvival && gPlayerCanVote))
+		p->fallInHoleDamage = gSettings.fallInHoleDamage;
+	Ctx c = ctxOf(p);
+	if (ch->state == PLAYER_STATE_KO_BNO) { // (down, waiting on a revive: back up out of the hole)
+		teleportToClimbOutPosition(&c, true, 0);
+		charResetSpeed(ch);
+		return;
+	}
+	changeState(&c, PLAYER_STATE_FALL_IN_HOLE);
+}
+
+static void objVisibility(SceneObject* o, Scene* s)
+{
+	charUpdateVisibility((Character*)o, s);
+	if (!s->justSpawning)
+		playerOnMovedOutsideScene((Player*)o, s);
+}
+static void objTickFreezeFrame(SceneObject* o, Scene* s, float dt)
+{
+	Player* p = (Player*)o;
+	if (p->inputRefresh)
+		p->inputRefresh(p->inputRefreshCtx);
+	playerTickFreezeFrame(p, s, dt);
+}
+
+void playerUpdate(Player* p, const PlayerInput* in, float dt)
+{
+	Scene* s = p->c.scene;
+	p->in = in;
+	charPreTick(&p->c, s);
+	playerTick(p, dt);
+	charCollide(&p->c, s, dt);
+	playerPostTick(p, dt);
+	objVisibility(&p->c.obj, s);
+}
+
+// ---- What enemies ask ----
+
+CombatRing* playerCombatRing(Player* p) { return &p->ring; }
+
+bool playerCanBeAttacked(const Player* p)
+{
+	const Character* c = &p->c;
+	return !cvtIsInStateKO(c) && !cvtIsInStateKnockdown(c) && c->state != 52 &&
+	       !playerHasStatusEffect(p, PLAYER_STATUS_WHIRLWIND) && c->state != 30 && c->state != 87 && c->state != 88;
+}
+
+// Player.IsInDiveKick (a mutation's: its dive kick sub-state)
+bool playerIsInDiveKick(const Player* p)
+{
+	return p->c.state == PLAYER_STATE_DIVE_KICK || (playerIsMutationApplied(p) && p->mutation.subState == 3);
+}
+
+Vec3 playerGroundPosition(const Player* p, const Scene* s)
+{
+	uint16_t flags;
+	int16_t h = physicsHeightAt(s->map, p->c.obj.pos.x, p->c.obj.pos.y, &flags);
+	if (flags == TSTG_HM_FLOOR || (charHasFlyingVehicle(&p->c) && (flags & TSTG_HM_PIT)))
+		return (Vec3){ p->c.obj.pos.x, p->c.obj.pos.y, (float)(h > 0 ? h : 0) };
+	return p->c.obj.pos;
+}
+
+// Player.StartNinjaPowerGainFX: a flash over the player as a stack fills.
+static void startNinjaPowerGainFX(Player* p)
+{
+	// (no rumble on the 3DS)
+	scenePlaySound(S(p), p->ninjaPowerStacks == 1 ? p->pf->ninjaPowerBar1FilledSound
+	                     : p->ninjaPowerStacks == 2 ? p->pf->ninjaPowerBar2FilledSound : p->pf->ninjaPowerBar3FilledSound);
+	scenePlaySound(S(p), p->pf->ninjaPowerBar1FilledSound);
+	const TanmFrame* f = &p->c.anim.set->frames[animatorFrame(&p->c.anim)];
+	Vec3 pos = p->c.obj.pos;
+	pos.z += (float)(f->rectH / 4); // GetVisibilityZone().Height / 4
+	pos.y += 0.01f;
+	FX* fx = p->ninjaPowerFlashFX = fxSpawn(S(p), gSettings.ninjaPowerFlashFXPath, pos);
+	if (fx) {
+		fx->obj.flipped = p->c.obj.flipped;
+		fxSetLink(fx, &p->c.obj);
+		char anim[64];
+		snprintf(anim, sizeof(anim), "Ninjapowerflash%s", p->pf->internalName);
+		fxPlay(fx, anim);
+	}
+	if (p->ninjaPowerGainFlash.count > 0) // (CharacterInfo.NinjaPowerGainFlash, once: drawing only)
+		charStartTintedFlash(&p->c, &p->ninjaPowerGainFlash, FLASH_PLAY_ONCE);
+}
+
+// The NP setter: Player.UpdateNinjaPowerStacks (Arcade: one stack at most).
+static void setNP(Player* p, int np)
+{
+	if (mutApplied(p)) // (mutated: the NP setter does nothing)
+		return;
+	const int maxNP = gSettings.maxNP, maxStacks = p->maxNPStacks; // (GamePlayerInfo.MaxNPStacks)
+	p->np = np;
+	if (p->ninjaPowerStacks == maxStacks) {
+		p->np = 0;
+	} else if (p->np >= maxNP) {
+		p->ninjaPowerStacks++;
+		if (p->ninjaPowerStacks == maxStacks)
+			p->np = 0;
+		else
+			p->np -= maxNP;
+		startNinjaPowerGainFX(p);
+	}
+}
+
+void playerIncreaseCombo(Player* p, bool increaseNP)
+{
+	setComboPoints(p, p->comboPoints + 1);
+	if (increaseNP && p->radicalModeTimer <= 0)
+		setNP(p, p->np + 1);
+}
+
+void playerStartReviveFlashFX(Player* p)
+{
+	if (p->reviveFlash.count > 0)
+		charStartTintedFlash(&p->c, &p->reviveFlash, FLASH_PLAY_ONCE);
+}
+
+// Player.IncrementScore and the Score setter (arcade mode): kept within 0 to 999999, and a life for every
+// ArcadeScoreForLife points crossed (IncreaseLifeCount; lives stay within 99).
+// Player.IncreaseLifeCount (the LifeCount setter keeps it within 99)
+static void increaseLifeCount(Player* p)
+{
+	if (p->lifeCount < 99)
+		p->lifeCount++;
+	p->hudOneUpTimer = 0.8f;
+}
+
+// Player.UpdatePowerLevel (story mode): each power level the score has reached, in turn, its reward and unlock
+static void updatePowerLevel(Player* p)
+{
+	while (p->powerLevel < gSettings.powerLevelCount) {
+		const LvlPowerLevel* pl = &gSettings.powerLevels[p->powerLevel];
+		if (pl->scoreCost > p->score)
+			break;
+		switch (pl->type) {
+		case POWER_LEVEL_EXTRA_H_P: // (GamePInfo.MaxHP and HP, neither clamped)
+			p->c.maxHP += pl->amount;
+			p->c.hp += pl->amount;
+			break;
+		case POWER_LEVEL_EXTRA_N_P:
+			if (p->maxNPStacks < gSettings.maxNinjaPowerStacks)
+				p->maxNPStacks++;
+			break;
+		case POWER_LEVEL_EXTRA_LIFE:
+			increaseLifeCount(p);
+			break;
+		}
+		// (SendMessageAll(34, PowerLevelUpMessageExtraInfo): the HUD's popup)
+		if (p->powerLevelUps < (int)(sizeof(p->powerLevelUpTypes) / sizeof(p->powerLevelUpTypes[0]))) {
+			p->powerLevelUpTypes[p->powerLevelUps][0] = (uint8_t)pl->type;
+			p->powerLevelUpTypes[p->powerLevelUps][1] = (uint8_t)pl->bonusType;
+			p->powerLevelUps++;
+		}
+		switch (pl->bonusType) {
+		case POWER_BONUS_SPECIAL_ATTACK_AIR:   p->unlockedSpecialAir = true; break;
+		case POWER_BONUS_SPECIAL_ATTACK_DODGE: p->unlockedSpecialDodge = true; break;
+		case POWER_BONUS_RADICAL_MODE:         p->unlockedRadicalMode = true; break;
+		}
+		p->powerLevel++;
+	}
+}
+
+// GamePlayerInfo.GetPowerLevelBonuses and ApplyStoryStats: what its power level (the save hero's) gives
+static void applyStoryStats(Player* p)
+{
+	int extraHP = 0, extraNPStacks = 0, extraLives = 0;
+	for (int i = 1; i <= p->powerLevel && i <= gSettings.powerLevelCount; i++) {
+		const LvlPowerLevel* pl = &gSettings.powerLevels[i - 1];
+		if (pl->type == POWER_LEVEL_EXTRA_LIFE)
+			extraLives += pl->amount;
+		else if (pl->type == POWER_LEVEL_EXTRA_N_P)
+			extraNPStacks++;
+		else if (pl->type == POWER_LEVEL_EXTRA_H_P)
+			extraHP += pl->amount;
+	}
+	p->c.maxHP = gSettings.startingMaxHP + extraHP;
+	int stacks = extraNPStacks + 1, maxStacks = gSettings.maxNinjaPowerStacks;
+	p->maxNPStacks = stacks < 1 ? 1 : stacks > maxStacks ? maxStacks : stacks;
+	p->lifeCount = gSettings.startingLifeCount + extraLives;
+}
+
+void playerSetStoryProgress(Player* p, int powerLevel, int score)
+{
+	p->powerLevel = powerLevel;
+	p->score = score;
+	loadPowerLevelUnlocks(p); // (Player.LoadPlayerInfo: the unlocks of the power levels it has)
+	applyStoryStats(p);
+	p->c.hp = p->c.maxHP; // (StartLevel)
+}
+
+// GamePlayerInfo.GetSurvivalPowerLevelBonuses and ApplySurvivalStats (survival's start): what the hero's crystal total
+// unlocks (kids mode: every power level's), then StartLevel's full health
+void playerSetSurvivalStats(Player* p, const LvlSurvival* d, int crystalTotal, bool kidsMode)
+{
+	int num = crystalTotal;
+	if (kidsMode && d->powerLevelCount > 0)
+		num = d->powerLevels[d->powerLevelCount - 1].crystalRequirement;
+	int extraHP = 0, extraNPStacks = 0, extraLives = 0;
+	for (int i = 1; i <= num; i++)
+		for (int k = 0; k < d->powerLevelCount; k++) { // (GetSurvivalPowerLevel(i): the one needing that total)
+			const LvlSurvivalPowerLevel* pl = &d->powerLevels[k];
+			if (pl->crystalRequirement != i)
+				continue;
+			if (pl->type == SURVIVAL_UNLOCK_EXTRA_LIFE)
+				extraLives += pl->amount;
+			else if (pl->type == SURVIVAL_UNLOCK_EXTRA_NP)
+				extraNPStacks++;
+			else if (pl->type == SURVIVAL_UNLOCK_EXTRA_HP)
+				extraHP += pl->amount;
+			break;
+		}
+	p->c.maxHP = gSettings.startingMaxHP + extraHP;
+	int stacks = extraNPStacks + 1, maxStacks = gSettings.maxNinjaPowerStacks;
+	p->maxNPStacks = stacks < 1 ? 1 : stacks > maxStacks ? maxStacks : stacks;
+	p->lifeCount = d->startingLifeCount + extraLives;
+	p->c.hp = p->c.maxHP; // (StartLevel)
+}
+
+void playerIncrementScore(Player* p, int value)
+{
+	if (p->htp.active) // (the Score setter: not a How To Play's player)
+		return;
+	int old = p->score;
+	int now = old + value;
+	p->score = now < 0 ? 0 : now > 999999 ? 999999 : now;
+	if (S(p)->story) { // (the Score setter: the hero's power level, story mode's only reward)
+		updatePowerLevel(p);
+		return;
+	}
+	float per = (float)gSettings.arcadeScoreForLife;
+	if (per > 0 && (int)((float)now / per) > (int)((float)old / per) && p->lifeCount < 99) {
+		p->lifeCount++;
+		p->hudOneUpTimer = 0.8f; // (IncreaseLifeCount)
+	}
+}
+
+// Player.SpawnScorePopup (the HUD wraps its text to 65 pixels)
+static void addScorePopupText(Player* p, int type, const char* text)
+{
+	if (p->scorePopupCount >= (int)(sizeof(p->scorePopups) / sizeof(p->scorePopups[0])))
+		return;
+	int i = p->scorePopupCount++;
+	p->scorePopups[i].type = type;
+	snprintf(p->scorePopups[i].text, sizeof(p->scorePopups[i].text), "%.47s", text);
+	p->scorePopups[i].timer = 0.8f;
+}
+
+void playerIncrementScoreWithPopup(Player* p, int value, const char* format)
+{
+	playerIncrementScore(p, value);
+	// SpawnScorePopup: the text wrapped to 65 pixels (one line here: the score popups' are short)
+	char text[64];
+	const char* at = strstr(format, "{0}");
+	if (at)
+		snprintf(text, sizeof(text), "%.*s%d%s", (int)(at - format), format, value, at + 3);
+	else
+		snprintf(text, sizeof(text), "%s", format);
+	addScorePopupText(p, 0, text);
+}
+
+const char* playerStateName(int state)
+{
+	switch (state) {
+	case PLAYER_STATE_IDLE:                 return "Idle";
+	case PLAYER_STATE_WALK:                 return "Walk";
+	case PLAYER_STATE_SPRINT:               return "Sprint";
+	case PLAYER_STATE_JUMP:                 return "Jump";
+	case PLAYER_STATE_FALL:                 return "Fall";
+	case PLAYER_STATE_LAND:                 return "Land";
+	case 6:                                 return "StationaryAttack";
+	case 7:                                 return "StationaryAttack2";
+	case 8:                                 return "StationaryAttack3";
+	case 9:                                 return "StationaryAttack4";
+	case 10:                                return "StationaryAttackFinisher";
+	case 11:                                return "MovingAttack";
+	case 12:                                return "MovingAttack2";
+	case 13:                                return "MovingAttack3";
+	case 14:                                return "MovingAttack4";
+	case 15:                                return "MovingAttackFinisher";
+	case 16:                                return "AerialAttack";
+	case 17:                                return "AerialAttack2";
+	case 18:                                return "AerialAttack3";
+	case 19:                                return "AerialAttackFinisher";
+	case 20:                                return "BackKickAttack";
+	case PLAYER_STATE_SPECIAL_ATTACK:       return "SpecialAttack";
+	case PLAYER_STATE_TAUNT:                return "Taunt";
+	case PLAYER_STATE_RADICAL_MODE_START:   return "RadicalModeStart";
+	case PLAYER_STATE_SUPER_DIVE_KICK:      return "SuperDiveKick";
+	case PLAYER_STATE_SUPER_FLYING_

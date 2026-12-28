@@ -1,0 +1,2534 @@
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_settings_ctor.c BYTE 5710 =====
+ult_context;return true;
+}
+
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+bool marvel_product_settings_ctor_enemy_value(const MarvelProductSettingsCtor*s,const void*object,uint64_t id,MarvelEnemyCtorSettingVisit v,MarvelEnemyCtorSettingValue*out){
+ if(!s||!s->globals||!s->globals->data||!object||object!=&s->globals->data->game||
+    !out||!id||id!=s->game_id||s->globals->ctor[MARVEL_CTOR_GAME_SETTINGS]!=id||
+    !s->game_game_loaded||!s->enemy_ctor.prepared||
+    !marvel_product_settings_ctor_owns((void*)s,MARVEL_CTOR_GAME_SETTINGS,id))return false;
+ const MarvelProductProcessCtor*p=s->globals->binary_process;
+ const MarvelSourceObjectCacheItem*item=NULL;
+ if(!p||p->globals!=s->globals||p->generation!=s->generation||p->game_binary_identity!=id||
+    !p->game_binary_complete||!p->game_create_or_load_complete||!p->game_cache_item||
+    !marvel_source_object_cache_lookup(&p->typed_global,"global/gamesettings",&item)||item!=p->game_cache_item||
+    item->object!=object||item->object_identity!=id)return false;
+ return marvel_enemy_ctor_settings_value(&s->enemy_ctor,v,out);
+}
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_settings_ctor.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_SETTINGS_CTOR_H
+#define MARVEL_PRODUCT_SETTINGS_CTOR_H
+#include "marvel_stage01_product_global_services.h"
+#include "marvel_enemy_ctor_settings.h"
+/* Actual typed global source singleton registrations. CutsceneContext
+ * default reads exact authored GameSettings string; no fabricated context. */
+typedef struct {
+ MarvelProductGlobalServices *globals;
+ MarvelCookedBootEngineSettings engine;
+ MarvelCookedBytes engine_source,game_source,menu_source,default_context;
+ uint64_t generation,*serial,engine_id,game_id,menu_id,cutscene_default_id;
+ bool prepared,failed;
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ const char *engine_filename,*game_filename,*menu_filename;
+ const struct MarvelDeathAnimation *game_enemy_death_animation;
+ bool engine_game_loaded,game_game_loaded,menu_game_loaded;
+ MarvelEnemyCtorSettings enemy_ctor;
+#endif
+} MarvelProductSettingsCtor;
+bool marvel_product_settings_ctor_prepare(MarvelProductSettingsCtor*,MarvelProductGlobalServices*);
+bool marvel_product_settings_ctor_supports(MarvelProductCtorStep);
+bool marvel_product_settings_ctor_visit(void*,MarvelProductCtorStep,MarvelCookedBytes,uint64_t*);
+bool marvel_product_settings_ctor_owns(void*,MarvelProductCtorStep,uint64_t);
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+/* Actual cached GameSettings singleton, same source object/gen/id and field
+ * retained at original typed load. The caller must independently own the
+ * actual #7465 source getter occurrence. */
+bool marvel_product_settings_ctor_enemy_value(const MarvelProductSettingsCtor*,const void*,uint64_t,MarvelEnemyCtorSettingVisit,MarvelEnemyCtorSettingValue*);
+#endif
+bool marvel_product_settings_ctor_default_context(const MarvelProductSettingsCtor*,MarvelCookedBytes*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_source_singletons.c BYTE 0 =====
+#include "marvel_product_source_singletons.h"
+#include "marvel_stage01_product_stage_challenges.h"
+#include "marvel_stage01_product_stage_context.h"
+static bool live(const MarvelProductSourceSingletons*s){return s&&s->prepared&&!s->failed&&s->globals&&s->globals->prepared&&!s->globals->failed&&
+ s->ops&&s->generation==s->globals->generation&&s->serial==s->globals->serial&&s->ops->owns_actual_application(s->ops->ctx,s->generation);}
+static bool fail(MarvelProductSourceSingletons*s){if(s)s->failed=true;return false;}
+static bool alloc(MarvelProductSourceSingletons*s,uint64_t*id){
+ if(!live(s)||!id||*id)return false;
+ if(!marvel_product_global_services_identity_begin(s->globals))return false;
+ bool ok=*s->serial<UINT64_MAX;if(ok)*id=++*s->serial;
+ return marvel_product_global_services_identity_end(s->globals)&&ok;
+}
+bool marvel_product_source_singletons_prepare(MarvelProductSourceSingletons*s,const MarvelProductSourceSingletonOps*o,MarvelProductGlobalServices*g){
+ if(!s||s->prepared||s->failed||!o||!g||!g->prepared||g->failed||!g->serial||!o->owns_actual_application||
+ !o->owns_player_manager_type||!o->owns_character_manager_getter||!o->owns_player_manager_getter||!o->owns_game_info_getter||
+ !o->read_actual_editor_mode||!o->owns_actual_gameinfo_mutation||!o->owns_actual_context_manager)return false;
+ *s=(MarvelProductSourceSingletons){.ops=o,.globals=g,.generation=g->generation,.serial=g->serial,.prepared=true};return live(s);
+}
+bool marvel_product_source_player_singleton(void*u,uint64_t*out){
+ MarvelProductSourceSingletons*s=u;if(!live(s)||!out||!s->globals->constructed||!s->ops->owns_player_manager_type(s->ops->ctx)||
+ !s->ops->owns_player_manager_getter(s->ops->ctx))return false;
+ /* Actual source ctor/publication. GlobalServices immediately runs the
+  * exact native PlayerManager ctor, then actual four SaveGame Init. */
+ if(!s->player&&!alloc(s,&s->player))return fail(s);
+ if(s->globals->data->players_constructed&&s->globals->data->player_manager!=s->player)return fail(s);
+ *out=s->player;return true;
+}
+bool marvel_product_source_character_singleton(void*u,uint64_t*out){
+ MarvelProductSourceSingletons*s=u;if(!live(s)||!out||!s->globals->constructed||!s->ops->owns_character_manager_getter(s->ops->ctx))return false;
+ if(!s->character&&!alloc(s,&s->character))return fail(s);
+ if(s->globals->data->characters_loaded&&s->globals->data->character_manager!=s->character)return fail(s);
+ *out=s->character;return true;
+}
+bool marvel_product_source_character_construct_owns(void*u,uint64_t id){
+ MarvelProductSourceSingletons*s=u;return live(s)&&s->character==id&&id&&
+ !s->globals->data->characters_loaded&&s->ops->owns_character_manager_getter(s->ops->ctx);
+}
+bool marvel_product_source_character_init(void*u,uint64_t id,uint64_t*out){
+ MarvelProductSourceSingletons*s=u;bool editor=true;
+ if(!live(s)||!out||s->character_initialized||id!=s->character||!id||
+ !marvel_product_global_services_step_current(s->globals,MARVEL_GLOBAL_CHARACTER_MANAGER)||
+ !s->ops->read_actual_editor_mode(s->ops->ctx,&editor)||editor||
+ !marvel_stage01_product_global_owns_catalog(s->globals->data,&s->globals->data->catalog))return fail(s);
+ /* Original CharacterManager.Init only calls Setup in editor. Product
+  * noneditor source leaves actual separate custom worker untouched. */
+ s->character_initialized=true;*out=id;return true;
+}
+bool marvel_product_source_character_owns_init(void*u,uint64_t id,uint64_t receipt){
+ MarvelProductSourceSingletons*s=u;return live(s)&&s->character_initialized&&id&&id==s->character&&receipt==id&&
+ marvel_stage01_product_global_owns_catalog(s->globals->data,&s->globals->data->catalog);
+}
+bool marvel_product_source_game_info_get(MarvelProductSourceSingletons*s,uint64_t*out){
+ if(!live(s)||!out||!s->ops->owns_game_info_getter(s->ops->ctx))return false;
+ if(!s->game_info){if(!alloc(s,&s->game_info))return fail(s);
+    /* Original GameInfoBase ctor difficulty=1; GameInfo ctor
+     * MainMenuSaveState255, _arcadeContinuesLeft=1, new empty FX list,
+     * source GameMode field CLR0. */
+    s->difficulty=1;s->main_menu_save_state=255;s->arcade_continues_left=1;}
+ *out=s->game_info;return true;
+}
+bool marvel_product_source_game_info_init(MarvelProductSourceSingletons*s,uint64_t*out){
+ if(!live(s)||s->game_info_initialized||!marvel_product_global_services_step_current(s->globals,MARVEL_GLOBAL_GAMEINFO_INIT)||
+ !marvel_product_source_game_info_get(s,out))return fail(s);
+ s->game_info_initialized=true;return true; /* literal original GameInfo.Init ret */
+}
+bool marvel_product_source_game_info_owns(const MarvelProductSourceSingletons*s,uint64_t id){return live(s)&&id&&id==s->game_info&&s->game_info_initialized;}
+bool marvel_product_source_game_info_mode(void*u,unsigned*out){
+ MarvelProductSourceSingletons*s=u;uint64_t id;if(!out||!marvel_product_source_game_info_get(s,&id))return false;*out=s->game_mode;return true;
+}
+bool marvel_product_source_game_info_difficulty(void*u,unsigned*out){
+ MarvelProductSourceSingletons*s=u;uint64_t id;if(!out||!marvel_product_source_game_info_get(s,&id))return false;*out=s->difficulty;return true;
+}
+bool marvel_product_source_game_info_main_save_state(void*u,unsigned*out){
+ MarvelProductSourceSingletons*s=u;uint64_t id;if(!out||!marvel_product_source_game_info_get(s,&id))return false;*out=s->main_menu_save_state;return true;
+}
+bool marvel_product_source_game_info_set(MarvelProductSourceSingletons*s,unsigned property,unsigned value){
+ if(!live(s)||!s->game_info||!s->ops->owns_actual_gameinfo_mutation(s->ops->ctx,property,value))return false;
+ switch(property){case 0:s->game_mode=value;return true;case 1:s->difficulty=value;return true;case 2:s->main_menu_save_state=value;return true;default:return false;}
+}
+bool marvel_product_source_preloaded_names(MarvelProductSourceSingletons*s,uint64_t context,uint64_t*out){
+ if(!live(s)||!context||!out||s->preloaded_names_initialized||!marvel_product_global_services_step_current(s->globals,MARVEL_GLOBAL_PRELOADED_NAMES)||
+ !s->ops->owns_actual_context_manager(s->ops->ctx,context)||!alloc(s,&s->names))return fail(s);
+ /* Original ParisPreloadedGlobalAssets getter constructs actual empty
+  * dictionary and ToDictionary selectors; no authored entries. */
+ s->context_manager=context;s->preloaded_names_initialized=true;*out=s->names;return true;
+}
+bool marvel_product_source_preloaded_names_owns(void*u,uint64_t*out){
+ MarvelProductSourceSingletons*s=u;if(!live(s)||!out||!s->preloaded_names_initialized||!s->names||s->preloaded_names_count||
+ !s->ops->owns_actual_context_manager(s->ops->ctx,s->context_manager))return false;
+ *out=s->names;return true;
+}
+
+/* ParisEngine GameInfoBase.OnBeforeResetStage #18664 and Game.exe
+   GameInfo.OnBeforeResetStage #184, normal selected Stage01 only.
+   The original Prologue-specific roster branch is not this room. */
+bool marvel_product_source_game_info_stage_reset(MarvelProductSourceSingletons*s,
+    MarvelStage01ProductStageContextOwner*t,MarvelStage01ProductChallengeOwner*c,
+    void*ctx,bool(*owns)(void*,const MarvelStage01ProductStageContextOwner*))
+{
+ if(!live(s)||!t||!c||!owns||s->stage_reset_running||s->stage_reset_visits||s->stage_reset_owner||
+    !s->game_info_initialized||!s->game_info||s->game_mode!=0||!t->prepared||t->failed||
+    !t->entering||!t->scene_init_done||t->focused||!t->session||!t->global||t->global!=s->globals->data||
+    c->globals!=s->globals||!t->story||t->story!=t->global->story||
+    t->story->phase!=MARVEL_NY_STORY_STAGE_INITIALIZED||!t->context||!t->ticket||
+    !t->global->current_stage||!marvel_cooked_string_equals(t->global->current_stage->occurrence.row.name,"Stage01")||
+    t->session->room.phase!=MARVEL_STAGE01_ROOM_READY||t->session->room.original_scene_reset_visits!=1||
+    !marvel_ny_native_context_owns(t->contexts,MARVEL_NY_STORY_STAGE,t->ticket,t->context)||
+    !owns(ctx,t))return fail(s);
+ MarvelSourcePlayerManager*m=&t->global->players;
+ if(!t->global->players_ready||m->failed||m->class_empty_only||m->count>MARVEL_SOURCE_MAX_PLAYERS||
+    !m->id||m->id!=s->player||m->id!=t->global->player_manager)return fail(s);
+ s->stage_reset_owner=t;s->stage_reset_running=true;
+ /* Game.exe #184 IL000c..0016 checks actual current StageData, then
+    IL0018..001d reads it again. Normal selected Stage01 only; no fallback
+    or Prologue branch. Both original singleton occurrences are real. */
+ const MarvelStageDataObject*d=t->global->current_stage;
+ uint64_t actual=0;
+ s->stage_reset_getter=1;
+ bool reached=marvel_product_source_game_info_get(s,&actual)&&actual==s->game_info&&d&&t->global->current_stage==d;
+ s->stage_reset_getter=0;if(!reached)return fail(s);
+ s->stage_reset_getter=2;actual=0;
+ reached=marvel_product_source_game_info_get(s,&actual)&&actual==s->game_info&&t->global->current_stage==d;
+ s->stage_reset_getter=0;if(!reached)return fail(s);
+ /* ParisEngine #18664 resets actual TimeInStage before PlayerManager
+    singleton and actual forward Players.StartLevel traversal. */
+ s->time_in_stage=0;s->stage_reset_getter=3;
+ reached=marvel_product_global_services_player_singleton(s->globals);
+ s->stage_reset_getter=0;if(!reached)return fail(s);
+ size_t n=m->count;uint64_t ids[MARVEL_SOURCE_MAX_PLAYERS]={0};
+ for(size_t i=0;i<n;++i){MarvelSourcePlayer*p=m->rows+i;
+    if(!p->id||!p->live||marvel_source_player(m,p->id)!=p||!p->started)return fail(s);
+    ids[i]=p->id;
+ }
+ for(size_t i=0;i<n;++i){MarvelSourcePlayer*p=m->rows+i;
+    if(m->count!=n||p->id!=ids[i]||!marvel_source_player_start_level(m,p)||
+       m->count!=n||p->id!=ids[i])return fail(s);
+    ++s->stage_start_level_visits;
+ }
+ s->stage_base_reset_done=true;
+ s->enemies_defeated=0;s->level_completion_info=NULL;
+ /* Original mode0 StageData.ResetChallenges then host saved progress.
+    No new completion or save write is inferred by the native port. */
+ s->stage_challenges_reset_running=true;
+ bool ok=marvel_stage01_product_challenges_reset_stage(c,t);
+ s->stage_challenges_reset_running=false;
+ if(!ok||!owns(ctx,t)||m->count!=n||s->stage_start_level_visits!=n)return fail(s);
+ s->stage_reset_running=false;++s->stage_reset_visits;return true;
+}
+
+bool marvel_product_source_game_info_owns_stage_reset_getter(const MarvelProductSourceSingletons*s,bool player)
+{
+ const MarvelStage01ProductStageContextOwner*t=s?s->stage_reset_owner:NULL;
+ return live(s)&&s->stage_reset_running&&!s->stage_base_reset_done&&!s->stage_challenges_reset_running&&t&&
+    t->global==s->globals->data&&t->entering&&t->scene_init_done&&!t->focused&&t->session&&
+    t->session->room.phase==MARVEL_STAGE01_ROOM_READY&&t->session->room.original_scene_reset_visits==1&&
+    t->story==t->global->story&&t->story->phase==MARVEL_NY_STORY_STAGE_INITIALIZED&&
+    t->contexts&&marvel_ny_native_context_loader_current(t->contexts,MARVEL_NY_NATIVE_STAGE,t->ticket,t->context)&&
+    (player?s->stage_reset_getter==3:(s->stage_reset_getter==1||s->stage_reset_getter==2));
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_source_singletons.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_SOURCE_SINGLETONS_H
+#define MARVEL_PRODUCT_SOURCE_SINGLETONS_H
+#include "marvel_stage01_product_global_services.h"
+struct MarvelStage01ProductStageContextOwner;
+struct MarvelStage01ProductChallengeOwner;
+typedef struct MarvelProductSourceSingletonOps {
+ void *ctx;
+ bool (*owns_actual_application)(void*,uint64_t);
+ /* Actual source type registration from Paris ctor, not simply a symbol. */
+ bool (*owns_player_manager_type)(void*);
+ bool (*owns_character_manager_getter)(void*);
+ bool (*owns_player_manager_getter)(void*);
+ bool (*owns_game_info_getter)(void*);
+ bool (*read_actual_editor_mode)(void*,bool*);
+ bool (*owns_actual_gameinfo_mutation)(void*,unsigned property,unsigned value);
+ bool (*owns_actual_context_manager)(void*,uint64_t);
+} MarvelProductSourceSingletonOps;
+typedef struct MarvelProductSourceSingletons {
+ const MarvelProductSourceSingletonOps *ops;
+ MarvelProductGlobalServices *globals;
+ uint64_t generation,*serial,player,character,game_info,names,context_manager;
+ unsigned game_mode,difficulty,main_menu_save_state,arcade_continues_left;
+ size_t randomized_fx_count,preloaded_names_count;
+ bool prepared,failed,character_initialized,game_info_initialized,preloaded_names_initialized;
+ /* Actual GameInfo fields mutated by source Stage.Reset preamble. */
+ float time_in_stage;
+ int32_t enemies_defeated;
+ const void *level_completion_info;
+ const struct MarvelStage01ProductStageContextOwner *stage_reset_owner;
+ unsigned stage_reset_visits,stage_start_level_visits;
+ unsigned stage_reset_getter; /* 1,2 GameInfo; 3 base PlayerManager */
+ bool stage_reset_running,stage_base_reset_done,stage_challenges_reset_running;
+} MarvelProductSourceSingletons;
+bool marvel_product_source_singletons_prepare(MarvelProductSourceSingletons*,const MarvelProductSourceSingletonOps*,MarvelProductGlobalServices*);
+bool marvel_product_source_player_singleton(void*,uint64_t*);
+bool marvel_product_source_character_singleton(void*,uint64_t*);
+bool marvel_product_source_character_construct_owns(void*,uint64_t);
+bool marvel_product_source_character_init(void*,uint64_t,uint64_t*);
+bool marvel_product_source_character_owns_init(void*,uint64_t,uint64_t);
+bool marvel_product_source_game_info_get(MarvelProductSourceSingletons*,uint64_t*);
+bool marvel_product_source_game_info_init(MarvelProductSourceSingletons*,uint64_t*);
+bool marvel_product_source_game_info_owns(const MarvelProductSourceSingletons*,uint64_t);
+bool marvel_product_source_game_info_mode(void*,unsigned*);
+bool marvel_product_source_game_info_difficulty(void*,unsigned*);
+bool marvel_product_source_game_info_main_save_state(void*,unsigned*);
+bool marvel_product_source_game_info_set(MarvelProductSourceSingletons*,unsigned property,unsigned actual_value);
+bool marvel_product_source_preloaded_names(MarvelProductSourceSingletons*,uint64_t context_manager,uint64_t*);
+bool marvel_product_source_preloaded_names_owns(void*,uint64_t*);
+/* Only actual original selected Stage01 context Stage.Reset preamble.
+   Stage.Init has already completed its first actual Scene.Reset.
+   The caller verifies its exact in-flight original source occurrence;
+   no Prologue roster override, legal consent, progression or fake save. */
+bool marvel_product_source_game_info_stage_reset(MarvelProductSourceSingletons*,
+    struct MarvelStage01ProductStageContextOwner*,struct MarvelStage01ProductChallengeOwner*,
+    void*,bool(*)(void*,const struct MarvelStage01ProductStageContextOwner*));
+bool marvel_product_source_game_info_owns_stage_reset_getter(const MarvelProductSourceSingletons*,bool player);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_stage_data_runtime.c BYTE 0 =====
+#include "marvel_product_stage_data_runtime.h"
+#include "marvel_product_player_save_registry.h"
+#include "marvel_product_source_singletons.h"
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+static bool fail(MarvelProductStageDataRuntime*o){if(o)o->failed=true;return false;}
+static bool live(const MarvelProductStageDataRuntime*o)
+{
+ return o&&o->prepared&&!o->failed&&o->globals&&o->globals->constructed&&!o->globals->failed&&o->globals->data&&
+    o->children&&o->children->globals==o->globals&&o->children->prepared&&!o->children->failed;
+}
+static bool next(MarvelProductStageDataRuntime*o,uint64_t*out)
+{
+ if(!out||!live(o)||!marvel_product_global_services_identity_begin(o->globals))return false;
+ bool ok=*o->globals->serial<UINT64_MAX;
+ if(ok)*out=++*o->globals->serial;
+ return marvel_product_global_services_identity_end(o->globals)&&ok;
+}
+bool marvel_product_stage_data_runtime_prepare(MarvelProductStageDataRuntime*o,MarvelProductGlobalServices*g,MarvelStage01ProductChallengeOwner*q)
+{
+ if(!o||o->prepared||!g||!g->constructed||g->failed||g->data->stage_loaded||!q||q->globals!=g||!q->prepared||q->captured||
+    !q->source||!q->source->owns_actual_data_init||!q->source->owns_actual_data_setup||
+    !q->source->read_actual_current_stage_data||!q->source->check_existing_save_completion)return false;
+ *o=(MarvelProductStageDataRuntime){.globals=g,.children=q,.prepared=true};return live(o);
+}
+static bool matches(MarvelCookedBytes a,MarvelCookedBytes b)
+{return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
+static bool text(MarvelCookedBytes a,const char*b)
+{return marvel_cooked_string_equals(a,b);}
+static bool source_list(MarvelProductStageDataRuntime*o,MarvelCookedBytes s,MarvelProductStageIDList*l)
+{
+ /* ParisEngine #10739 new List<StageID> even if null/empty. Nonempty
+    String.Split(',') preserves all tokens, including zero-length tokens.
+    Source StageID..ctor #10746 invokes CollectionIDStringIndexed .ctor
+    with stored string and _index=-1; no lookup occurs until GetStage. */
+ if(!next(o,&l->identity)||(!s.data&&s.size))return false;
+ if(!s.size)return true;
+ size_t count=1;for(size_t i=0;i<s.size;++i)if(s.data[i]==','){if(count==SIZE_MAX)return false;++count;}
+ if(count>SIZE_MAX/sizeof *l->rows)return false;
+ l->rows=calloc(count,sizeof *l->rows);if(!l->rows)return false;l->allocated=count;
+ size_t start=0;
+ for(size_t end=0;end<=s.size;++end)if(end==s.size||s.data[end]==','){
+    if(l->count>=count)return false;
+    MarvelProductStageIDValue*r=l->rows+l->count;
+    if(!next(o,&r->identity))return false;
+    r->id=(MarvelCookedBytes){s.data+start,end-start};r->index=-1;++l->count;start=end+1;
+ }
+ return l->count==count;
+}
+static const MarvelProductStageDataRuntimeRow*find(const MarvelProductStageDataRuntime*o,const MarvelStageDataObject*d)
+{
+ if(!live(o)||!d||!o->catalog_generation||o->globals->data->stage_catalog.generation!=o->catalog_generation)return NULL;
+ for(size_t i=0;i<o->count;++i)if(o->rows[i].actual==d)
+    return marvel_stage_data_catalog_at(&o->globals->data->stage_catalog,i)==d?o->rows+i:NULL;
+ return NULL;
+}
+const MarvelProductStageDataRuntimeRow*marvel_product_stage_data_runtime_find(const MarvelProductStageDataRuntime*o,const MarvelStageDataObject*d)
+{return o&&o->first_complete?find(o,d):NULL;}
+bool marvel_product_stage_data_runtime_owns_init(void*u,const MarvelStageDataObject*d,uint64_t v,bool initial)
+{
+ MarvelProductStageDataRuntime*o=u;
+ return live(o)&&find(o,d)&&o->current==d&&o->current_visit==v&&v&&o->phase==1&&o->initial==initial&&
+   (initial?marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST):o->first_complete&&o->globals->data->current_stage==d);
+}
+bool marvel_product_stage_data_runtime_owns_setup(void*u,const MarvelStageDataObject*d,uint64_t v)
+{
+ MarvelProductStageDataRuntime*o=u;
+ return live(o)&&find(o,d)&&o->current==d&&o->current_visit==v&&v&&o->phase==2&&o->initial&&
+    o->initial_inits==o->count&&marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST);
+}
+static bool init(MarvelProductStageDataRuntime*o,MarvelProductStageDataRuntimeRow*r,bool initial)
+{
+ if(!r||!r->actual||o->phase||r->init_visits!=(initial?0u:1u))return false;
+ const MarvelCookedStageRow*d=&r->actual->occurrence.row;
+ MarvelProductStageDataInit*i=r->init+r->init_visits;
+ if(!d->name.data||!d->name.size||d->name.size>SIZE_MAX-4||i->visit||!next(o,&i->visit))return false;
+ /* StageData.Init #10738 actual source LocID "lvl"+Name. Its source setter
+    invalidates cached string index. Existing next/prereq List.Clear then
+    assigns fresh list, in original order. Old list/children stay allocated
+    to avoid invalidating any source UI views before context retirement. */
+ i->loc_id=malloc(d->name.size+4);if(!i->loc_id)return false;
+ memcpy(i->loc_id,"lvl",3);memcpy(i->loc_id+3,d->name.data,d->name.size);i->loc_length=d->name.size+3;i->loc_id[i->loc_length]=0;i->loc_index=-1;
+ if(r->init_visits)r->init[r->init_visits-1].next.count=0;
+ if(!source_list(o,d->next_stages,&i->next))return false;
+ if(r->init_visits)r->init[r->init_visits-1].prerequisites.count=0;
+ if(!source_list(o,d->prerequisites,&i->prerequisites))return false;
+ o->phase=1;o->current=r->actual;o->current_visit=i->visit;o->initial=initial;
+ bool ok=!d->game_stage||marvel_stage01_product_challenges_data_init(o->children,r->actual,i->visit,initial);
+ o->phase=0;o->current=NULL;o->current_visit=0;o->initial=false;
+ if(!ok)return false;++r->init_visits;return true;
+}
+static bool episode(MarvelCookedBytes name,int32_t*out)
+{
+ /* StageData.Setup #10737: IndexOf("Stage"), Substring suffix,
+    Convert.ToInt32, source catches conversion exception. Actual shipped
+    Stage names are ASCII; implement invariant signed decimal conversion
+    without fabricating an episode for nonmatching or invalid suffix. */
+ if(!name.data||!out)return false;
+ size_t at=0;
+ while(at+5<=name.size&&memcmp(name.data+at,"Stage",5))++at;
+ if(at+5>name.size)return true;
+ size_t i=at+5,end=name.size;
+ while(i<end&&(name.data[i]==' '||name.data[i]=='\t'||name.data[i]=='\r'||name.data[i]=='\n'))++i;
+ while(end>i&&(name.data[end-1]==' '||name.data[end-1]=='\t'||name.data[end-1]=='\r'||name.data[end-1]=='\n'))--end;
+ bool neg=false;if(i<end&&(name.data[i]=='+'||name.data[i]=='-'))neg=name.data[i++]=='-';
+ if(i==end)return true;
+ int64_t n=0,limit=neg?-(int64_t)INT32_MIN:INT32_MAX;
+ for(;i<end;++i){unsigned c=name.data[i];if(c<'0'||c>'9'||n>(limit-(c-'0'))/10)return true;n=n*10+(c-'0');}
+ *out=(int32_t)(neg?-n:n);return true;
+}
+static bool setup(MarvelProductStageDataRuntime*o,MarvelProductStageDataRuntimeRow*r)
+{
+ if(!r||!r->actual||o->phase||r->init_visits!=1||r->setup_visits||!next(o,&r->setup_visit))return false;
+ const MarvelCookedStageRow*d=&r->actual->occurrence.row;
+ r->is_prologue=text(d->name,"Prologue");if(!episode(d->name,&r->episode_number))return false;
+ o->phase=2;o->current=r->actual;o->current_visit=r->setup_visit;o->initial=true;
+ bool ok=!d->game_stage||marvel_stage01_product_challenges_data_setup(o->children,r->actual,r->setup_visit);
+ o->phase=0;o->current=NULL;o->current_visit=0;o->initial=false;
+ if(!ok)return false;r->setup_visits=1;return true;
+}
+bool marvel_product_stage_data_runtime_load_setup(MarvelProductStageDataRuntime*o)
+{
+ if(!live(o)||o->first_complete||o->count||!marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST)||
+    !o->globals->data->stage_loaded||!marvel_stage01_product_challenges_owns(o->children))return fail(o);
+ const MarvelStageDataCatalogOwner*c=&o->globals->data->stage_catalog;
+ if(!c->live||c->count!=16||!c->generation||o->children->catalog!=c)return fail(o);
+ o->catalog_generation=c->generation;o->count=c->count;
+ /* Actual initial source StageData ctor #10732 owns empty List objects.
+    Exact StageData.get_IsDebugOnly #10721 reads Name.StartsWith("Test").
+    Current source names ASCII Stage01..15/Prologue have no such row, so
+    original #10757 reverse check makes no removals. If a future source
+    contains a debug row this fixed exact catalog path refuses it. */
+ for(size_t i=0;i<o->count;++i){MarvelProductStageDataRuntimeRow*r=o->rows+i;r->actual=marvel_stage_data_catalog_at(c,i);
+    if(!r->actual||!next(o,&r->initial_next_list)||!next(o,&r->initial_prerequisite_list))return fail(o);}
+ for(size_t i=o->count;i-->0;){
+    MarvelProductStageDataRuntimeRow*r=o->rows+i;
+    MarvelCookedBytes name=r->actual->occurrence.row.name;
+    if(!name.data)return fail(o);
+    r->is_debug_only=name.size>=4&&!memcmp(name.data,"Test",4);
+    if(r->is_debug_only)return fail(o);++o->debug_checks;
+ }
+ for(size_t i=0;i<o->count;++i){if(!init(o,o->rows+i,true))return fail(o);++o->initial_inits;}
+ for(size_t i=0;i<o->count;++i){if(!setup(o,o->rows+i))return fail(o);++o->initial_setups;}
+ o->first_complete=true;return marvel_product_stage_data_runtime_owns_loaded(o)||fail(o);
+}
+static bool owns_list(const MarvelProductStageDataRuntime*o,MarvelCookedBytes s,const MarvelProductStageIDList*l)
+{
+ if(!l->identity||l->count!=l->allocated||(!s.data&&s.size))return false;
+ if(!s.size)return !l->allocated&&!l->rows;
+ if(!l->rows||!l->count)return false;
+ size_t start=0,index=0;
+ for(size_t end=0;end<=s.size;++end)if(end==s.size||s.data[end]==','){
+    if(index>=l->count)return false;
+    const MarvelProductStageIDValue*r=l->rows+index;
+    if(!r->identity||r->identity==l->identity||r->id.data!=s.data+start||r->id.size!=end-start)return false;
+    for(size_t j=0;j<index;++j)if(l->rows[j].identity==r->identity)return false;
+    if(r->index!=-1){
+       bool actual=false;
+       for(size_t j=0;j<o->count;++j){const MarvelStageDataObject*d=o->rows[j].actual;
+          if(matches(d->occurrence.row.name,r->id)){actual=d->occurrence.row.index==r->index;break;}}
+       if(!actual)return false;
+    }
+    ++index;start=end+1;
+ }
+ return index==l->count;
+}
+bool marvel_product_stage_data_runtime_owns_loaded(const MarvelProductStageDataRuntime*o)
+{
+ if(!live(o)||!o->first_complete||o->count!=16||o->debug_checks!=o->count||o->initial_inits!=o->count||o->initial_setups!=o->count||
+    o->catalog_generation!=o->globals->data->stage_catalog.generation||!marvel_stage01_product_challenges_owns(o->children))return false;
+ size_t children=0,child_inits=0;
+ for(size_t i=0;i<o->count;++i){
+    const MarvelProductStageDataRuntimeRow*r=o->rows+i;
+    if(find(o,r->actual)!=r||r->is_debug_only||r->setup_visits!=1||!r->setup_visit||!r->initial_next_list||!r->initial_prerequisite_list||
+       !r->init_visits||r->init_visits>2||r->uninit_visits!=r->base_uninit_visits)return false;
+    const MarvelProductStageDataInit*v=&r->init[r->init_visits-1];
+    const MarvelCookedStageRow*d=&r->actual->occurrence.row;
+    if(!v->visit||!v->loc_id||v->loc_length!=d->name.size+3||memcmp(v->loc_id,"lvl",3)||
+       memcmp(v->loc_id+3,d->name.data,d->name.size)||v->loc_id[v->loc_length]||
+       !owns_list(o,d->next_stages,&v->next)||!owns_list(o,d->prerequisites,&v->prerequisites))return false;
+    if(r->init_visits==2&&(r->init[0].next.count||r->init[0].prerequisites.count||!r->init[0].visit))return false;
+    if(d->game_stage){
+       ++children;child_inits+=r->init_visits;
+       size_t count=0;
+       for(size_t j=0;j<o->children->count;++j){const MarvelStage01ProductChallenge*c=o->children->rows+j;
+          if(c->stage!=r->actual)continue;
+          if(c->ordinal!=count||c->challenge_id!=count||c->init_visits!=r->init_visits||!c->reset_visits||
+             c->uninit_visits!=r->uninit_visits)return false;
+          ++count;}
+       if(count!=d->challenge_count)return false;
+    }
+ }
+ return o->children->data_setup_visits==children&&o->children->data_init_visits==child_inits;
+}
+bool marvel_product_stage_data_runtime_uninit_for_store(MarvelProductStageDataRuntime*o,const MarvelStageDataObject*d,uint64_t v,
+ void*ctx,bool(*owns_previous)(void*,const MarvelStageDataObject*,uint64_t))
+{
+ if(!o||!d||!v||!ctx||!owns_previous||o->phase||o->current||o->current_visit||
+    !marvel_product_stage_data_runtime_owns_loaded(o)||o->globals->data->current_stage!=d||
+    !owns_previous(ctx,d,v))return false;
+ MarvelProductStageDataRuntimeRow*r=(MarvelProductStageDataRuntimeRow*)find(o,d);
+ if(!r||r->uninit_visits==UINT_MAX||r->base_uninit_visits!=r->uninit_visits||
+    o->children->data_init_child||o->children->reset_in_progress)return false;
+ /* Independently prove actual retained original list and every inherited
+    source Uninit target before the source method occurrence. All ten
+    authored Challenge subclasses inherit literal ChallengeInfo.Uninit. */
+ size_t n=0;
+ for(size_t j=0;j<o->children->count;++j){const MarvelStage01ProductChallenge*c=o->children->rows+j;if(c->stage!=d)continue;
+    if(!d->occurrence.row.game_stage||c->ordinal!=n||c->uninit_visits!=r->uninit_visits||c->uninit_visits==UINT_MAX||
+       c->source.kind>MARVEL_STAGE_CHALLENGE_PERFORM_HIT)return false;
+    ++n;
+ }
+ if(n!=d->occurrence.row.challenge_count)return false;
+ o->phase=3;o->current=d;o->current_visit=v;
+ bool ok=owns_previous(ctx,d,v);
+ if(ok){
+    /* Original #10740 base literal ret, then #626 forward existing
+       actual ChallengeInfo.Uninit (#540 literal ret). No resets, clears,
+       resource changes or new selection implied by this source method. */
+    ++r->base_uninit_visits;
+    if(d->occurrence.row.game_stage)for(size_t j=0;j<o->children->count;++j){MarvelStage01ProductChallenge*c=o->children->rows+j;
+       if(c->stage==d)++c->uninit_visits;}
+    ++r->uninit_visits;
+ }
+ o->phase=0;o->current=NULL;o->current_visit=0;
+ return (ok&&owns_previous(ctx,d,v)&&marvel_product_stage_data_runtime_owns_loaded(o))||fail(o);
+}
+bool marvel_product_stage_data_runtime_switch_init(MarvelProductStageDataRuntime*o,const MarvelProductPostbootLoader*l,const MarvelNYNativeCurrentContext*old,MarvelNYNativeContextKind target,uint64_t ticket)
+{
+ if(!marvel_product_stage_data_runtime_owns_loaded(o)||!l||!l->prepared||l->app->globals!=o->globals||!l->source_inflight||
+    SDL_ThreadID()!=l->main_thread||!l->app->handed_off||!l->app->in_context_visit||!old||
+    old->kind!=MARVEL_NY_NATIVE_ILLUSTRATION||target!=MARVEL_NY_NATIVE_STAGE||!ticket||l->thread||l->worker)return false;
+ const MarvelNYNativeContextOwner*c=l->app->contexts;MarvelNYNativeAsyncState state={0};
+ const MarvelStageDataObject*d=o->globals->data->current_stage;
+ if(!c||!c->live||c->failed||!c->pending||c->pending_target!=target||c->pending_ticket!=ticket||
+    c->loader_ticket!=ticket||c->loader_target!=target||!c->loader_worker||c->loader_old.actual_context!=old->actual_context||
+    c->loader_old.kind!=old->kind||!c->story||c->story->phase!=MARVEL_NY_STORY_WAIT_STAGE||c->story->ticket!=ticket||
+    !d||c->story->native_stage!=d->handle||!marvel_product_context_state_postboot_read_async(l->state,&state)||
+    state.ticket!=ticket||state.worker||state.worker_alive||state.loading_state!=0)return false;
+ MarvelProductStageDataRuntimeRow*r=(MarvelProductStageDataRuntimeRow*)find(o,d);
+ return (r&&init(o,r,false)&&marvel_product_stage_data_runtime_owns_loaded(o))||fail(o);
+}
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+bool marvel_product_stage_data_runtime_prologue_switch_init(MarvelProductStageDataRuntime*o,const MarvelProductPostbootLoader*l,const MarvelNYNativeCurrentContext*old,uint64_t ticket,const MarvelStageDataObject*d)
+{
+ if(!marvel_product_stage_data_runtime_owns_loaded(o)||!l||!l->prepared||l->main_only||l->app->globals!=o->globals||!l->source_inflight||
+    SDL_ThreadID()!=l->main_thread||!l->app->handed_off||!l->app->in_context_visit||!old||
+    old->kind!=MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE||!ticket||l->thread||l->worker||
+    !d||o->globals->data->current_stage!=d)return false;
+ const MarvelNYNativeContextOwner*c=l->app->contexts;MarvelNYNativeAsyncState state={0};
+ if(!c||!c->live||c->failed||!c->pending||!c->pending_is_frontend||c->pending_target!=MARVEL_NY_NATIVE_PROLOGUE_STAGE||
+    c->pending_ticket!=ticket||c->loader_ticket!=ticket||c->loader_target!=MARVEL_NY_NATIVE_PROLOGUE_STAGE||
+    !c->loader_worker||c->loader_old.actual_context!=old->actual_context||c->loader_old.kind!=old->kind||
+    !c->story||c->story->phase!=MARVEL_NY_STORY_READY||c->story->native_stage||c->story->ticket||c->story->context||
+    !marvel_product_context_state_postboot_read_async(l->state,&state)||state.ticket!=ticket||state.worker||state.worker_alive||state.loading_state!=0)return false;
+ MarvelProductStageDataRuntimeRow*r=(MarvelProductStageDataRuntimeRow*)find(o,d);
+ return (r&&r->is_prologue&&text(d->occurrence.row.name,"Prologue")&&init(o,r,false)&&marvel_product_stage_data_runtime_owns_loaded(o))||fail(o);
+}
+#endif
+bool marvel_product_stage_data_runtime_get_stage(MarvelProductStageDataRuntime*o,MarvelProductStageIDValue*v,
+    void*ctx,bool(*owns_actual_get)(void*,const MarvelProductStageIDValue*),const MarvelStageDataObject**out)
+{
+ if(!out||!v||!owns_actual_get||!marvel_product_stage_data_runtime_owns_loaded(o))return false;
+ bool member=false;
+ for(size_t i=0;i<o->count;++i)for(unsigned j=0;j<o->rows[i].init_visits;++j){
+    MarvelProductStageDataInit*r=o->rows[i].init+j;MarvelProductStageIDList*l[]={&r->next,&r->prerequisites};
+    for(unsigned k=0;k<2;++k)for(size_t n=0;n<l[k]->allocated;++n)if(l[k]->rows+n==v){if(member)return false;member=true;}
+ }
+ if(!member||!v->identity||!owns_actual_get(ctx,v))return false;
+ *out=NULL;if(!v->id.size)return true;
+ /* Original StageID.GetStage #10748 lazily caches authored Index, not
+    raw ordinal. GetStageIndexByName returns -1 for absent. Then actual
+    GetStageDataByIndex returns first matching source stage or null. */
+ if(v->index==-1)for(size_t i=0;i<o->count;++i){const MarvelStageDataObject*d=o->rows[i].actual;
+    if(matches(d->occurrence.row.name,v->id)){v->index=d->occurrence.row.index;break;}}
+ for(size_t i=0;i<o->count;++i)if(o->rows[i].actual->occurrence.row.index==v->index){*out=o->rows[i].actual;break;}
+ return true;
+}
+
+static bool init_getter(MarvelProductStageDataRuntime*o,unsigned k)
+{
+ return live(o)&&o->phase==1&&o->current&&o->current_visit&&
+    marvel_stage01_product_challenges_owns_data_init_getter(o->children,k)&&
+    o->children->data_init_child->stage==o->current&&o->children->data_init_visit==o->current_visit&&
+    marvel_product_stage_data_runtime_owns_init(o,o->current,o->current_visit,o->initial);
+}
+bool marvel_product_stage_data_runtime_owns_player_getter(void*u){return init_getter(u,1);}
+bool marvel_product_stage_data_runtime_owns_gameinfo_getter(void*u){return init_getter(u,2);}
+static bool host_save(MarvelProductStageDataRuntime*o,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
+{
+ if(!live(o)||!out||m!=&o->globals->data->players||m->failed||m->class_empty_only||
+    m->count>MARVEL_SOURCE_MAX_PLAYERS||!o->globals->data->player_saves)return false;
+ *out=NULL;
+ for(size_t i=0;i<m->count;++i){
+    const MarvelSourcePlayer*p=m->rows+i;if(!p->live)return false;
+    if(!p->local)continue;
+    /* Actual PlayerManager.LocalHostPlayer first IsLocalPlayer. Source
+       PlayerInfo.Save refers to actual retained GameSave object. */
+    if(!p->save)return true;
+    MarvelSourceSaveOwner*s=marvel_product_player_saves_find(o->globals->data->player_saves,p->save);
+    if(!s||s->save.id!=p->save)return false;
+    *out=&s->save;return true;
+ }
+ return true;
+}
+bool marvel_product_stage_data_runtime_read_local_host_save(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
+{
+ MarvelProductStageDataRuntime*o=u;
+ return init_getter(o,1)&&marvel_product_global_services_player_singleton(o->globals)&&host_save(o,m,out);
+}
+bool marvel_product_stage_data_runtime_owns_init_host_save(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame*s)
+{
+ MarvelProductStageDataRuntime*o=u;const MarvelSourceSaveGame*actual=NULL;
+ return live(o)&&o->phase==1&&o->children->data_init_child&&o->children->data_init_visit==o->current_visit&&s&&host_save(o,m,&actual)&&actual==s;
+}
+bool marvel_product_stage_data_runtime_read_current_stage_data(void*u,const MarvelStageDataObject**out)
+{
+ MarvelProductStageDataRuntime*o=u;uint64_t id=0;
+ if(!out||!init_getter(o,2)||!o->globals->source_singletons||
+    !marvel_product_source_game_info_get(o->globals->source_singletons,&id)||
+    !marvel_product_source_game_info_owns(o->globals->source_singletons,id))return false;
+ const MarvelStageDataObject*d=o->globals->data->current_stage;
+ if(d&&!find(o,d))return false;*out=d;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_stage_data_runtime.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_STAGE_DATA_RUNTIME_H
+#define MARVEL_PRODUCT_STAGE_DATA_RUNTIME_H
+#include "marvel_stage01_product_global_services.h"
+#include "marvel_stage01_product_stage_challenges.h"
+#include "marvel_product_postboot_loader.h"
+/* Mutable original StageData fields alongside the SAME exact immutable
+ * source StageData objects. Original lists are replaced on Init; old list
+ * objects are retained after the actual Clear, not dangling borrowed views. */
+typedef struct MarvelProductStageIDValue {
+ uint64_t identity;
+ MarvelCookedBytes id;
+ int32_t index; /* Original CollectionIDStringIndexed ctor = -1 */
+} MarvelProductStageIDValue;
+typedef struct MarvelProductStageIDList {
+ uint64_t identity;
+ MarvelProductStageIDValue*rows;
+ size_t count,allocated; /* old list.Clear count0, storage retained */
+} MarvelProductStageIDList;
+typedef struct MarvelProductStageDataInit {
+ uint64_t visit;
+ char*loc_id;
+ size_t loc_length;
+ int32_t loc_index;
+ MarvelProductStageIDList next,prerequisites;
+} MarvelProductStageDataInit;
+typedef struct MarvelProductStageDataRuntimeRow {
+ const MarvelStageDataObject*actual;
+ MarvelProductStageDataInit init[2]; /* initial source Load and first real Stage entry */
+ uint64_t initial_next_list,initial_prerequisite_list,setup_visit;
+ int32_t episode_number;
+ unsigned init_visits,setup_visits,uninit_visits,base_uninit_visits;
+ bool is_debug_only,is_prologue;
+} MarvelProductStageDataRuntimeRow;
+typedef struct MarvelProductStageDataRuntime {
+ MarvelProductGlobalServices*globals;
+ MarvelStage01ProductChallengeOwner*children;
+ MarvelProductStageDataRuntimeRow rows[16];
+ size_t count,debug_checks,initial_inits,initial_setups;
+ uint64_t catalog_generation,current_visit;
+ const MarvelStageDataObject*current;
+ unsigned phase; /* 1=data Init,2=data Setup; synchronous actual source */
+ bool prepared,first_complete,failed,initial;
+} MarvelProductStageDataRuntime;
+/* Actual original StageList Load after source catalog/ChallengeInfo read. */
+bool marvel_product_stage_data_runtime_prepare(MarvelProductStageDataRuntime*,MarvelProductGlobalServices*,MarvelStage01ProductChallengeOwner*);
+bool marvel_product_stage_data_runtime_load_setup(MarvelProductStageDataRuntime*);
+bool marvel_product_stage_data_runtime_owns_loaded(const MarvelProductStageDataRuntime*);
+/* Actual GameInfoBase.set_CurrentStageData #18650 previous nonnull
+ * virtual Uninit, before replacing the SAME actual source backing.
+ * Base StageData.Uninit #10740 literal ret; GameStageData.Uninit #626
+ * forwards existing original ChallengeInfo.Uninit #540 in source order.
+ */
+bool marvel_product_stage_data_runtime_uninit_for_store(MarvelProductStageDataRuntime*,const MarvelStageDataObject*,uint64_t,void*,bool(*owns_previous)(void*,const MarvelStageDataObject*,uint64_t));
+
+/* Original source Stage target SwitchToContext before ResetReady and before
+   any actual loader thread starts. Real selected StageData only. */
+bool marvel_product_stage_data_runtime_switch_init(MarvelProductStageDataRuntime*,const MarvelProductPostbootLoader*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t ticket);
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+bool marvel_product_stage_data_runtime_prologue_switch_init(MarvelProductStageDataRuntime*,const MarvelProductPostbootLoader*,const MarvelNYNativeCurrentContext*,uint64_t,const MarvelStageDataObject*);
+#endif
+/* Independent source child Init/Setup callbacks authenticate exact reached
+   same StageData and original order; never arbitrary source enum request. */
+bool marvel_product_stage_data_runtime_owns_init(void*,const MarvelStageDataObject*,uint64_t,bool initial_stage_list);
+bool marvel_product_stage_data_runtime_owns_setup(void*,const MarvelStageDataObject*,uint64_t);
+/* Read actual source runtime fields by exact retained StageData pointer. */
+const MarvelProductStageDataRuntimeRow*marvel_product_stage_data_runtime_find(const MarvelProductStageDataRuntime*,const MarvelStageDataObject*);
+/* Exact original ChallengeInfo.Init singleton occurrences. Bind these
+   occurrence predicates into real process PlayerManager/GameInfo getter
+   routers; use read adapters only at reached source Init child. */
+bool marvel_product_stage_data_runtime_owns_player_getter(void*);
+bool marvel_product_stage_data_runtime_owns_gameinfo_getter(void*);
+bool marvel_product_stage_data_runtime_read_local_host_save(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame**);
+bool marvel_product_stage_data_runtime_owns_init_host_save(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame*);
+bool marvel_product_stage_data_runtime_read_current_stage_data(void*,const MarvelStageDataObject**);
+/* Actual StageID.GetStage reached in caller's source UI/StageData read,
+   lazy cached original authored Index; no invented fallback. */
+bool marvel_product_stage_data_runtime_get_stage(MarvelProductStageDataRuntime*,MarvelProductStageIDValue*,void*,bool(*owns_actual_get)(void*,const MarvelProductStageIDValue*),const MarvelStageDataObject**);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_stage_save_read_owner.c BYTE 0 =====
+#include "marvel_product_stage_save_read_owner.h"
+#include "marvel_product_source_singletons.h"
+#include "marvel_product_postboot_registry.h"
+#include "scene.h"
+#include <string.h>
+static bool fail(MarvelProductStageSaveReadOwner*o){if(o)o->failed=true;return false;}
+static bool live(const MarvelProductStageSaveReadOwner*o)
+{
+ return o&&!o->failed&&o->globals&&o->globals->constructed&&!o->globals->failed&&o->generation==o->globals->generation&&
+   o->system&&o->system->globals==o->globals&&o->system->lock&&o->system->prepared&&!o->system->failed&&
+   o->saves&&o->saves->globals==o->globals&&o->globals->data&&o->globals->data->player_saves==o->saves&&
+   o->stage&&o->stage->globals==o->globals&&o->globals->stage_data_runtime==o->stage&&
+   o->stage->children&&o->globals->stage_challenges==o->stage->children;
+}
+static MarvelSourceSaveOwner*save_row(const MarvelProductStageSaveReadOwner*o,unsigned i)
+{
+ if(!live(o)||i>=4||i>=o->system->player_count||i>=o->saves->registered)return NULL;
+ const MarvelSourceSaveGame*s=o->system->player_rows[i];
+ if(!s||!marvel_product_initial_save_owns_player(o->system,i,s,o->saves->receipts[i])||!s->id)return NULL;
+ MarvelSourceSaveOwner*r=marvel_product_player_saves_find(o->saves,s->id);
+ return r&&(&r->save==s)&&r->source_product_ctor&&r->source_ctor_complete&&r->source_load_complete&&
+  r->live&&!r->failed&&!r->visual_readonly&&!r->pending_source_load&&s->generation==o->generation&&s->stages==&o->globals->data->stage_catalog&&
+  s->source_collections_constructed&&s->source_collections_reset&&
+  (!o->prepared||s->source_progress==&o->progress[i])?r:NULL;
+}
+static bool game(void*u,uint64_t generation,MarvelCookedBytes game_source)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ return live(o)&&generation==o->generation&&game_source.data==o->globals->data->game_source.data&&
+  game_source.size==o->globals->data->game_source.size&&
+  marvel_stage01_product_global_content_owns(o->globals->content,(MarvelCookedBytes){(const uint8_t*)"Global/GameSettings",19},game_source,generation);
+}
+static bool fresh(void*u,const MarvelSourceSaveOwner*r)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ return live(o)&&o->preparing_now&&!o->prepared&&o->preparing==o->bound&&o->preparing<4&&
+   r==save_row(o,o->preparing)&&!r->save.source_progress&&
+   !r->save.source_fresh_story_count&&!r->save.source_fresh_cube_count&&
+   !r->save.loaded&&!r->save.last_story_stage.size&&!r->save.request_load&&
+   o->saves->completed==4&&!o->saves->load_started&&o->late&&SDL_AtomicGet(&o->late->state)==4&&
+   !o->late->thread&&o->late->joined_visits==1&&o->late->worker_visits==1;
+}
+/* Actual original GameInfo.OnBeforeResetStage #184 Story branch.
+ * Same real selected Stage loader source/TLS and actual current context;
+ * no caller can qualify this with a class preflight or unrelated Save. */
+bool marvel_product_stage_save_read_owns_reset(void*u,const MarvelStage01ProductStageContextOwner*t)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ const MarvelProductSourceSingletons*s=live(o)?o->globals->source_singletons:NULL;
+ return o&&o->prepared&&o->bound==4&&s&&t&&s->stage_reset_running&&s->stage_base_reset_done&&
+   s->stage_challenges_reset_running&&s->stage_reset_owner==t&&!s->stage_reset_getter&&s->game_mode==0&&
+   marvel_product_source_game_info_owns(s,s->game_info)&&t->prepared&&!t->failed&&t->entering&&t->scene_init_done&&!t->focused&&
+   t->session&&t->session->room.phase==MARVEL_STAGE01_ROOM_READY&&t->session->room.original_scene_reset_visits==1&&
+   t->global==o->globals->data&&t->story==t->global->story&&t->story->phase==MARVEL_NY_STORY_STAGE_INITIALIZED&&
+   t->global->current_stage&&marvel_cooked_string_equals(t->global->current_stage->occurrence.row.name,"Stage01")&&
+   s->player==t->global->player_manager&&s->player==t->global->players.id&&
+   t->contexts&&marvel_ny_native_context_loader_current(t->contexts,MARVEL_NY_NATIVE_STAGE,t->ticket,t->context);
+}
+static bool reset_live(MarvelProductStageSaveReadOwner*o)
+{
+ const MarvelStage01ProductChallengeOwner*c=live(o)?o->stage->children:NULL;
+ return c&&c->reset_in_progress&&c->reset_context&&c->reset_visit==c->reset_context->context&&
+   marvel_product_stage_save_read_owns_reset(o,c->reset_context);
+}
+static bool reset_host(MarvelProductStageSaveReadOwner*o,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
+{
+ if(!reset_live(o)||!m||!out||m!=&o->globals->data->players||m->failed||m->class_empty_only||
+   m->count>MARVEL_SOURCE_MAX_PLAYERS)return false;
+ *out=NULL;
+ for(size_t i=0;i<m->count;++i){
+    const MarvelSourcePlayer*p=m->rows+i;
+    if(!p->id||!p->live||!p->started||marvel_source_player((MarvelSourcePlayerManager*)m,p->id)!=p)return false;
+    if(!p->local)continue;
+    if(!p->save)return true; /* actual Save is null */
+    MarvelSourceSaveOwner*r=marvel_product_player_saves_find(o->saves,p->save);
+    if(!r||r->save.player_index>=4||r!=save_row(o,r->save.player_index))return false;
+    *out=&r->save;return true;
+ }
+ return true;
+}
+bool marvel_product_stage_save_read_reset_host(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ return reset_live(o)&&marvel_stage01_product_challenges_owns_reset_getter(o->stage->children,1)&&
+   marvel_product_global_services_player_singleton(o->globals)&&reset_host(o,m,out);
+}
+bool marvel_product_stage_save_read_owns_reset_host(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame*s)
+{
+ MarvelProductStageSaveReadOwner*o=u;const MarvelSourceSaveGame*actual=NULL;
+ return s&&reset_host(o,m,&actual)&&actual==s;
+}
+bool marvel_product_stage_save_read_reset_stage(void*u,const MarvelStageDataObject**out)
+{
+ MarvelProductStageSaveReadOwner*o=u;uint64_t actual=0;
+ if(!out||!reset_live(o)||!marvel_stage01_product_challenges_owns_reset_getter(o->stage->children,2)||
+   !o->globals->source_singletons||!marvel_product_source_game_info_get(o->globals->source_singletons,&actual)||
+   !marvel_product_source_game_info_owns(o->globals->source_singletons,actual))return false;
+ const MarvelStageDataObject*d=o->globals->data->current_stage;
+ if(!d||d!=o->stage->children->reset_child->stage)return false;*out=d;return true;
+}
+static bool reset_visit(MarvelProductStageSaveReadOwner*o,const MarvelSourceSaveOwner*r,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id)
+{
+ if(!reset_live(o)||!r||r->save.player_index>=4||r!=save_row(o,r->save.player_index)||!d||!v||
+    o->globals->data->current_stage!=d)return false;
+ const MarvelStage01ProductChallengeOwner*c=o->stage->children;
+ const MarvelStage01ProductChallenge*q=c->reset_child;
+ return c->reset_check_inflight&&!c->reset_getter&&c->reset_visit==v&&q&&q->stage==d&&!q->save_check_visits&&
+   !memcmp(q->source.id.identity,id.identity,16)&&
+   marvel_product_stage_save_read_owns_reset_host(o,&o->globals->data->players,&r->save);
+}
+static bool visit(void*u,const MarvelSourceSaveOwner*r,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ if(live(o)&&o->allocating_reset){
+    const MarvelStage01ProductChallenge*q=o->stage->children->reset_child;
+    return o->allocating_save==r&&q&&o->allocating_child==q&&reset_visit(o,r,d,v,id);
+ }
+ if(!live(o)||!o->prepared||o->bound!=4||SDL_ThreadID()!=o->system->main_thread||!r||r->save.player_index>=4||r!=save_row(o,r->save.player_index)||
+    !o->globals->source_singletons||o->globals->source_singletons->player!=o->globals->data->player_manager||
+    !marvel_product_source_game_info_owns(o->globals->source_singletons,o->globals->source_singletons->game_info)||
+    !d||!v||o->stage->initial||!marvel_product_stage_data_runtime_owns_init(o->stage,d,v,false))return false;
+ const MarvelStage01ProductChallengeOwner*c=o->stage->children;
+ const MarvelStage01ProductChallenge*q=c->data_init_child;
+ return q&&c->data_init_visit==v&&!c->data_init_getter&&q->stage==d&&
+   q>=c->rows&&q<c->rows+c->count&&!memcmp(q->source.id.identity,id.identity,16)&&
+   marvel_product_stage_data_runtime_owns_init_host_save(o->stage,&o->globals->data->players,&r->save);
+}
+/* No earned source reward/progression mutation admitted. The only
+ * allocation is actual #418 GetOrCreateStageCompletionInfo at the
+ * synchronous original #543 Reset child occurrence on the same Save. */
+static bool no_reward(void*u,const MarvelStageDataObject*d,MarvelCookedGuid id,MarvelCookedBytes b)
+{(void)u;(void)d;(void)id;(void)b;return false;}
+static bool no_unlock(void*u,const MarvelSourceSaveOwner*r,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id)
+{(void)u;(void)r;(void)d;(void)v;(void)id;return false;}
+static bool reset_allocate(void*u,uint64_t*out)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ const MarvelStage01ProductChallenge*q=live(o)?o->allocating_child:NULL;
+ if(!out||!q||!o->allocating_reset||!o->allocating_save||
+    !reset_visit(o,o->allocating_save,q->stage,o->stage->children->reset_visit,q->source.id)||
+    !marvel_product_global_services_identity_begin(o->globals))return false;
+ bool ok=*o->globals->serial<UINT64_MAX;
+ if(ok)*out=++*o->globals->serial;
+ return marvel_product_global_services_identity_end(o->globals)&&ok;
+}
+bool marvel_product_stage_save_read_prepare(MarvelProductStageSaveReadOwner*o,MarvelProductGlobalServices*g,MarvelProductInitialSaveOwner*s,MarvelProductPlayerSaveRegistry*r,MarvelProductLateSaveWorker*l,MarvelProductStageDataRuntime*t,MarvelStage01NativeBootRuntime*b,MarvelProductMainBootOwner*m)
+{
+ if(!o||o->prepared||o->failed||o->bound||!g||!s||!r||!l||!t||!b||!m||
+   s->globals!=g||r->globals!=g||l->system!=s||l->players!=r||t->globals!=g||g->stage_data_runtime!=t||
+   !g->data||g->data->story||g->data->current_stage||!marvel_stage01_product_global_ready(g->data)||
+   !marvel_product_stage_data_runtime_owns_loaded(t)||!marvel_product_player_saves_owns_requests(r)||
+   !s->prepared||s->failed||!s->loaded||!s->joined||s->loading||s->load_thread||s->player_count!=4||
+   r->completed!=4||r->load_started||!l->prepared||SDL_AtomicGet(&l->state)!=4||l->thread||
+   l->joined_visits!=1||l->worker_visits!=1||SDL_ThreadID()!=s->main_thread||
+   !b->prepared||b->handed_off||!b->global.initialized||b->manager.worker||b->manager.request_pending||
+   b->manager.ticking||b->manager.current_kind!=MARVEL_BOOT_MAIN||b->manager.loading_state!=5||
+   b->manager.just_done_loading||!b->registry.current||!b->registry.current->loaded||
+   b->registry.current->actual_source_object!=m||b->registry.current->id!=m->context||
+   b->registry.current->ticket!=m->ticket||b->manager.current!=m->context||m->globals!=g||
+   m->registry!=&b->registry||!m->faded||!marvel_product_main_boot_ready(m,m->context,m))return false;
+ MarvelStage01NativeBootFadeSnapshot fade={0};MarvelProductContextSnapshot context={0};
+ if(!b->source_context_state||!marvel_product_context_state_owns_boot(b->source_context_state,b,g)||
+    !marvel_product_context_state_read(b->source_context_state,&context)||context.kind!=MARVEL_BOOT_MAIN||
+    context.context!=m->context||context.ticket!=m->ticket||context.actual_source_object!=m||context.generation!=g->generation||
+    context.loading_state!=5||context.loading||context.worker||context.worker_alive||context.just_done||context.handed_off||
+    !marvel_stage01_native_boot_runtime_read_fade(b,&fade)||fade.state!=FADER_FADED_IN||!s->lock||SDL_LockMutex(s->lock))return false;
+ *o=(MarvelProductStageSaveReadOwner){.globals=g,.system=s,.saves=r,.late=l,.stage=t,.boot=b,.main=m,
+  .main_context=m->context,.main_ticket=m->ticket,.generation=g->generation,.preparing_now=true};
+ o->ops=(MarvelSourceSaveProgressOps){.ctx=o,.owns_actual_fresh_dictionary=fresh,.owns_game_settings=game,
+  .owns_actual_stage_visit=visit,.owns_actual_reward=no_reward,.owns_actual_unlock_visit=no_unlock,.next_actual_identity=reset_allocate};
+ bool ok=true;
+ for(unsigned i=0;i<4&&ok;i++){
+    o->preparing=i;MarvelSourceSaveOwner*actual=save_row(o,i);
+    ok=actual&&marvel_source_save_progress_prepare(&o->progress[i],&o->ops,actual,s->lock)&&
+      !o->progress[i].dictionary_count&&!o->progress[i].cubes_unlocked;
+    if(ok)++o->bound;
+ }
+ /* Join the already constructed original SaveGame collection roots,
+    rather than keep a second authoritative empty cardinality. Validate
+    all four first, then publish each actual owner under the same lock.
+    Before attachment source_fresh_* counts are ctor/reset values;
+    afterwards solely source_progress owns actual sparse/cube data. */
+ MarvelSourceSaveOwner*actual[4]={0};
+ if(ok&&o->bound==4)for(unsigned i=0;i<4;++i){
+    actual[i]=save_row(o,i);
+    if(!actual[i]||actual[i]->save.source_progress||o->progress[i].save_owner!=actual[i]||
+       actual[i]->save.source_fresh_story_count||actual[i]->save.source_fresh_cube_count){ok=false;break;}
+ }
+ if(ok&&o->bound==4)for(unsigned i=0;i<4;++i)actual[i]->save.source_progress=&o->progress[i];
+ o->preparing_now=false;
+ if(SDL_UnlockMutex(s->lock))ok=false;
+ if(!ok||o->bound!=4)return fail(o);
+ o->prepared=true;return true;
+}
+typedef struct ActualPortProgressWriteVisit {
+ MarvelProductStageSaveReadOwner*root;
+ const MarvelSourceSaveOwner*save;
+ const MarvelSourceSaveProgressOwner*progress;
+ bool visited,empty;
+} ActualPortProgressWriteVisit;
+static bool actual_port_progress_write_owns(void*u,const MarvelSourceSaveGame*s,const MarvelSourceSaveProgressOwner*p)
+{
+ ActualPortProgressWriteVisit*v=u;MarvelProductStageSaveReadOwner*o=v?v->root:NULL;
+ return live(o)&&o->prepared&&o->bound==4&&!o->preparing_now&&!o->allocating_reset&&o->boot&&o->boot->handed_off&&
+    o->late&&o->late->system==o->system&&o->late->players==o->saves&&o->saves->completed==4&&!o->saves->load_started&&
+    SDL_AtomicGet(&o->late->state)==4&&!o->late->thread&&o->late->joined_visits==1&&
+    s&&s->player_index<4&&v->save==save_row(o,s->player_index)&&s==&v->save->save&&
+    p==v->progress&&p==&o->progress[s->player_index]&&s->source_progress==p&&p->save_owner==v->save&&
+    p->source_save_lock==o->system->lock&&p->generation==o->generation&&p->cube_count==61&&
+    !s->accepted_eula&&!o->globals->data->story&&!o->globals->data->current_stage&&
+    marvel_product_late_save_owns_native_write(o->late,s);
+}
+static bool actual_port_progress_write_visit(void*u,const MarvelSourceSaveGame*s,const MarvelSourceStageCompletion*const*rows,size_t n,const MarvelCookedBytes*cubes,size_t count)
+{
+ ActualPortProgressWriteVisit*v=u;
+ if(!v||v->visited||!rows||!cubes||!actual_port_progress_write_owns(v,s,v->progress))return false;
+ v->visited=true;v->empty=!n&&!count;return true;
+}
+bool marvel_product_stage_save_read_empty_for_native_write(MarvelProductStageSaveReadOwner*o,const MarvelSourceSaveOwner*s,const MarvelSourceSaveProgressOwner*p,bool*out)
+{
+ ActualPortProgressWriteVisit v={.root=o,.save=s,.progress=p};
+ if(!out||!s||!p||!actual_port_progress_write_owns(&v,&s->save,p)||
+    !marvel_source_save_progress_visit_snapshot(p,&s->save,&v,actual_port_progress_write_owns,actual_port_progress_write_visit)||!v.visited)return false;
+ *out=v.empty;return true;
+}
+/* Same actual original retained Main registry, not a new Story owner. */
+static bool retained_main(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r)
+{
+ const MarvelStage01ProductApplicationOwner*a=r?r->app:NULL;
+ const MarvelNYNativeContextOwner*c=a?a->contexts:NULL;
+ MarvelProductPostbootRegistrySnapshot s={0};
+ return live(o)&&o->prepared&&o->bound==4&&!o->preparing_now&&!o->allocating_reset&&
+   o->system->loaded&&o->system->joined&&!o->system->loading&&!o->system->load_thread&&
+   o->system->player_count==4&&o->saves->completed==4&&!o->saves->load_started&&
+   o->late&&SDL_AtomicGet(&o->late->state)==4&&!o->late->thread&&o->late->joined_visits==1&&
+   o->late->worker_visits==1&&SDL_ThreadID()==o->system->main_thread&&
+   a&&a->globals==o->globals&&a->boot==o->boot&&a->main_only&&a->postboot_bound&&a->handed_off&&
+   !a->failed&&!a->in_context_visit&&!a->story&&!a->stage&&!a->stage_frame&&
+   o->boot->handed_off&&o->boot->source_context_state==r->state&&o->main->globals==o->globals&&
+   o->main->context==o->main_context&&o->main->ticket==o->main_ticket&&o->main->faded&&
+   o->main->flow&&o->main->flow->contexts==c&&o->main->flow->boot_main_handed_off&&
+   o->main->flow->main_state==MARVEL_MAIN_TITLE&&
+   c&&c->live&&!c->failed&&c->main_only&&!c->story&&!c->pending&&!c->ticking&&!c->loader_worker&&!c->loader_ticket&&
+   c->current.kind==MARVEL_NY_NATIVE_MAIN_MENU&&c->current.actual_context==o->main_context&&
+   r->prepared&&r->main_only&&!r->main_retired&&!r->current&&!r->count&&!r->inflight&&
+   r->loader&&r->loader->main_only&&r->loader->app==a&&r->loader->state==r->state&&
+   !r->loader->worker&&!r->loader->thread&&!r->loader->source_inflight&&
+   !o->globals->data->story&&!o->globals->data->current_stage&&
+   marvel_product_postboot_registry_read(r,&s)&&s.loaded&&s.kind==MARVEL_NY_NATIVE_MAIN_MENU&&
+   s.source.handed_off&&s.source.postboot_bound&&s.source.context==o->main_context&&
+   s.source.ticket==o->main_ticket&&s.source.actual_source_object==o->main&&s.source.generation==o->generation&&
+   s.source.loading_state==5&&!s.source.loading&&!s.source.worker&&!s.source.worker_alive&&!s.source.just_done&&!s.source.exiting;
+}
+static bool fresh_four(const MarvelProductStageSaveReadOwner*o,unsigned*out_saves,unsigned*out_cubes)
+{
+ if(!out_saves||!out_cubes||out_saves==out_cubes)return false;
+ *out_saves=*out_cubes=0;
+ if(!live(o)||!o->prepared||o->bound!=4||!marvel_product_stage_data_runtime_owns_loaded(o->stage)||SDL_LockMutex(o->system->lock))return false;
+ unsigned saves=0,cubes=0;bool ok=true;
+ for(unsigned i=0;i<4&&ok;++i){
+    const MarvelSourceSaveOwner*a=save_row(o,i);
+    const MarvelSourceSaveGame*s=a?&a->save:NULL;
+    const MarvelSourceSaveProgressOwner*p=o->progress+i;
+    if(!s||s->source_progress!=p||p->save_owner!=a||!p->prepared||p->failed||p->ops!=&o->ops||
+       p->save_identity!=s->id||p->generation!=o->generation||p->source_save_lock!=o->system->lock||
+       p->stages!=s->stages||p->stages!=&o->globals->data->stage_catalog||
+       !game((void*)o,p->generation,p->game_source)||p->cube_count!=61||p->dictionary_count||p->cubes_unlocked||
+       !s->ready||s->loaded||s->accepted_eula||s->source_timestamp||s->request_save||s->request_merge||
+       s->request_load||s->request_delete||s->last_story_stage.size){ok=false;break;}
+    for(unsigned j=0;j<i;++j)if(p->save_identity==o->progress[j].save_identity||a==o->progress[j].save_owner)ok=false;
+    for(unsigned j=0;j<64&&ok;++j)if(p->dictionary[j]||p->unlocked_cubes[j].data||p->unlocked_cubes[j].size)ok=false;
+    for(unsigned j=0;j<p->cube_count&&ok;++j){
+       MarvelCookedBytes c=p->cube_catalog[j],first=o->progress[0].cube_catalog[j];
+       uintptr_t b=(uintptr_t)p->game_source.data,x=(uintptr_t)c.data;
+       if(!c.data||!c.size||x<b||x-b>p->game_source.size||c.size>p->game_source.size-(x-b)||
+          c.data!=first.data||c.size!=first.size)ok=false;
+    }
+    if(ok){++saves;cubes+=(unsigned)p->cube_count;}
+ }
+ if(SDL_UnlockMutex(o->system->lock))ok=false;
+ if(!ok||saves!=4||cubes!=244)return false;
+ *out_saves=saves;*out_cubes=cubes;return true;
+}
+
+bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,unsigned*out_saves,unsigned*out_cubes)
+{
+ if(!out_saves||!out_cubes||out_saves==out_cubes)return false;
+ *out_saves=*out_cubes=0;
+ unsigned saves=0,cubes=0;
+ if(!retained_main(o,r)||!fresh_four(o,&saves,&cubes)||!retained_main(o,r))return false;
+ *out_saves=saves;*out_cubes=cubes;return true;
+}
+static bool first_title_scope(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,const MarvelSourceSaveGame*s,uint64_t v)
+{
+ const MarvelStage01ProductApplicationOwner*a=r?r->app:NULL;
+ const MarvelNYNativeContextOwner*c=a?a->contexts:NULL;MarvelProductPostbootRegistrySnapshot actual={0};
+ return live(o)&&o->prepared&&o->bound==4&&!o->preparing_now&&!o->allocating_reset&&v&&
+   o->system->loaded&&o->system->joined&&!o->system->loading&&!o->system->load_thread&&
+   o->system->player_count==4&&o->saves->completed==4&&!o->saves->load_started&&s==o->system->player_rows[0]&&
+   o->late&&SDL_AtomicGet(&o->late->state)==4&&!o->late->thread&&o->late->joined_visits==1&&
+   o->late->worker_visits==1&&SDL_ThreadID()==o->system->main_thread&&
+   a&&a->globals==o->globals&&a->boot==o->boot&&a->postboot_bound&&a->handed_off&&!a->failed&&
+   a->in_context_visit&&a->last_context==v&&a->last_dispatch==v&&o->boot->handed_off&&
+   o->boot->source_context_state==r->state&&o->main->globals==o->globals&&o->main->context==o->main_context&&
+   o->main->ticket==o->main_ticket&&o->main->faded&&o->main->last_visit<v&&o->main->flow&&
+   o->main->flow->contexts==c&&o->main->flow->boot_main_handed_off&&o->main->flow->visit==v&&
+   o->main->flow->main_state==MARVEL_MAIN_TITLE&&c&&c->live&&!c->failed&&!c->pending&&!c->loader_worker&&!c->loader_ticket&&
+   c->current.kind==MARVEL_NY_NATIVE_MAIN_MENU&&c->current.actual_context==o->main_context&&
+   r->prepared&&!r->main_retired&&!r->current&&!r->count&&!r->inflight&&
+   r->loader&&r->loader->app==a&&r->loader->state==r->state&&r->loader->source_inflight&&r->loader->last_visit==v&&
+   !r->loader->worker&&!r->loader->thread&&!o->globals->data->story&&!o->globals->data->current_stage&&
+   marvel_product_postboot_registry_read(r,&actual)&&actual.loaded&&actual.kind==MARVEL_NY_NATIVE_MAIN_MENU&&
+   actual.source.handed_off&&actual.source.postboot_bound&&actual.source.context==o->main_context&&actual.source.ticket==o->main_ticket&&
+   actual.source.actual_source_object==o->main&&actual.source.generation==o->generation&&actual.source.loading_state==5&&
+   !actual.source.loading&&!actual.source.worker&&!actual.source.worker_alive&&!actual.source.just_done&&!actual.source.exiting;
+}
+bool marvel_product_stage_save_read_owns_first_title(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,const MarvelSourceSaveGame*s,uint64_t v)
+{
+ unsigned saves=0,cubes=0;
+ return first_title_scope(o,r,s,v)&&fresh_four(o,&saves,&cubes)&&saves==4&&cubes==244&&first_title_scope(o,r,s,v);
+}
+
+bool marvel_product_stage_save_read_existing(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id,bool*out)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ if(!live(o)||!o->prepared||!s||s->player_index>=4||!out)return false;
+ MarvelSourceSaveOwner*r=save_row(o,s->player_index);
+ MarvelSourceSaveProgressOwner*p=&o->progress[s->player_index];
+ return r&&(&r->save==s)&&p->prepared&&p->save_owner==r&&p->source_save_lock==o->system->lock&&
+    visit(o,r,d,v,id)&&marvel_source_save_progress_read_existing(p,d,v,id,out);
+}
+
+bool marvel_product_stage_save_read_reset_check(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,MarvelCookedGuid id,bool*out)
+{
+ MarvelProductStageSaveReadOwner*o=u;
+ if(!live(o)||!o->prepared||o->allocating_reset||!s||s->player_index>=4||!out||!reset_live(o))return false;
+ MarvelSourceSaveOwner*r=save_row(o,s->player_index);MarvelSourceSaveProgressOwner*p=&o->progress[s->player_index];
+ const MarvelStage01ProductChallengeOwner*c=o->stage->children;
+ if(!r||&r->save!=s||!p->prepared||p->save_owner!=r||p->source_save_lock!=o->system->lock||
+    !reset_visit(o,r,d,c->reset_visit,id))return false;
+ o->allocating_save=r;o->allocating_child=c->reset_child;o->allocating_reset=true;
+ bool ok=marvel_source_save_progress_check(p,d,c->reset_visit,id,out);
+ o->allocating_reset=false;o->allocating_save=NULL;o->allocating_child=NULL;
+ return ok||fail(o);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_stage_save_read_owner.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_STAGE_SAVE_READ_OWNER_H
+#define MARVEL_PRODUCT_STAGE_SAVE_READ_OWNER_H
+#include "marvel_product_stage_data_runtime.h"
+#include "marvel_product_late_save_worker.h"
+#include "marvel_product_main_boot_owner.h"
+#include "marvel_source_save_progress_owner.h"
+/* Mandatory original ChallengeInfo.Init noncreating existing progress read.
+ * One stable native sidecar for each of the four real SaveGame objects,
+ * joined at genuine completed Main before Story selection, never a new
+ * source SaveGame or arbitrary default dictionary. Actual Stage Reset
+ * GetOrCreate only during the exact selected Reset child source; rewards,
+ * earned progression and achievement paths are not admitted.
+ */
+typedef struct MarvelProductStageSaveReadOwner {
+ MarvelProductGlobalServices *globals;
+ MarvelProductInitialSaveOwner *system;
+ MarvelProductPlayerSaveRegistry *saves;
+ MarvelProductLateSaveWorker *late;
+ MarvelProductStageDataRuntime *stage;
+ MarvelStage01NativeBootRuntime *boot;
+ MarvelProductMainBootOwner *main;
+ MarvelSourceSaveProgressOwner progress[4];
+ MarvelSourceSaveProgressOps ops;
+ unsigned bound,preparing;
+ uint64_t main_context,main_ticket,generation;
+ const MarvelSourceSaveOwner*allocating_save;
+ const MarvelStage01ProductChallenge*allocating_child;
+ bool allocating_reset,preparing_now,prepared,failed;
+} MarvelProductStageSaveReadOwner;
+/* Called at genuine loaded/faded current Main, after actual four-save
+ * Load worker join and before global_prepare_story/selection. */
+bool marvel_product_stage_save_read_prepare(MarvelProductStageSaveReadOwner*,MarvelProductGlobalServices*,MarvelProductInitialSaveOwner*,MarvelProductPlayerSaveRegistry*,MarvelProductLateSaveWorker*,MarvelProductStageDataRuntime*,MarvelStage01NativeBootRuntime*,MarvelProductMainBootOwner*);
+struct MarvelProductPostbootRegistry;
+/* Read-only proof after genuine retained Main-only handoff; no writer,
+ * source method replay, selected Stage, or award. Same four original roots
+ * under the same SaveSystem mutex. Returns complete counts only on success. */
+bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*,
+    const struct MarvelProductPostbootRegistry*,unsigned*save_count,unsigned*cube_catalog_count);
+/* Exact retained four fresh Progress roots during genuine in-flight
+ * first title source dispatch (root raw press separately authenticated).
+ * Does not use or weaken the outside-visit diagnostic proof. */
+bool marvel_product_stage_save_read_owns_first_title(const MarvelProductStageSaveReadOwner*,
+    const struct MarvelProductPostbootRegistry*,const MarvelSourceSaveGame*,uint64_t);
+/* Actual source native Save worker under same SaveSystem lock, exact
+ * retained same-four Progress owner, preconsent empty sparse snapshot.
+ * No inferred StageList rows or save mutation. */
+bool marvel_product_stage_save_read_empty_for_native_write(MarvelProductStageSaveReadOwner*,const MarvelSourceSaveOwner*,const MarvelSourceSaveProgressOwner*,bool*);
+/* Direct actual ChallengeOps.check_existing_save_completion adapter.
+ * Requires current authentic selected StageData.Init child source visit
+ * and actual same host save. Never reports absent for unavailable owner. */
+bool marvel_product_stage_save_read_existing(void*,const MarvelSourceSaveGame*,const MarvelStageDataObject*,uint64_t,MarvelCookedGuid,bool*);
+/* Actual selected GameInfo.Stage.Reset source, after the original
+ * base StartLevel and before the genuine repeat Scene.Reset. No award,
+ * earned completion, or general dictionary write admission. */
+bool marvel_product_stage_save_read_owns_reset(void*,const MarvelStage01ProductStageContextOwner*);
+bool marvel_product_stage_save_read_reset_host(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame**);
+bool marvel_product_stage_save_read_owns_reset_host(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame*);
+bool marvel_product_stage_save_read_reset_stage(void*,const MarvelStageDataObject**);
+bool marvel_product_stage_save_read_reset_check(void*,const MarvelSourceSaveGame*,const MarvelStageDataObject*,MarvelCookedGuid,bool*);
+
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_stage_selection_store.c BYTE 0 =====
+#include "marvel_product_stage_selection_store.h"
+#include <limits.h>
+static bool fail(MarvelProductStageSelectionStore*o){if(o)o->failed=true;return false;}
+static bool live(const MarvelProductStageSelectionStore*o)
+{
+ return o&&o->prepared&&!o->failed&&o->source&&o->source->owns_actual_source_store&&o->globals&&o->globals->constructed&&!o->globals->failed&&
+   o->globals->data&&o->singletons&&o->globals->source_singletons==o->singletons&&o->singletons->globals==o->globals&&
+   marvel_product_source_game_info_owns(o->singletons,o->singletons->game_info)&&o->runtime&&o->globals->stage_data_runtime==o->runtime&&
+   o->runtime->globals==o->globals&&o->contexts&&o->flow&&o->flow->contexts==o->contexts&&
+   o->flow->players==&o->globals->data->players&&o->flow->stages==&o->globals->data->stage_catalog;
+}
+static bool current(const MarvelProductStageSelectionStore*o,MarvelProductStageStoreKind kind,uint64_t*id)
+{
+ if(!live(o)||!id||kind>=MARVEL_STAGE_STORE_COUNT||!o->contexts->live||o->contexts->failed||
+    o->contexts->story!=o->globals->data->story||!o->contexts->story||o->contexts->story->phase!=MARVEL_NY_STORY_READY||
+    !o->contexts->ops||!o->contexts->ops->read_active)return false;
+ MarvelNYNativeCurrentContext c={0};
+ if(!o->contexts->ops->read_active(o->contexts->ops->ctx,&c)||!c.actual_context||
+   c.actual_context!=o->contexts->current.actual_context||c.kind!=o->contexts->current.kind)return false;
+ if(kind==MARVEL_STAGE_STORE_CHARACTER_RESET){
+    if(c.kind!=MARVEL_NY_NATIVE_CHARACTER_SELECT||
+       !marvel_ny_native_context_loader_current(o->contexts,c.kind,o->contexts->entered_ticket,c.actual_context))return false;
+ }else if(o->contexts->loader_worker||o->contexts->pending||
+    c.kind!=(
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+    kind==MARVEL_STAGE_STORE_PROLOGUE_SWITCH?MARVEL_NY_NATIVE_MAIN_MENU:
+#endif
+    kind==MARVEL_STAGE_STORE_MAIN_NO_PROLOGUE?MARVEL_NY_NATIVE_MAIN_MENU:MARVEL_NY_NATIVE_MISSION_SELECT))return false;
+ *id=c.actual_context;return true;
+}
+static bool scope(const MarvelProductStageSelectionStore*o)
+{
+ uint64_t id=0;return o&&o->phase&&o->visit&&current(o,(MarvelProductStageStoreKind)o->kind,&id)&&id==o->context&&
+   o->source->owns_actual_source_store(o->source->ctx,(MarvelProductStageStoreKind)o->kind,o->target,o->visit);
+}
+bool marvel_product_stage_selection_store_prepare(MarvelProductStageSelectionStore*o,const MarvelProductStageSelectionStoreOps*h,MarvelProductGlobalServices*g,MarvelProductSourceSingletons*s,MarvelProductStageDataRuntime*r,MarvelNYNativeContextOwner*c,MarvelFrontendFlow*f)
+{
+ if(!o||o->prepared||o->failed||!h||!h->ctx||!h->owns_actual_source_store||!g||!s||!r||!c||!f||
+   g->source_singletons!=s||s->globals!=g||!g->data||g->data->current_stage||g->stage_data_runtime!=r||
+   !marvel_product_stage_data_runtime_owns_loaded(r)||!marvel_stage01_product_global_ready(g->data)||
+   f->contexts!=c||f->players!=&g->data->players||f->stages!=&g->data->stage_catalog)return false;
+ *o=(MarvelProductStageSelectionStore){.source=h,.globals=g,.singletons=s,.runtime=r,.contexts=c,.flow=f,.prepared=true};
+ return live(o)||fail(o);
+}
+bool marvel_product_stage_selection_store_owns_gameinfo_getter(const MarvelProductStageSelectionStore*o)
+{return scope(o)&&o->phase==1&&o->globals->data->current_stage==o->previous;}
+static bool owns_previous(void*u,const MarvelStageDataObject*d,uint64_t v)
+{
+ MarvelProductStageSelectionStore*o=u;
+ return scope(o)&&o->phase==2&&!o->previous_done&&d&&d==o->previous&&v==o->visit&&
+    o->globals->data->current_stage==d&&
+    (!o->runtime->phase||(o->runtime->phase==3&&o->runtime->current==d&&o->runtime->current_visit==v));
+}
+bool marvel_product_stage_selection_store_owns_write(const MarvelProductStageSelectionStore*o,const MarvelStageDataObject*d)
+{
+ if(!scope(o)||o->phase!=3||d!=o->target||o->globals->data->current_stage!=o->previous||!o->previous_done)return false;
+ if(!o->previous)return true;
+ const MarvelProductStageDataRuntimeRow*r=marvel_product_stage_data_runtime_find(o->runtime,o->previous);
+ return r&&o->previous_uninits<UINT_MAX&&r->uninit_visits==o->previous_uninits+1;
+}
+bool marvel_product_stage_selection_store_write(MarvelProductStageSelectionStore*o,MarvelProductStageStoreKind kind,const MarvelStageDataObject*d,uint64_t v)
+{
+ uint64_t id=0;
+ if(!live(o)||o->phase||kind>=MARVEL_STAGE_STORE_COUNT||!v||!current(o,kind,&id)||
+   (o->last_context[kind]==id&&v<=o->last_visit[kind])||
+   (kind==MARVEL_STAGE_STORE_MAIN_NO_PROLOGUE?d!=NULL:d==NULL)||
+   (d&&!marvel_product_stage_data_runtime_find(o->runtime,d))||
+   !marvel_product_stage_data_runtime_owns_loaded(o->runtime)||
+   !o->source->owns_actual_source_store(o->source->ctx,kind,d,v))return false;
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ if(kind==MARVEL_STAGE_STORE_PROLOGUE_SWITCH){
+   const MarvelProductStageDataRuntimeRow*r=marvel_product_stage_data_runtime_find(o->runtime,d);
+   if(!r||!r->is_prologue||!marvel_cooked_string_equals(d->occurrence.row.name,"Prologue"))return false;
+ }
+#endif
+ const MarvelStageDataObject*previous=o->globals->data->current_stage;
+ const MarvelProductStageDataRuntimeRow*row=previous?marvel_product_stage_data_runtime_find(o->runtime,previous):NULL;
+ if(previous&&(!row||row->uninit_visits==UINT_MAX))return false;
+ /* Actual selected Character Reset re-stores genuine current selected
+    StageData, including virtual prior.Uninit even when same pointer. */
+ if(kind==MARVEL_STAGE_STORE_CHARACTER_RESET&&previous!=d)return false;
+ o->kind=kind;o->context=id;o->visit=v;o->previous=previous;o->target=d;o->previous_done=false;
+ o->previous_uninits=row?row->uninit_visits:0;o->phase=1;
+ uint64_t actual=0;bool ok=marvel_product_source_game_info_get(o->singletons,&actual)&&actual==o->singletons->game_info&&scope(o);
+ if(ok){o->phase=2;ok=!previous||marvel_product_stage_data_runtime_uninit_for_store(o->runtime,previous,v,o,owns_previous);}
+ if(ok){o->previous_done=true;o->phase=3;
+    ok=d?marvel_stage01_product_global_set_current_stage(o->globals->data,d):marvel_stage01_product_global_clear_current_stage(o->globals->data);}
+ if(ok)ok=o->globals->data->current_stage==d&&scope(o)&&marvel_product_stage_data_runtime_owns_loaded(o->runtime);
+ o->phase=0;o->context=0;o->visit=0;o->previous=NULL;o->target=NULL;o->previous_done=false;
+ if(!ok||o->stores==UINT_MAX)return fail(o);
+ ++o->stores;o->last_context[kind]=id;o->last_visit[kind]=v;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_stage_selection_store.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_STAGE_SELECTION_STORE_H
+#define MARVEL_PRODUCT_STAGE_SELECTION_STORE_H
+#include "marvel_product_stage_data_runtime.h"
+#include "marvel_product_source_singletons.h"
+#include "marvel_stage01_source_frontend_flow.h"
+/* Actual original GameInfo.CurrentStageData setter, local Story route.
+ * Separate exact source occurrences, never a guessed stage/hero choice.
+ * Main #1856 No-prologue clear; Mission #1891 Launch current item; actual
+ * CharacterSelect.Reset #1638 same selected StageData after modifiers.
+ */
+typedef enum MarvelProductStageStoreKind {
+ MARVEL_STAGE_STORE_MAIN_NO_PROLOGUE,
+ MARVEL_STAGE_STORE_MISSION_LAUNCH,
+ MARVEL_STAGE_STORE_CHARACTER_RESET,
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ MARVEL_STAGE_STORE_PROLOGUE_SWITCH,
+ #endif
+ MARVEL_STAGE_STORE_COUNT
+} MarvelProductStageStoreKind;
+typedef struct MarvelProductStageSelectionStoreOps {
+ void*ctx;
+ /* Independent real source subtype accepted occurrence: actual Popup
+    choice, MissionLaunch store scope, or current source Character Reset
+    after UpdateModifiers. May not infer from matching stage string. */
+ bool(*owns_actual_source_store)(void*,MarvelProductStageStoreKind,const MarvelStageDataObject*,uint64_t);
+} MarvelProductStageSelectionStoreOps;
+typedef struct MarvelProductStageSelectionStore {
+ const MarvelProductStageSelectionStoreOps*source;
+ MarvelProductGlobalServices*globals;
+ MarvelProductSourceSingletons*singletons;
+ MarvelProductStageDataRuntime*runtime;
+ MarvelNYNativeContextOwner*contexts;
+ MarvelFrontendFlow*flow;
+ const MarvelStageDataObject*previous,*target;
+ uint64_t context,visit,last_context[MARVEL_STAGE_STORE_COUNT],last_visit[MARVEL_STAGE_STORE_COUNT];
+ unsigned kind,phase,previous_uninits,stores;
+ bool prepared,failed,previous_done;
+} MarvelProductStageSelectionStore;
+/* Allocate no source object, select no source stage. Same actual root. */
+bool marvel_product_stage_selection_store_prepare(MarvelProductStageSelectionStore*,const MarvelProductStageSelectionStoreOps*,MarvelProductGlobalServices*,MarvelProductSourceSingletons*,MarvelProductStageDataRuntime*,MarvelNYNativeContextOwner*,MarvelFrontendFlow*);
+/* Only actual source caller at exact original setter occurrence. */
+bool marvel_product_stage_selection_store_write(MarvelProductStageSelectionStore*,MarvelProductStageStoreKind,const MarvelStageDataObject*,uint64_t);
+/* Actual root dispatch source GameInfo getter & GlobalData store guards. */
+bool marvel_product_stage_selection_store_owns_gameinfo_getter(const MarvelProductStageSelectionStore*);
+bool marvel_product_stage_selection_store_owns_write(const MarvelProductStageSelectionStore*,const MarvelStageDataObject*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_prologue_diagnostic_camblock_source.h BYTE 0 =====
+#ifndef MARVEL_PROLOGUE_DIAGNOSTIC_CAMBLOCK_SOURCE_H
+#define MARVEL_PROLOGUE_DIAGNOSTIC_CAMBLOCK_SOURCE_H
+#include "cooked_stage01_catalog.h"
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+#include <string.h>
+/* Five separately qualified actual authored rows, not a generic class
+   fallback. Original #1187 and nested #1223/#1895, no Init/Group lookup. */
+typedef struct MarvelPrologueDiagnosticBlockProfile {
+ size_t ordinal,wave_count,property_count;
+ const char*name,*properties;
+ float x;bool never_unlock;int trigger_point;
+ float delays[9];const char*groups[9];int thresholds[9];
+} MarvelPrologueDiagnosticBlockProfile;
+static inline const MarvelPrologueDiagnosticBlockProfile*marvel_prologue_diagnostic_camblock_profile(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
+ static const MarvelPrologueDiagnosticBlockProfile profiles[]={
+  {5,2,4,"CameraBlockTrigger","Position,Name,InstanceProperties,NeverUnlockCamera",2280.f,true,0,
+   {1.f,0.f},{"#CameraBlockTrigger_Wave_0","#CameraBlockTrigger_Wave_1"}},
+  {6,6,3,"CameraBlockTrigger_001","Position,Name,InstanceProperties",320.f,false,0,
+   {1.f,1.5f,0.f,1.5f,3.f,0.f},{"#CameraBlockTrigger_001_Wave_6","#CameraBlockTrigger_001_Wave_3",
+    "#CameraBlockTrigger_001_Wave_0","#CameraBlockTrigger_001_Wave_5","#CameraBlockTrigger_001_Wave_1","#CameraBlockTrigger_001_Wave_4"}},
+  {7,4,4,"CameraBlockTrigger_002","Position,Name,InstanceProperties,TriggerPoint",944.f,false,1,
+   {2.5f,0.f,0.f,1.5f},{"#CameraBlockTrigger_002_Wave_0","#CameraBlockTrigger_002_Wave_1",
+    "#CameraBlockTrigger_002_Wave_3","#CameraBlockTrigger_002_Wave_2"},{0,1,0,0}},
+  {8,9,3,"CameraBlockTrigger_003","Position,Name,InstanceProperties",1272.f,false,0,
+   {1.f,.4f,.4f,.4f,.4f,.4f,.4f,0.f,2.5f},{"#CameraBlockTrigger_003_Wave_7","#CameraBlockTrigger_003_Wave_0",
+    "#CameraBlockTrigger_003_Wave_1","#CameraBlockTrigger_003_Wave_2","#CameraBlockTrigger_003_Wave_3",
+    "#CameraBlockTrigger_003_Wave_4","#CameraBlockTrigger_003_Wave_5","#CameraBlockTrigger_003_Wave_6","#CameraBlockTrigger_003_Wave_9"}},
+  {9,3,3,"CameraBlockTrigger_005","Position,Name,InstanceProperties",1928.f,false,0,
+   {1.5f,3.f,0.f},{"#CameraBlockTrigger_005_Wave_1","#CameraBlockTrigger_005_Wave_0","#CameraBlockTrigger_005_Wave_2"}}
+ };
+ if(!c||!c->objects||c->object_count!=67||(a!=c->objects+5&&a!=c->objects+6&&a!=c->objects+7&&a!=c->objects+8&&a!=c->objects+9)||a->is_texture||a->type!=MARVEL_COOKED_STAGE_CAMERA_BLOCK)return NULL;
+ /* Actual authored Guid bytes from the original typed source;
+    qualification only, never a native allocation or incarnation ID. */
+ static const uint8_t authored_guid[5][16]={
+  {0xe5,0x97,0x69,0xf3,0x3f,0x5e,0x4d,0x69,0xb5,0x33,0x77,0xbb,0xa8,0xe1,0x8e,0x75},
+  {0xa3,0xf3,0x3c,0x09,0x3b,0xf2,0x4d,0x6b,0xbd,0x3d,0x26,0xd8,0x0f,0x3f,0xd6,0xa7},
+  {0xda,0x1c,0x33,0x73,0x22,0x6e,0x4c,0x33,0x85,0x92,0x41,0xc6,0xe4,0x6d,0xca,0x04},
+  {0x62,0x49,0xdc,0xe1,0xc9,0x2c,0x43,0x79,0x9f,0xd3,0x8a,0x2c,0xe5,0x01,0x9c,0x7a},
+  {0x47,0x77,0x48,0xd5,0x5f,0xda,0x4d,0xa8,0x82,0x86,0xb8,0x4b,0x3b,0x59,0x01,0x8d},
+ };
+ const size_t index=(size_t)(a-c->objects-5);
+ const MarvelPrologueDiagnosticBlockProfile*p=profiles+index;
+ if(memcmp(a->common.id.identity,authored_guid[index],16))return NULL;
+ if(!marvel_cooked_string_equals(a->common.reader_name,"ParisSerializer.CameraBlockTriggerReadWriter")||
+    !marvel_cooked_string_equals(a->common.name,p->name)||a->common.render_priority.size||
+    !marvel_cooked_string_equals(a->common.instance_properties,p->properties)||
+    a->common.x!=p->x||a->common.y!=8.f||a->common.z||!a->common.starts_active||
+    a->field_count!=15+5*p->wave_count||!c->fields||a->first_field>c->field_count||a->field_count>c->field_count-a->first_field)return NULL;
+ static const char*const names[]={"CameoToFreeHandle","DelayStart","EndOfBlockActivation","HasSurvivalBoss","InstanceZone","IsManagedManually","MaxFlightDelay","MaxInFlight","MinFlightDelay","NeverUnlockCamera","TriggerPoint","WanderScreenOffsetPositionBottom","WanderScreenOffsetPositionMiddle","WanderScreenOffsetPositionTop","Waves","AvailableDifficulty","DelayToNextWave","EnemyThresholdToNextWave","Group","StartActive"};
+ static const MarvelCookedRoleValueKind kinds[]={MARVEL_ROLE_GUID,MARVEL_ROLE_F32,MARVEL_ROLE_LIST_COUNT,MARVEL_ROLE_BOOL,MARVEL_ROLE_I32,MARVEL_ROLE_BOOL,MARVEL_ROLE_F32,MARVEL_ROLE_I32,MARVEL_ROLE_F32,MARVEL_ROLE_BOOL,MARVEL_ROLE_I32,MARVEL_ROLE_F32,MARVEL_ROLE_F32,MARVEL_ROLE_F32,MARVEL_ROLE_LIST_COUNT,MARVEL_ROLE_I32,MARVEL_ROLE_F32,MARVEL_ROLE_I32,MARVEL_ROLE_STRING,MARVEL_ROLE_BOOL};
+ const MarvelCookedRoleField*f=c->fields+a->first_field;
+ for(size_t i=0;i<a->field_count;++i){
+  size_t j=i<15?i:15+(i-15)%5,k=i<15?0:(i-15)/5;
+  if(!f[i].owner||!f[i].name||strcmp(f[i].owner,i<15?"CameraBlockTrigger":"WaveInfo")||strcmp(f[i].name,names[j])||f[i].kind!=kinds[j]||
+    f[i].depth!=(i<15?0:1)||f[i].width!=(j==4?4:((j==2||j==14)?0:1))||
+    (i>=15&&(!f[i].list[0]||strcmp(f[i].list[0],"Waves")||f[i].index[0]!=k)))return NULL;
+  switch(kinds[j]){
+   case MARVEL_ROLE_GUID: for(unsigned n=0;n<16;++n)if(f[i].value.guid[0].identity[n])return NULL;break;
+   case MARVEL_ROLE_F32: if(f[i].value.floatv[0]!=(j==16?p->delays[k]:0.f))return NULL;break;
+   case MARVEL_ROLE_LIST_COUNT: if(f[i].value.count!=(j==14?p->wave_count:0u))return NULL;break;
+   case MARVEL_ROLE_BOOL: if(f[i].value.flag!=(j==9&&p->never_unlock))return NULL;break;
+   case MARVEL_ROLE_I32: for(unsigned n=0;n<f[i].width;++n)if(f[i].value.intv[n]!=(j==15?7:j==10?p->trigger_point:j==17?p->thresholds[k]:0))return NULL;break;
+   case MARVEL_ROLE_STRING: if(!marvel_cooked_string_equals(f[i].wire_type,"ParisSerializer.GroupIDReadWriter")||
+       !marvel_cooked_string_equals(f[i].value.text[0],p->groups[k]))return NULL;break;
+   default:return NULL;
+  }
+ }
+ return p;
+}
+/* Earlier explicit row predicates remain exact. */
+static inline bool marvel_prologue_diagnostic_camblock_row(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
+ const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(c,a);return p&&p->ordinal==5;
+}
+static inline bool marvel_prologue_diagnostic_camblock_row6(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
+ const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(c,a);return p&&p->ordinal==6;
+}
+static inline bool marvel_prologue_diagnostic_camblock_row7(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
+ const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(c,a);return p&&p->ordinal==7;
+}
+static inline bool marvel_prologue_diagnostic_camblock_row8(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
+ const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(c,a);return p&&p->ordinal==8;
+}
+static inline bool marvel_prologue_diagnostic_camblock_row9(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
+ const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(c,a);return p&&p->ordinal==9;
+}
+#endif
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_prologue_diagnostic_reader.c BYTE 0 =====
+#include "marvel_prologue_diagnostic_reader.h"
+#include "marvel_prologue_diagnostic_spawnpoint_source.h"
+#include "marvel_prologue_diagnostic_camblock_source.h"
+#include "marvel_product_source_singletons.h"
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+static bool fail(MarvelPrologueDiagnosticReader*r){if(r&&!r->failed){if(!r->failure)r->failure=MDR_SOURCE_OCCURRENCE;r->failed=true;r->ops->fault(r->ops->ctx,r);}return false;}
+static bool live(const MarvelPrologueDiagnosticReader*r){
+ return r&&r->prepared&&!r->failed&&r->ops&&r->scene&&r->scene->diagnostic&&r->scene->diagnostic_prefix_read&&r->content==r->scene->diagnostic_content&&r->catalog&&
+   marvel_prologue_scene_content_owns_read(r->content,r->scene,r->catalog->accepted_scene)&&r->ops->owns_reader(r->ops->ctx,r);
+}
+static bool exact_row(const MarvelPrologueDiagnosticReader*r,const MarvelStage01TypedActor*a,size_t*index){
+ if(!r||!a)return false;
+ size_t i=0;for(;i<2;i++)if(a==r->catalog->objects+i)break;if(i==2)return false;
+ const char*name=i?"Main00":"Main01",*key=i?"BG\\Prologue\\Main00":"BG\\Prologue\\Main01",*pri=i?"BG/Main Ground":"BG/Pit Ground";
+ if(!a->is_texture||!a->common.starts_active||!marvel_cooked_string_equals(a->common.name,name)||!marvel_cooked_string_equals(a->common.render_priority,pri)||
+    !marvel_cooked_string_equals(a->texture.texture_asset_path,key)||!marvel_cooked_string_equals(a->common.instance_properties,"Position,Name,RenderPriority,TexturePath,InstanceProperties"))return false;
+ if(index)*index=i;return true;
+}
+static MarvelDiagnosticTextureSource*entry(MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalTexture*t,size_t*out){
+ size_t i;if(!live(r)||!t||!exact_row(r,t->typed,&i)||t->layer!=&r->layer||r->textures[i].texture!=t||r->textures[i].data!=t->data)return NULL;
+ if(out)*out=i;return r->textures+i;
+}
+static bool same_guid(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
+static bool new_component(MarvelPrologueDiagnosticReader*r,MarvelDiagnosticTextureSource*s,MarvelDiagnosticTextureSourceAllocation k,const void*p,uint64_t*out){
+ return p&&out&&!*out&&r->ops->retain_source_component(r->ops->ctx,r,s,k,p,out)&&*out&&r->ops->owns_source_component(r->ops->ctx,r,s,k,p,*out);
+}
+static bool owns_source(void*u,const MarvelProloguePhysicalTexture*t,MarvelPrologueTextureVisit v){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;MarvelDiagnosticTextureSource*s=entry(r,t,&i);
+ if(!s||(v!=MARVEL_PROLOGUE_TEXTURE_CTOR&&v!=MARVEL_PROLOGUE_TEXTURE_APPEND)||r->layer.phase!=MARVEL_PROLOGUE_LAYER_EMIT||r->layer.constructing_row!=t->typed||r->layer.emitted!=i||
+    !r->ops->owns_gameobjectdata(r->ops->ctx,r,s->data))return false;
+ return !s->actor_registered||r->ops->owns_native_texture_actor(r->ops->ctx,r,t,s->data->incarnation);
+}
+static bool construct_base(void*u,MarvelProloguePhysicalTexture*t){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticTextureSource*s=entry(r,t,NULL);
+ if(!s||s->base_constructed||s->actor_registered||t->native.obj.disposed||!r->ops->retain_native_texture_actor(r->ops->ctx,r,t,s->data->incarnation)||
+    !r->ops->owns_native_texture_actor(r->ops->ctx,r,t,s->data->incarnation))return false;
+ s->actor_registered=true;
+ /* #9330 actual GameObject2d ctor: HitsProcessed collection before
+    Guid.NewGuid, first DateTime.Now then source RenderPriority and
+    override RenderPriority allocations, ParisObject base #9685. */
+ static const uint8_t empty[]="";
+ s->texture_path=(MarvelCookedBytes){empty,0};memset(s->texture_color,255,4);memset(s->triggered_color,255,4);
+ if(!new_component(r,s,MDTS_HITS,&s->hits,&s->hits.identity)||
+    !r->ops->owns_guid_owner(r->ops->ctx,r,r->guid)||!marvel_source_new_guid(r->guid,&s->ctor_guid))return false;
+ s->id=s->ctor_guid;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->ctor_disposed_time)||
+    !new_component(r,s,MDTS_PRIORITY_CTOR,&s->ctor_priority,&s->ctor_priority.identity)||
+    !new_component(r,s,MDTS_OVERRIDE_PRIORITY,&s->override_priority,&s->override_priority.identity))return false;
+ s->saved_scope=3;s->source_focus=true;
+ if(!new_component(r,s,MDTS_PROPERTIES_CTOR,&s->ctor_properties,&s->ctor_properties.identity)||
+    !new_component(r,s,MDTS_CHILDREN,&s->children,&s->children.identity))return false;
+ s->dirty=false;s->force_network_sync=true;s->send_reliable=false;
+ /* #9358 actual Disposed=true, UnlinkAllMessages, Scene=null,
+    Creator=null, DateTime.Now. Source _active remains true. */
+ t->native.obj.disposed=true;
+ if(!r->ops->unlink_original(r->ops->ctx,r,t,s->data->incarnation))return false;
+ ++s->ctor_unlinks;s->source_scene=NULL;s->creator=NULL;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->set_disposed_time))return false;
+ static const uint8_t background[]="Background";
+ s->ctor_priority.id=(MarvelCookedBytes){background,sizeof background-1}; /* #17671 after base */
+ s->base_constructed=true;return true;
+}
+static bool properties_count(MarvelDiagnosticSourceCollection*p,MarvelCookedBytes x,size_t expected){
+ size_t start=0;for(size_t i=0;i<=x.size;i++)if(i==x.size||x.data[i]==','){
+  if(p->count>=expected||expected>5||i==start)return false;
+  p->values[p->count++]=(MarvelCookedBytes){x.data+start,i-start};start=i+1;
+ }return p->count==expected;
+}
+static bool properties(MarvelDiagnosticSourceCollection*p,MarvelCookedBytes x){return properties_count(p,x,5);}
+static bool read_base(void*u,MarvelProloguePhysicalTexture*t){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticTextureSource*s=entry(r,t,NULL);
+ if(!s||!s->base_constructed||s->base_read||!t->native.obj.disposed||s->source_scene||
+    !r->ops->read_original_object_base(r->ops->ctx,r,t,t->typed)||
+    !new_component(r,s,MDTS_PROPERTIES_READ,&s->read_properties,&s->read_properties.identity)||!properties(&s->read_properties,t->typed->common.instance_properties))return false;
+ /* #2285 InstanceProperties Split(',')/set; #1961 flat children
+    count0 from strict accepted source, Id setter unregister(true)
+    with Scene=null then authored Id, Name, Position (dirty/initial),
+    actual RenderPriority source object Read, StartActive setter only. */
+ s->id=(MarvelCookedGuid){0};s->id=t->typed->common.id;
+ t->native.obj.name=t->name;
+ Vec3 p={t->typed->common.x,t->typed->common.y,t->typed->common.z};
+ if(p.x||p.y||p.z){t->native.obj.pos=p;t->native.obj.initialPos=p;s->dirty=true;}
+ if(!new_component(r,s,MDTS_PRIORITY_READ,&s->read_priority,&s->read_priority.identity)||
+    !r->ops->read_original_priority(r->ops->ctx,r,t,&s->read_priority,t->typed->common.render_priority))return false;
+ s->read_priority.id=t->typed->common.render_priority;t->native.obj.startActive=t->typed->common.starts_active;
+ s->base_read=true;return true;
+}
+static bool texture_load(void*u,MarvelProloguePhysicalTexture*t,MarvelCookedBytes key,MarvelPrologueTextureLease*out){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;MarvelDiagnosticTextureSource*s=entry(r,t,&i);
+ if(!s||!s->base_read||s->path_loaded||!out||key.data!=t->typed->texture.texture_asset_path.data||key.size!=t->typed->texture.texture_asset_path.size)return false;
+ /* Exact #1775 field setter order; source #17689 etc are literal
+    backing stores. Actual TexturePath setter #17677 stores path
+    BEFORE ShouldLoadFile and nested original source ContentManager. */
+ const MarvelCookedTextureActor*x=&t->typed->texture;
+ s->crop_pos[0]=x->crop_x;s->crop_pos[1]=x->crop_y;s->crop_size[0]=x->crop_w;s->crop_size[1]=x->crop_h;
+ s->horizontal_flip=x->hflip;s->origin[0]=x->origin_x;s->origin[1]=x->origin_y;s->parallax[0]=x->parallax_x;s->parallax[1]=x->parallax_y;s->rotation=x->rotation;
+ memcpy(s->texture_color,x->rgba,4);s->texture_path=key;
+ if(!r->ops->load_original_texture(r->ops->ctx,r,t,key,out)||!out->source_texture||!out->native_texture||!out->lease||!out->source_generation||
+    out->width!=(i?407u:2565u)||out->height!=288u||!r->ops->owns_original_texture(r->ops->ctx,r,t,out)){
+  r->failure=MDR_TEXTURE_RESOURCE;r->blocked_ordinal=i;r->blocked_type=t->typed->type;return false;
+ }
+ s->path_loaded=true;
+ /* Remaining source setters only AFTER TexturePath succeeded. */
+ s->translucent=x->translucent;memcpy(s->triggered_color,x->triggered_rgba,4);s->vertical_flip=x->vflip;return true;
+}
+static bool texture_owns(void*u,const MarvelProloguePhysicalTexture*t,const MarvelPrologueTextureLease*l){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticTextureSource*s=entry(r,t,NULL);
+ return s&&s->path_loaded&&l&&r->ops->owns_native_texture_actor(r->ops->ctx,r,t,s->data->incarnation)&&r->ops->owns_original_texture(r->ops->ctx,r,t,l);
+}
+/* Original source row2 BeatEmUpCamera. Only distinct diagnostic R57
+ * concrete #839 reader, with actual same first two source predecessors. */
+static bool exact_camera_row(const MarvelPrologueDiagnosticReader*r,const MarvelStage01TypedActor*a){
+ if(!r||!r->catalog||a!=r->catalog->objects+2||a->type!=MARVEL_COOKED_STAGE_BEATEMUP_CAMERA||
+ !marvel_cooked_string_equals(a->common.reader_name,"ParisSerializer.BeatEmUpCameraReadWriter")||
+ !marvel_cooked_string_equals(a->common.name,"BeatEmUpCamera")||a->common.render_priority.size||
+ !marvel_cooked_string_equals(a->common.instance_properties,"Name,InstanceProperties")||
+ a->common.x||a->common.y||a->common.z||!a->common.starts_active)return false;
+ const MarvelCookedRoleField*f=marvel_stage01_typed_scalar(r->catalog,a,"BeatEmUpCamera","PermitCameraBoundCollisions"),
+ *b=marvel_stage01_typed_scalar(r->catalog,a,"BeatEmUpCamera","ScreenYNavigatableEstateFromBottom");
+ return f&&f->kind==MARVEL_ROLE_BOOL&&f->value.flag&&b&&b->kind==MARVEL_ROLE_F32&&b->width==1&&b->value.floatv[0]==.6f;
+}
+/* At each original layer emission the only possible native count is
+ * the exact prior prefix, or one current physical append before the
+ * original GameObjectData list Add. All earlier rows remain retained. */
+static bool diagnostic_native_prefix_count(const MarvelPrologueDiagnosticReader*r){
+ if(!r||!r->scene||!r->scene->scene)return false;
+ const size_t limit=r->camblock_005_enabled?10:(r->camblock_003_enabled?9:(r->camblock_002_enabled?8:(r->camblock_001_enabled?7:(r->block_root?6:(r->spawnpoint_enabled?5:4)))));
+ if(r->layer.emitted>limit)return false;
+ const Scene*s=r->scene->scene;size_t n=(size_t)s->objectCount;
+ return s->objectCount>=0&&s->levelCount==s->objectCount&&n<=limit&&
+ (n==r->layer.emitted||(r->layer.constructing_row==r->catalog->objects+r->layer.emitted&&n==r->layer.emitted+1));
+}
+static bool camera_retained(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamera*c){
+ if(!live(r)||!r->camera_root||!c||r->camera.camera!=c||r->camera.data!=c->data||c->layer!=&r->layer||
+ !exact_camera_row(r,c->typed)||r->texture_count!=2||!r->textures[0].texture||!r->textures[0].texture->appended||
+ !r->textures[1].texture||!r->textures[1].texture->appended||!r->textures[0].path_loaded||!r->textures[1].path_loaded||
+ r->wrappers[2]!=c->data||!r->ops->owns_gameobjectdata(r->ops->ctx,r,c->data))return false;
+ if(!diagnostic_native_prefix_count(r)||r->scene->scene->camera||r->scene->scene->map||r->scene->collections[MPS_GAME_CAMERAS].count||
+    (c->appended?(r->scene->scene->objectCount<3||r->scene->scene->levelCount<3||c->native.obj.index!=2||
+      r->scene->scene->objects[2]!=&c->native.obj||r->scene->scene->level[2]!=&c->native.obj):
+     (r->scene->scene->objectCount!=2||r->scene->scene->levelCount!=2))||
+    (r->camera.actor_registered&&!r->camera_root->owns_native_camera(r->camera_root->ctx,r,c,c->data->incarnation)))return false;
+ for(unsigned j=0;j<2;++j){
+  const MarvelDiagnosticTextureSource*t=r->textures+j;
+  if(!r->ops->owns_native_texture_actor(r->ops->ctx,r,t->texture,t->data->incarnation)||
+     !r->ops->owns_original_texture(r->ops->ctx,r,t->texture,&t->texture->lease)||
+     t->texture->native.obj.index!=(int)j||r->scene->scene->objects[j]!=&t->texture->native.obj)return false;
+ }
+ for(unsigned j=1;j<sizeof r->camera.components/sizeof r->camera.components[0];++j)
+  if(r->camera.components[j]&&(!r->camera.component_ptr[j]||
+     !r->camera_root->owns_component(r->camera_root->ctx,r,&r->camera,j,r->camera.component_ptr[j],r->camera.components[j])))return false;
+ return true;
+}
+static bool camera_source(void*u,const MarvelProloguePhysicalCamera*c,MarvelPrologueCameraVisit v,unsigned round){
+ MarvelPrologueDiagnosticReader*r=u;
+ return camera_retained(r,c)&&!round&&!c->initialized&&!r->scene->scene->camera&&
+ r->scene->scene->objectCount==2&&r->scene->scene->levelCount==2&&
+ r->layer.phase==MARVEL_PROLOGUE_LAYER_EMIT&&r->layer.constructing_row==c->typed&&r->layer.emitted==2&&
+ (v==MARVEL_PROLOGUE_CAMERA_CTOR||v==MARVEL_PROLOGUE_CAMERA_APPEND);
+}
+static bool camera_component(MarvelPrologueDiagnosticReader*r,unsigned k,const void*p,uint64_t*out){
+ MarvelDiagnosticCameraSource*s=&r->camera;const MarvelDiagnosticCameraRootOps*o=r->camera_root;
+ if(!p||!out||!k||k>MDTS_PRIORITY_READ+MPCC_FADER||s->components[k]||
+ !o->retain_component(o->ctx,r,s,k,p,&s->components[k])||!s->components[k]||
+ !o->owns_component(o->ctx,r,s,k,p,s->components[k]))return false;
+ for(unsigned j=1;j<sizeof s->components/sizeof s->components[0];++j)
+  if(j!=k&&(s->components[j]==s->components[k]||s->component_ptr[j]==p))return false;
+ s->component_ptr[k]=p;*out=s->components[k];return true;
+}
+static bool camera_part(void*u,MarvelProloguePhysicalCamera*c,MarvelPrologueCameraCtorPart k,const void*p){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;const MarvelDiagnosticCameraRootOps*o=r->camera_root;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||k!=s->ctor_parts+1||k>MPCC_FADER)return false;
+ if(k==MPCC_DEBUG){
+  if(s->actor_registered||c->native.obj.disposed||!o->retain_native_camera(o->ctx,r,c,c->data->incarnation)||
+     !o->owns_native_camera(o->ctx,r,c,c->data->incarnation))return false;
+  s->actor_registered=true;
+ }
+ if(k==MPCC_FADER&&(!s->base_constructed||s->editor_reads!=1))return false;
+ if(k!=MPCC_FADER){
+  const MarvelPrologueCameraList*l=p;
+  const void*expected[]={NULL,&c->debug,c->debug_weighted,c->group_positions,c->group_far,c->group_near,&c->targets};
+  if(!l||p!=expected[k]||l->count||l->capacity||l->items)return false;
+ }else if(p!=&c->fader||c->fader.state||c->fader.color[0]||c->fader.color[1]||c->fader.color[2]||c->fader.color[3]!=255)return false;
+ uint64_t identity;
+ if(!camera_component(r,MDTS_PRIORITY_READ+k,p,&identity))return false;
+ ++s->ctor_parts;return true;
+}
+static bool camera_base_ctor(void*u,MarvelProloguePhysicalCamera*c){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;const MarvelDiagnosticCameraRootOps*o=r->camera_root;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||!s->actor_registered||s->ctor_parts!=MPCC_TARGETS||s->base_constructed||c->native.obj.disposed)return false;
+ c->native.obj.active=true;c->native.obj.startActive=true;
+ if(!camera_component(r,MDTS_HITS,&s->hits,&s->hits.identity)||
+ !r->ops->owns_guid_owner(r->ops->ctx,r,r->guid)||!marvel_source_new_guid(r->guid,&s->ctor_guid))return false;
+ s->id=s->ctor_guid;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->ctor_disposed_time)||
+ !camera_component(r,MDTS_PRIORITY_CTOR,&s->ctor_priority,&s->ctor_priority.identity)||
+ !camera_component(r,MDTS_OVERRIDE_PRIORITY,&s->override_priority,&s->override_priority.identity))return false;
+ s->saved_scope=3;s->source_focus=true;
+ if(!camera_component(r,MDTS_PROPERTIES_CTOR,&s->ctor_properties,&s->ctor_properties.identity)||
+ !camera_component(r,MDTS_CHILDREN,&s->children,&s->children.identity))return false;
+ /* Base GameObject2d before actual virtual Disposed; original camera
+    does NOT write a Background priority like TextureGameObject. */
+ c->native.obj.name="";s->force_network_sync=true;
+ c->native.obj.disposed=true;
+ if(!o->unlink_original(o->ctx,r,c,c->data->incarnation))return false;
+ ++s->ctor_unlinks;s->source_scene=NULL;s->creator=NULL;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->set_disposed_time))return false;
+ s->base_constructed=true;return true;
+}
+static bool camera_editor(void*u,const MarvelProloguePhysicalCamera*c,bool*out){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||!s->base_constructed||s->editor_reads>=2||!out||
+ ((s->editor_reads==0&&s->ctor_parts!=MPCC_TARGETS)||(s->editor_reads==1&&s->ctor_parts!=MPCC_FADER)))return false;
+ MarvelDiagnosticCameraGetter k=s->editor_reads?MDC_EDITOR_FADE:MDC_EDITOR_ZOOM;
+ if(!r->camera_root->read_editor(r->camera_root->ctx,r,c,k,out)||*out)return false;
+ ++s->editor_reads;return true;
+}
+static bool camera_renderer_present(void*u,const MarvelProloguePhysicalCamera*c,bool*out){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||s->editor_reads!=2||s->renderer_reads||!out||
+ !r->camera_root->read_renderer(r->camera_root->ctx,r,c,MDC_RENDERER_TEST,out,NULL,NULL)||!*out)return false;
+ ++s->renderer_reads;return true;
+}
+static bool camera_render_size(void*u,const MarvelProloguePhysicalCamera*c,float*w,float*h){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;bool present;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||s->renderer_reads!=1||!w||!h||
+ !r->camera_root->read_renderer(r->camera_root->ctx,r,c,MDC_RENDERER_SIZE,&present,w,h)||!present)return false;
+ ++s->renderer_reads;return true;
+}
+static bool camera_resolution(void*u,const MarvelProloguePhysicalCamera*c,float*w,float*h){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||!s->base_constructed||s->base_read||s->renderer_reads!=2||
+ s->resolution_reads>=2||!w||!h||!r->camera_root->read_resolution(r->camera_root->ctx,r,c,s->resolution_reads?MDC_RESOLUTION_Y:MDC_RESOLUTION_X,w,h))return false;
+ ++s->resolution_reads;return true;
+}
+static bool camera_boundaries(void*u,const MarvelProloguePhysicalCamera*c,MarvelOriginalGameCameraBoundaries*out){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;const Scene*active=NULL;
+ int cheat;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||!out||s->resolution_reads!=2||s->boundary_reads||
+ c->native.blockCount||r->scene->playfield||r->scene->scene->map||!c->motion.force_reset||
+ !r->camera_root->read_cheat7(r->camera_root->ctx,r,c,MDC_CHEAT7,&cheat)||cheat!=0||
+ !r->camera_root->read_active(r->camera_root->ctx,r,c,MDC_ACTIVE_TEST,&active)||active!=r->scene->scene||
+ !r->camera_root->read_active(r->camera_root->ctx,r,c,MDC_ACTIVE_LOCK,&active)||active!=r->scene->scene)return false;
+ /* #4126 actual camera block null -> base Clamp #12943. Read actual
+    active scene EditorLockCamera. If true, actual third Active getter
+    and actual Playfield null branch: no Offset/terrain lookup. */
+ if(r->scene->editor_lock_camera&&
+ (!r->camera_root->read_active(r->camera_root->ctx,r,c,MDC_ACTIVE_PLAYFIELD,&active)||active!=r->scene->scene))return false;
+ *out=(MarvelOriginalGameCameraBoundaries){.editor_lock_camera=r->scene->editor_lock_camera};++s->boundary_reads;return true;
+}
+static bool camera_position(void*u,MarvelProloguePhysicalCamera*c,Vec3 p,bool dirty){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||!s->boundary_reads||s->base_read||
+ c->native.obj.pos.x||c->native.obj.pos.y||c->native.obj.pos.z||p.x||p.y||p.z||dirty)return false;
+ /* Original #9385 sees exact same zero Position; no Dirty or InitialPosition write. */
+ return true;
+}
+static bool camera_read_base(void*u,MarvelProloguePhysicalCamera*c){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticCameraSource*s=&r->camera;const MarvelDiagnosticCameraRootOps*o=r->camera_root;
+ if(!camera_source(u,c,MARVEL_PROLOGUE_CAMERA_CTOR,0)||!s->base_constructed||s->base_read||
+ s->ctor_parts!=MPCC_FADER||s->renderer_reads!=2||!c->native.obj.disposed||s->source_scene||
+ !o->read_object_base(o->ctx,r,c,c->typed)||
+ !camera_component(r,MDTS_PROPERTIES_READ,&s->read_properties,&s->read_properties.identity)||
+ !properties_count(&s->read_properties,c->typed->common.instance_properties,2))return false;
+ s->id=c->typed->common.id; /* #9345 actual old Scene null, no unregister */
+ c->native.obj.name=c->name;
+ if(!marvel_product_prologue_camera_set_position(c,(Vec3){0,0,0})||
+ !camera_component(r,MDTS_PRIORITY_READ,&s->read_priority,&s->read_priority.identity)||
+ !o->read_priority(o->ctx,r,c,&s->read_priority,c->typed->common.render_priority))return false;
+ s->read_priority.id=c->typed->common.render_priority;
+ c->native.obj.startActive=c->typed->common.starts_active;s->base_read=true;return true;
+}
+static void camera_fault(void*u,MarvelProloguePhysicalCamera*c){(void)c;(void)fail(u);}
+/* Original row3 WaypointContainer source class. Shared path sidecar
+ * layout reserved for later distinct row4 PlayerSpawnPoint admission. */
+static bool exact_path_row(const MarvelPrologueDiagnosticReader*r,const MarvelStage01TypedActor*a,size_t*index){
+ if(r&&r->spawnpoint_enabled&&marvel_prologue_diagnostic_spawnpoint_row(r->catalog,a)){if(index)*index=1;return true;}
+ if(!r||!r->catalog||a!=r->catalog->objects+3||a->type!=MARVEL_COOKED_STAGE_WAYPOINTS||
+ !marvel_cooked_string_equals(a->common.reader_name,"ParisSerializer.WaypointContainerReadWriter")||
+ !marvel_cooked_string_equals(a->common.name,"WaypointContainer")||a->common.render_priority.size||
+ !marvel_cooked_string_equals(a->common.instance_properties,"Position,Name,Waypoints,InstanceProperties")||
+ a->common.x||a->common.y!=208.f||a->common.z||!a->common.starts_active||a->field_count!=6)return false;
+ const MarvelCookedRoleField*f=marvel_stage01_typed_scalar(r->catalog,a,"WaypointContainer","AllowGoIndicator"),
+ *n=marvel_stage01_typed_scalar(r->catalog,a,"WaypointContainer","Waypoints");
+ if(!f||f->kind!=MARVEL_ROLE_BOOL||!f->value.flag||!n||n->kind!=MARVEL_ROLE_LIST_COUNT||n->value.count!=2)return false;
+ const MarvelCookedRoleField*b=r->catalog->fields+a->first_field;
+ for(size_t i=0;i<2;++i){
+  const MarvelCookedRoleField*xy=b+2+i*2,*t=xy+1;
+  if(xy->depth!=1||t->depth!=1||strcmp(xy->owner,"WaypointInfo")||strcmp(t->owner,"WaypointInfo")||
+   strcmp(xy->name,"Position")||strcmp(t->name,"Tolerance")||xy->kind!=MARVEL_ROLE_F32||t->kind!=MARVEL_ROLE_F32||xy->width!=2||t->width!=1||
+   !xy->list[0]||!t->list[0]||strcmp(xy->list[0],"Waypoints")||strcmp(t->list[0],"Waypoints")||xy->index[0]!=i||t->index[0]!=i||
+   xy->value.floatv[0]!=(i?2560.f:250.f)||xy->value.floatv[1]!=144.f||t->value.floatv[0])return false;
+ }
+ if(index)*index=0;return true;
+}
+static bool path_complete(const MarvelDiagnosticPathSource*s,const MarvelProloguePathActor*p,size_t k){
+ if(!s||!p||!s->base_read||!s->actor_registered||!s->base_constructed||s->ctor_unlinks!=1||
+    !p->native.disposed||p->native.initialized||s->source_scene||s->creator||!s->dirty||
+    !same_guid(s->id,p->typed->common.id)||p->player_index!=-1||
+    p->segments||p->segment_count||p->length)return false;
+ if(k==1)return p->native.kind==OBJ_MARVEL_PLAYER_SPAWN_POINT&&!p->allow_go&&!s->ctor_lists&&
+    !s->waypoint_reads&&!s->waypoint_adds&&!s->waypoint_objects[0]&&!s->waypoint_objects[1]&&
+    !p->points&&!p->count&&!p->source_segments.items&&!p->source_segments.count&&!p->source_segments.capacity&&
+    !p->source_waypoints.items&&!p->source_waypoints.count&&!p->source_waypoints.capacity&&
+    !s->components[MDP_SEGMENT_LIST]&&!s->components[MDP_WAYPOINT_LIST]&&!s->components[MDP_WAYPOINT0]&&!s->components[MDP_WAYPOINT1]&&
+    p->native.pos.x==56.f&&p->native.pos.y==216.f&&!p->native.pos.z&&
+    p->native.initialPos.x==56.f&&p->native.initialPos.y==216.f&&!p->native.initialPos.z&&
+    p->native.active&&p->native.startActive&&marvel_cooked_string_equals(s->read_priority.id,"Default");
+ if(k||p->native.kind!=OBJ_MARVEL_WAYPOINT_CONTAINER||s->ctor_lists!=MPPC_PATH_WAYPOINT_LIST||
+    s->waypoint_reads!=2||s->waypoint_adds!=2||!p->points||p->count!=2||
+    p->source_waypoints.count!=2||!p->source_waypoints.items)return false;
+ for(size_t j=0;j<2;++j){
+  const MarvelPrologueWaypointInfo*w=s->waypoint_objects[j];
+  if(!w||p->source_waypoints.items[j]!=w||w->x!=(j?2560.f:250.f)||w->y!=144.f||w->tolerance||
+     p->points[j].x!=w->x||p->points[j].y!=w->y||p->points[j].tolerance!=w->tolerance)return false;
+ }
+ return true;
+}
+static const MarvelDiagnosticPathSource*path_retained(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePathActor*p,size_t*out){
+ size_t k;
+ if(!live(r)||!r->path_root||!p||!exact_path_row(r,p->typed,&k)||p->layer!=&r->layer||
+ r->camera_count!=1||!r->camera.camera||!r->camera.camera->appended||!r->camera.base_read||
+ !camera_retained(r,r->camera.camera)||!r->camera.actor_registered)return NULL;
+ if(k==1&&(!r->paths[0].path||!r->paths[0].path->appended||
+    !path_retained(r,r->paths[0].path,NULL)||!path_complete(r->paths,r->paths[0].path,0)))return NULL;
+ const MarvelDiagnosticPathSource*s=r->paths+k;size_t ordinal=k+3;const Scene*native=r->scene->scene;
+ if(s->path!=p||s->data!=p->data||r->wrappers[ordinal]!=p->data||!r->ops->owns_gameobjectdata(r->ops->ctx,r,p->data)||
+ (p->appended?(native->objectCount<=(int)ordinal||native->levelCount<=(int)ordinal||p->native.index!=(int)ordinal||
+ native->objects[ordinal]!=&p->native||native->level[ordinal]!=&p->native):(native->objectCount!=(int)ordinal||native->levelCount!=(int)ordinal))||
+ (s->actor_registered&&!r->path_root->owns_native_path(r->path_root->ctx,r,p,p->data->incarnation)))return NULL;
+ for(unsigned j=1;j<sizeof s->components/sizeof s->components[0];++j)
+  if(s->components[j]&&(!s->component_ptr[j]||!r->path_root->owns_component(r->path_root->ctx,r,s,j,s->component_ptr[j],s->components[j])))return NULL;
+ if(out)*out=k;return s;
+}
+static bool path_source(void*u,const MarvelProloguePathActor*p,MarvelProloguePathVisit v){
+ MarvelPrologueDiagnosticReader*r=u;size_t k;return path_retained(r,p,&k)&&!p->native.initialized&&!p->appended&&
+ r->layer.phase==MARVEL_PROLOGUE_LAYER_EMIT&&r->layer.constructing_row==p->typed&&r->layer.emitted==k+3&&
+ (v==MARVEL_PROLOGUE_PATH_CTOR||v==MARVEL_PROLOGUE_PATH_APPEND);
+}
+static bool path_component(MarvelPrologueDiagnosticReader*r,MarvelDiagnosticPathSource*s,unsigned k,const void*p,uint64_t*out){
+ const MarvelDiagnosticPathRootOps*o=r->path_root;
+ if(!p||!out||!k||k>MDP_WAYPOINT1||s->components[k]||!o->retain_component(o->ctx,r,s,k,p,&s->components[k])||!s->components[k]||
+ !o->owns_component(o->ctx,r,s,k,p,s->components[k]))return false;
+ for(unsigned j=1;j<sizeof s->components/sizeof s->components[0];++j)
+  if(j!=k&&(s->components[j]==s->components[k]||s->component_ptr[j]==p))return false;
+ if(s==r->paths+1)for(unsigned j=1;j<sizeof s->components/sizeof s->components[0];++j)
+  if(r->paths[0].components[j]==s->components[k]||r->paths[0].component_ptr[j]==p)return false;
+ s->component_ptr[k]=p;*out=s->components[k];return true;
+}
+static bool path_ctor_list(void*u,MarvelProloguePathActor*p,MarvelProloguePathCtorPart k,const MarvelProloguePathSourceList*l){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;
+ if(!path_source(u,p,MARVEL_PROLOGUE_PATH_CTOR)||!exact_path_row(r,p->typed,&i)||!l||l->items||l->count||l->capacity)return false;
+ MarvelDiagnosticPathSource*s=r->paths+i;const MarvelDiagnosticPathRootOps*o=r->path_root;
+ if(p->typed->type!=MARVEL_COOKED_STAGE_WAYPOINTS||k!=s->ctor_lists+1||k>MPPC_PATH_WAYPOINT_LIST||
+ l!=(k==MPPC_PATH_SEGMENT_LIST?&p->source_segments:&p->source_waypoints))return false;
+ if(k==MPPC_PATH_SEGMENT_LIST){
+  if(s->actor_registered||p->native.active||p->native.disposed||p->native.name||
+     !o->retain_native_path(o->ctx,r,p,p->data->incarnation)||!o->owns_native_path(o->ctx,r,p,p->data->incarnation))return false;
+  s->actor_registered=true;
+ }
+ uint64_t id;if(!path_component(r,s,MDTS_PRIORITY_READ+k,l,&id))return false;
+ ++s->ctor_lists;return true;
+}
+static bool path_ctor_base(void*u,MarvelProloguePathActor*p){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;
+ if(!path_source(u,p,MARVEL_PROLOGUE_PATH_CTOR)||!exact_path_row(r,p->typed,&i))return false;
+ MarvelDiagnosticPathSource*s=r->paths+i;const MarvelDiagnosticPathRootOps*o=r->path_root;
+ if(s->base_constructed||p->native.active||p->native.disposed||p->native.name||p->player_index!=-1)return false;
+ if(i==0){
+  if(!s->actor_registered||s->ctor_lists!=MPPC_PATH_WAYPOINT_LIST||!p->allow_go)return false;
+ }else{
+  if(s->actor_registered||s->ctor_lists||p->allow_go||p->native.kind!=OBJ_MARVEL_PLAYER_SPAWN_POINT||
+     !o->retain_native_path(o->ctx,r,p,p->data->incarnation)||!o->owns_native_path(o->ctx,r,p,p->data->incarnation))return false;
+  s->actor_registered=true;
+ }
+ p->native.active=p->native.startActive=true;
+ if(!path_component(r,s,MDTS_HITS,&s->hits,&s->hits.identity)||!r->ops->owns_guid_owner(r->ops->ctx,r,r->guid)||
+ !marvel_source_new_guid(r->guid,&s->ctor_guid))return false;
+ s->id=s->ctor_guid;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->ctor_disposed_time)||
+ !path_component(r,s,MDTS_PRIORITY_CTOR,&s->ctor_priority,&s->ctor_priority.identity)||
+ !path_component(r,s,MDTS_OVERRIDE_PRIORITY,&s->override_priority,&s->override_priority.identity))return false;
+ s->saved_scope=3;s->source_focus=true;
+ if(!path_component(r,s,MDTS_PROPERTIES_CTOR,&s->ctor_properties,&s->ctor_properties.identity)||
+ !path_component(r,s,MDTS_CHILDREN,&s->children,&s->children.identity))return false;
+ p->native.name="";s->force_network_sync=true;p->native.disposed=true;
+ if(!o->unlink_original(o->ctx,r,p,p->data->incarnation))return false;
+ ++s->ctor_unlinks;s->source_scene=NULL;s->creator=NULL;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->set_disposed_time))return false;
+ s->base_constructed=true;return true;
+}
+static bool path_read_base(void*u,MarvelProloguePathActor*p){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;
+ if(!path_source(u,p,MARVEL_PROLOGUE_PATH_CTOR)||!exact_path_row(r,p->typed,&i))return false;
+ MarvelDiagnosticPathSource*s=r->paths+i;const MarvelDiagnosticPathRootOps*o=r->path_root;
+ if(!s->base_constructed||s->base_read||!p->native.disposed||s->source_scene||
+ !o->read_object_base(o->ctx,r,p,p->typed)||
+ !path_component(r,s,MDTS_PROPERTIES_READ,&s->read_properties,&s->read_properties.identity)||
+ !properties_count(&s->read_properties,p->typed->common.instance_properties,4))return false;
+ s->id=p->typed->common.id;p->native.name=p->name;
+ /* Actual #9385 original Position differs from zero, uninitialized:
+    store Position, Dirty true, then actual InitialPosition. */
+ Vec3 v={p->typed->common.x,p->typed->common.y,p->typed->common.z};
+ if(v.x||v.y||v.z){p->native.pos=v;s->dirty=true;p->native.initialPos=v;}
+ if(!path_component(r,s,MDTS_PRIORITY_READ,&s->read_priority,&s->read_priority.identity)||
+ !o->read_priority(o->ctx,r,p,&s->read_priority,p->typed->common.render_priority))return false;
+ s->read_priority.id=p->typed->common.render_priority;p->native.startActive=p->typed->common.starts_active;s->base_read=true;return true;
+}
+static bool path_read_waypoint(void*u,MarvelProloguePathActor*p,size_t at,MarvelPrologueWaypointInfo*w,const MarvelCookedRoleField*xy,const MarvelCookedRoleField*t){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;if(!path_source(u,p,MARVEL_PROLOGUE_PATH_CTOR)||!exact_path_row(r,p->typed,&i)||i!=0||at>=2||!w||w->x||w->y||w->tolerance)return false;
+ MarvelDiagnosticPathSource*s=r->paths+i;
+ if(!s->base_read||!p->allow_go||s->waypoint_reads!=at||s->waypoint_adds!=at||s->waypoint_objects[at]||
+ xy!=r->catalog->fields+p->typed->first_field+2+at*2||t!=xy+1)return false;
+ uint64_t id;
+ if(!path_component(r,s,MDP_WAYPOINT0+at,w,&id)||
+ !r->path_root->read_waypoint_base(r->path_root->ctx,r,p,at,w,xy,t))return false;
+ s->waypoint_objects[at]=w;++s->waypoint_reads;return true;
+}
+static bool path_add_waypoint(void*u,MarvelProloguePathActor*p,size_t at,MarvelPrologueWaypointInfo*w,MarvelProloguePathSourceList*l){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;if(!path_source(u,p,MARVEL_PROLOGUE_PATH_CTOR)||!exact_path_row(r,p->typed,&i)||i!=0||at>=2||!w||l!=&p->source_waypoints)return false;
+ MarvelDiagnosticPathSource*s=r->paths+i;
+ if(s->waypoint_reads!=at+1||s->waypoint_adds!=at||s->waypoint_objects[at]!=w||l->count!=at||
+ w->x!=(at?2560.f:250.f)||w->y!=144.f||w->tolerance||
+ !r->path_root->read_waypoints(r->path_root->ctx,r,p,at,w,l))return false;
+ ++s->waypoint_adds;return true;
+}
+static void path_fault(void*u,MarvelProloguePathActor*p){(void)p;(void)fail(u);}
+static void texture_fault(void*u,MarvelProloguePhysicalTexture*t){(void)t;(void)fail(u);}
+static bool layer_visit(void*u,const MarvelProductPrologueLayer*l,MarvelPrologueLayerVisit v,unsigned round){
+ MarvelPrologueDiagnosticReader*r=u;return live(r)&&l==&r->layer&&v==MARVEL_PROLOGUE_LAYER_EMIT&&!round&&l->diagnostic&&!l->stage_owner&&!l->stage_ticket&&!l->scene_id;
+}
+static bool layer_count(void*u,const MarvelProductPrologueLayer*l,size_t*out){
+ MarvelPrologueDiagnosticReader*r=u;return live(r)&&l==&r->layer&&marvel_prologue_scene_read_count(r->scene,l,out);
+}
+/* Row6 reuses the actual class, not row5's data or source object.
+   All source reader proof remains current R57 diagnostic only. */
+static const MarvelPrologueDiagnosticBlockProfile*block_profile(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+ if(!r||!r->block_root||!b)return NULL;
+ const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(r->catalog,b->typed);
+ return p&&(p->ordinal==5||(p->ordinal==6&&r->camblock_001_enabled)||(p->ordinal==7&&r->camblock_002_enabled)||(p->ordinal==8&&r->camblock_003_enabled)||(p->ordinal==9&&r->camblock_005_enabled))?p:NULL;
+}
+static const MarvelDiagnosticBlockSource*block_sidecar(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+ const MarvelPrologueDiagnosticBlockProfile*p=block_profile(r,b);
+ return !p?NULL:(p->ordinal==5?&r->block:p->ordinal==6?&r->block_001:p->ordinal==7?&r->block_002:p->ordinal==8?&r->block_003:&r->block_005);
+}
+static bool block_complete(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b);
+static bool block_retained(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+ const MarvelPrologueDiagnosticBlockProfile*p=block_profile(r,b);
+ const MarvelDiagnosticBlockSource*s=block_sidecar(r,b);
+ if(!live(r)||!r->spawnpoint_enabled||!p||!s||!b->data||!b->data->member||!b->data->incarnation||b->data->typed!=b->typed||
+    s->block!=b||s->data!=b->data||b->layer!=&r->layer||b->ops!=&r->block_ops||
+    r->path_count!=2||!r->paths[1].path||!r->paths[1].path->appended||
+    !path_retained(r,r->paths[1].path,NULL)||!path_complete(r->paths+1,r->paths[1].path,1)||
+    r->wrappers[p->ordinal]!=b->data||!r->ops->owns_gameobjectdata(r->ops->ctx,r,b->data))return false;
+ /* Independent predecessor must still be complete and physically
+    appended. No assumed row count, shared source identity or registry. */
+ if(p->ordinal>5){
+  const MarvelDiagnosticBlockSource*prior=p->ordinal==6?&r->block:p->ordinal==7?&r->block_001:p->ordinal==8?&r->block_002:&r->block_003;
+  if(r->block_count<p->ordinal-5||!prior->block||!prior->block->appended||
+     !block_complete(r,prior->block)||prior->data==s->data||prior->block==b||prior->data->member==s->data->member)return false;
+ }
+ const Scene*n=r->scene->scene;const int ordinal=(int)p->ordinal;
+ if(b->appended?(n->objectCount<=ordinal||n->levelCount<=ordinal||b->native.obj.index!=ordinal||n->objects[ordinal]!=&b->native.obj||n->level[ordinal]!=&b->native.obj):
+     (n->objectCount!=ordinal||n->levelCount!=ordinal))return false;
+ if(s->actor_registered&&!r->block_root->owns_native_block(r->block_root->ctx,r,b,b->data->incarnation))return false;
+ for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+  if(s->components[j]&&(!s->component_ptr[j]||!r->block_root->owns_component(r->block_root->ctx,r,s,j,s->component_ptr[j],s->components[j])))return false;
+ return true;
+}
+static bool block_source(void*u,const MarvelProloguePhysicalCamBlock*b,MarvelPrologueCamBlockVisit v,unsigned round){
+ MarvelPrologueDiagnosticReader*r=u;const MarvelPrologueDiagnosticBlockProfile*p=block_profile(r,b);
+ return !round&&p&&block_retained(r,b)&&!b->native.obj.initialized&&!b->appended&&
+  r->layer.phase==MARVEL_PROLOGUE_LAYER_EMIT&&r->layer.constructing_row==b->typed&&r->layer.emitted==p->ordinal&&
+  (v==MARVEL_PROLOGUE_BLOCK_CTOR||v==MARVEL_PROLOGUE_BLOCK_APPEND);
+}
+static bool block_component(MarvelPrologueDiagnosticReader*r,MarvelDiagnosticBlockSource*s,unsigned k,const void*p,uint64_t*out){
+ const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ const MarvelPrologueDiagnosticBlockProfile*profile=block_profile(r,s->block);
+ if(!profile||!p||!out||!k||k>=MDB_WAVE0+3*profile->wave_count||s->components[k]||
+    !o->retain_component(o->ctx,r,s,k,p,&s->components[k])||!s->components[k]||
+    !o->owns_component(o->ctx,r,s,k,p,s->components[k]))return false;
+ for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+  if(j!=k&&(s->components[j]==s->components[k]||s->component_ptr[j]==p))return false;
+ for(size_t i=0;i<2;++i)for(unsigned j=1;j<=MDP_WAYPOINT1;++j)
+  if(r->paths[i].components[j]==s->components[k]||r->paths[i].component_ptr[j]==p)return false;
+ if(s!=&r->block)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+  if(r->block.components[j]==s->components[k]||r->block.component_ptr[j]==p)return false;
+ if(s==&r->block_002||s==&r->block_003||s==&r->block_005)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+  if(r->block_001.components[j]==s->components[k]||r->block_001.component_ptr[j]==p)return false;
+ if(s==&r->block_003||s==&r->block_005)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+  if(r->block_002.components[j]==s->components[k]||r->block_002.component_ptr[j]==p)return false;
+ if(s==&r->block_005)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+  if(r->block_003.components[j]==s->components[k]||r->block_003.component_ptr[j]==p)return false;
+ s->component_ptr[k]=p;*out=s->components[k];return true;
+}
+static bool block_ctor_part(void*u,MarvelProloguePhysicalCamBlock*b,MarvelPrologueBlockCtorPart k,const void*p){
+ MarvelPrologueDiagnosticReader*r=u;if(!block_source(u,b,MARVEL_PROLOGUE_BLOCK_CTOR,0))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ if(k!=s->ctor_parts+1||k>MPBC_CAMEO||b->native.obj.active||b->native.obj.disposed||b->native.obj.name)return false;
+ const void*const parts[]={NULL,&b->source_fsm,&b->source_fsm.states,&b->wave_content,&b->post_reset_queue,&b->enemies_in_flight,&b->source_duplicates,&b->source_waves,&b->source_single,&b->source_ends,&b->source_ctor_cameo};
+ if(p!=parts[k])return false;
+ if(k==MPBC_FSM){
+  if(s->actor_registered||b->source_fsm.current||b->source_fsm.next||b->source_fsm.previous||b->source_fsm.states.count||
+    !o->retain_native_block(o->ctx,r,b,b->data->incarnation)||!o->owns_native_block(o->ctx,r,b,b->data->incarnation))return false;
+  s->actor_registered=true;
+ }else if(k==MPBC_FSM_STATES){
+  if(p!=&b->source_fsm.states||b->source_fsm.states.entries||b->source_fsm.states.count||b->source_fsm.states.capacity)return false;
+ }else if(k==MPBC_CAMEO){
+  if(!same_guid(b->source_ctor_cameo,(MarvelCookedGuid){0}))return false;
+ }else{
+  const MarvelPrologueCameraList*l=p;if(l->items||l->count||l->capacity)return false;
+ }
+ if(k==MPBC_FSM_STATES&&(b->source_fsm.current!=255||b->source_fsm.next!=255||b->source_fsm.previous!=255||b->native.state!=255))return false;
+ if(k==MPBC_FLIGHT&&(b->path_position.x||b->path_position.y||b->path_position.z))return false;
+ uint64_t id;if(!block_component(r,s,MDTS_PRIORITY_READ+k,p,&id))return false;
+ ++s->ctor_parts;return true;
+}
+/* #717 virtual Name setter (base ctor initial empty and cooked Read
+   authored Name). #731 reads actual ContextManager.EditorMode; source
+   noneditor literal return. Same real process singleton, no event. */
+static bool block_name_editor(MarvelPrologueDiagnosticReader*r,MarvelProloguePhysicalCamBlock*b,unsigned occurrence){
+ if(!block_source(r,b,MARVEL_PROLOGUE_BLOCK_CTOR,0))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);
+ const MarvelProductSourceSingletons*q=r->content->process->globals->source_singletons;
+ bool editor=true;
+ if(occurrence!=s->name_editor_reads+1||occurrence>2||
+    !q||!q->prepared||q->failed||q->globals!=r->content->process->globals||q->generation!=r->content->generation||
+    !q->ops||!q->context_manager||!q->ops->owns_actual_context_manager(q->ops->ctx,q->context_manager)||
+    !q->ops->read_actual_editor_mode(q->ops->ctx,&editor)||editor)return false;
+ ++s->name_editor_reads;return true;
+}
+static bool block_ctor_base(void*u,MarvelProloguePhysicalCamBlock*b){
+ MarvelPrologueDiagnosticReader*r=u;if(!block_source(u,b,MARVEL_PROLOGUE_BLOCK_CTOR,0))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ SceneObject*p=&b->native.obj;
+ if(!s->actor_registered||s->ctor_parts!=MPBC_CAMEO||s->base_constructed||p->active||p->disposed||p->name)return false;
+ p->active=p->startActive=true;
+ if(!block_component(r,s,MDTS_HITS,&s->hits,&s->hits.identity)||!r->ops->owns_guid_owner(r->ops->ctx,r,r->guid)||!marvel_source_new_guid(r->guid,&s->ctor_guid))return false;
+ s->id=s->ctor_guid;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->ctor_disposed_time)||
+    !block_component(r,s,MDTS_PRIORITY_CTOR,&s->ctor_priority,&s->ctor_priority.identity)||
+    !block_component(r,s,MDTS_OVERRIDE_PRIORITY,&s->override_priority,&s->override_priority.identity))return false;
+ s->saved_scope=3;s->source_focus=true;
+ if(!block_component(r,s,MDTS_PROPERTIES_CTOR,&s->ctor_properties,&s->ctor_properties.identity)||
+    !block_component(r,s,MDTS_CHILDREN,&s->children,&s->children.identity))return false;
+ p->name="";if(!block_name_editor(r,b,1))return false;
+ s->force_network_sync=true;p->disposed=true;
+ if(!o->unlink_original(o->ctx,r,b,b->data->incarnation))return false;
+ ++s->ctor_unlinks;s->source_scene=NULL;s->creator=NULL;
+ if(!marvel_source_local_datetime_ticks(NULL,&s->set_disposed_time))return false;
+ s->base_constructed=true;return true;
+}
+static bool block_read_base(void*u,MarvelProloguePhysicalCamBlock*b){
+ MarvelPrologueDiagnosticReader*r=u;if(!block_source(u,b,MARVEL_PROLOGUE_BLOCK_CTOR,0))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);const MarvelDiagnosticBlockRootOps*o=r->block_root;SceneObject*p=&b->native.obj;
+ if(!s->base_constructed||s->base_read||!p->disposed||s->source_scene||
+    !o->read_object_base(o->ctx,r,b,b->typed)||
+    !block_component(r,s,MDTS_PROPERTIES_READ,&s->read_properties,&s->read_properties.identity)||
+    !properties_count(&s->read_properties,b->typed->common.instance_properties,block_profile(r,b)->property_count))return false;
+ s->id=b->typed->common.id;p->name=b->name;if(!block_name_editor(r,b,2))return false;
+ Vec3 v={b->typed->common.x,b->typed->common.y,b->typed->common.z};
+ p->pos=v;s->dirty=true;p->initialPos=v;
+ if(!block_component(r,s,MDTS_PRIORITY_READ,&s->read_priority,&s->read_priority.identity)||
+    !o->read_priority(o->ctx,r,b,&s->read_priority,b->typed->common.render_priority))return false;
+ s->read_priority.id=b->typed->common.render_priority;p->startActive=b->typed->common.starts_active;s->base_read=true;return true;
+}
+static bool block_read_cameo(void*u,MarvelProloguePhysicalCamBlock*b,MarvelCookedGuid*p,const MarvelCookedRoleField*f){
+ MarvelPrologueDiagnosticReader*r=u;if(!block_source(u,b,MARVEL_PROLOGUE_BLOCK_CTOR,0))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);
+ if(!s->base_read||s->cameo_read||p!=&b->source_read_cameo||f!=r->catalog->fields+b->typed->first_field)return false;
+ uint64_t id;if(!block_component(r,s,MDB_CAMEO_READ,p,&id)||
+    !r->block_root->read_cameo(r->block_root->ctx,r,b,p,f)||!same_guid(*p,f->value.guid[0]))return false;
+ s->cameo_read=true;return true;
+}
+static bool block_wave_part(void*u,MarvelProloguePhysicalCamBlock*b,size_t at,MarvelPrologueDiagnosticWave*w,MarvelPrologueBlockWavePart k,const MarvelCookedRoleField*f){
+ MarvelPrologueDiagnosticReader*r=u;
+ if(!block_source(u,b,MARVEL_PROLOGUE_BLOCK_CTOR,0))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);
+ const MarvelPrologueDiagnosticBlockProfile*p=block_profile(r,b);
+ if(!s->cameo_read||at>=p->wave_count||!w||b->source_wave_objects[at]!=w||
+    b->source_waves.count!=at||k!=s->wave_part[at]+1||k>MPBW_ADD||
+    (at&&s->wave_part[at-1]!=MPBW_ADD))return false;
+ unsigned part=MDB_WAVE0+3*at;uint64_t id;const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ if(k==MPBW_GROUP_CTOR){
+  if(f||w->ctor_group.id.size||w->ctor_group.actual_group||w->ctor_group.typed_group||
+     !block_component(r,s,part,w,&id)||!block_component(r,s,part+1,&w->ctor_group,&id))return false;
+ }else if(k==MPBW_BASE_READ){
+  if(f||w->wave.difficulty!=7||!o->read_wave_base(o->ctx,r,b,at,w))return false;
+ }else if(k==MPBW_GROUP_READ){
+  if(f!=r->catalog->fields+b->typed->first_field+18+at*5||
+     w->wave.difficulty!=7||w->wave.delay!=p->delays[at]||w->wave.threshold!=p->thresholds[at]||
+     !block_component(r,s,part+2,&w->read_group,&id)||!o->read_group(o->ctx,r,b,at,&w->read_group,f)||
+     w->read_group.actual_group||w->read_group.typed_group||!marvel_cooked_string_equals(w->read_group.id,p->groups[at]))return false;
+ }else{
+  if(f||w->wave.start_active||w->wave.disabled||w->wave.group.id.data!=w->read_group.id.data||w->wave.group.id.size!=w->read_group.id.size||
+    !o->add_wave(o->ctx,r,b,at,w,&b->source_waves))return false;
+ }
+ ++s->wave_part[at];return true;
+}
+/* Original #693 stores TriggerPoint, calls #734 during actual Read.
+   Same R57 source ContextManager and actual Scene2d.Active backing.
+   Missing actual root getter/cache is a reached source failure, never
+   a fabricated serializing=true or null Active early return. */
+static bool trigger_scope(MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+ return block_source(r,b,MARVEL_PROLOGUE_BLOCK_CTOR,0)&&b->diagnostic_path_inflight&&!b->diagnostic_path_complete&&
+   !b->constructed&&!b->wave_count&&!b->source_waves.count&&block_sidecar(r,b)->cameo_read;
+}
+static bool block_trigger_serializing(void*u,const MarvelProloguePhysicalCamBlock*b,bool*out){
+ MarvelPrologueDiagnosticReader*r=u;if(!out||!trigger_scope(r,b))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ MarvelProductContextSnapshot actual={0};
+ if(s->trigger_serializing_reads||!o->read_trigger_serializing||
+    !o->read_trigger_serializing(o->ctx,r,b,out)||*out||
+    !marvel_product_context_state_read(&r->content->process->source_context_state,&actual)||
+    actual.context!=r->content->current.context||actual.ticket!=r->content->current.ticket||
+    actual.actual_source_object!=r->content->current.actual_source_object||actual.serializing)return false;
+ ++s->trigger_serializing_reads;return true;
+}
+static bool block_trigger_active(void*u,const MarvelProloguePhysicalCamBlock*b,bool*out){
+ MarvelPrologueDiagnosticReader*r=u;if(!out||!trigger_scope(r,b))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ const Scene*a=NULL;
+ if(s->trigger_serializing_reads!=1||s->trigger_active_reads||!o->read_trigger_active||
+    !o->read_trigger_active(o->ctx,r,b,1,&a)||a!=r->scene->scene||
+    r->scene->constructor_active_writes!=1||r->scene->open->common->active!=a||
+    !marvel_product_scene_open_contains(r->scene->open,&r->scene->open_ref))return false;
+ s->trigger_scene=a;++s->trigger_active_reads;*out=true;return true;
+}
+static bool trigger_cache_owns(const MarvelPrologueDiagnosticReader*r,const MarvelDiagnosticBlockSource*s){
+ const MarvelPrologueSceneTypeCache*c=s->trigger_cache;
+ const MarvelPrologueSceneList*l=r->scene->collections+MPS_GET_OBJECT_CACHE;
+ if(!c||!s->trigger_type||c->actual_type!=s->trigger_type||!c->updated||!c->objects.identity||c->objects.count!=1||
+    c->objects.element_size!=sizeof(MarvelPrologueSceneObjectRef)||!c->objects.rows||!l->identity||!l->rows||l->count>l->capacity)return false;
+ const MarvelPrologueSceneTypeCache*const*rows=l->rows;size_t matches=0;
+ for(size_t i=0;i<l->count;++i)if(rows[i]==c)++matches;
+ if(matches!=1||!r->paths[0].path||!path_retained(r,r->paths[0].path,NULL)||!path_complete(r->paths,r->paths[0].path,0))return false;
+ const MarvelPrologueSceneObjectRef*x=c->objects.rows;
+ return x->object==r->paths[0].path&&x->native==&r->paths[0].path->native&&x->incarnation==r->paths[0].data->incarnation;
+}
+static bool block_trigger_waypoint(void*u,const MarvelProloguePhysicalCamBlock*b,MarvelProloguePathActor**out){
+ MarvelPrologueDiagnosticReader*r=u;if(!out||*out||!trigger_scope(r,b))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ const Scene*a=NULL;
+ if(s->trigger_active_reads!=1||s->trigger_queries||!o->read_trigger_active||
+    !o->read_trigger_active(o->ctx,r,b,2,&a)||a!=s->trigger_scene||a!=r->scene->scene||r->scene->open->common->active!=a)return false;
+ ++s->trigger_active_reads;
+ if(!o->query_trigger_waypoint||!o->query_trigger_waypoint(o->ctx,r,b,a,&s->trigger_type,&s->trigger_cache)||
+    !trigger_cache_owns(r,s))return false;
+ if(s!=&r->block&&(s->trigger_cache!=r->block.trigger_cache||s->trigger_type!=r->block.trigger_type))return false;
+ ++s->trigger_queries;*out=r->paths[0].path;return true;
+}
+static bool block_trigger_resolution(void*u,const MarvelProloguePhysicalCamBlock*b,float*w,float*h){
+ MarvelPrologueDiagnosticReader*r=u;if(!w||!h||!trigger_scope(r,b))return false;
+ MarvelDiagnosticBlockSource*s=(MarvelDiagnosticBlockSource*)block_sidecar(r,b);const MarvelDiagnosticBlockRootOps*o=r->block_root;
+ if(s->trigger_serializing_reads!=1||s->trigger_active_reads!=2||s->trigger_queries!=1||s->trigger_resolution_reads>=3||
+   !trigger_cache_owns(r,s)||!o->read_trigger_resolution||!o->read_trigger_resolution(o->ctx,r,b,s->trigger_resolution_reads+1,w,h)||
+   !isfinite(*w)||!isfinite(*h)||!(*w>0)||!(*h>0))return false;
+ ++s->trigger_resolution_reads;return true;
+}
+static void block_fault(void*u,MarvelProloguePhysicalCamBlock*b){
+ MarvelPrologueDiagnosticReader*r=u;
+ if(r&&b&&b->diagnostic_path_attempted&&!b->diagnostic_path_complete&&!r->failure){
+   r->failure=MDR_TRIGGER_SOURCE;r->blocked_ordinal=r->layer.emitted;r->blocked_type=b->typed->type;
+ }
+ (void)fail(r);
+}
+static bool block_complete(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+ if(!block_retained(r,b))return false;const MarvelDiagnosticBlockSource*s=block_sidecar(r,b);
+ const MarvelPrologueDiagnosticBlockProfile*p=block_profile(r,b);size_t capacity=p->wave_count<=4?4:p->wave_count<=8?8:16;
+ if(!s->base_constructed||!s->base_read||!s->cameo_read||!s->actor_registered||s->ctor_parts!=MPBC_CAMEO||s->ctor_unlinks!=1||
+   s->source_scene||s->creator||!s->dirty||!same_guid(s->id,b->typed->common.id)||
+   b->native.obj.initialized||!b->native.obj.disposed||!b->native.obj.active||!b->native.obj.startActive||
+   b->initialized||b->state_count||b->resets||b->post_resets||b->phase||
+   !b->diagnostic_path_attempted||b->diagnostic_path_inflight||!b->diagnostic_path_complete||b->waypoint!=r->paths[0].path||
+   s->name_editor_reads!=2||s->trigger_serializing_reads!=1||s->trigger_active_reads!=2||s->trigger_queries!=1||s->trigger_resolution_reads!=3||
+   !trigger_cache_owns(r,s)||b->native.data||b->native.waves||b->native.endBlocks||b->native.groups||
+   b->source_fsm.current!=255||b->source_fsm.next!=255||b->source_fsm.previous!=255||b->source_fsm.states.count||b->source_fsm.states.entries||b->source_fsm.states.capacity||b->native.state!=255||b->wave_content.count||b->post_reset_queue.count||b->enemies_in_flight.count||b->source_duplicates.count||
+   b->source_single.count||b->source_ends.count||b->duplicate_count||b->single_count||b->end_count||
+   b->source_waves.count!=p->wave_count||b->source_waves.capacity!=capacity||!b->source_waves.items||
+   b->wave_count!=p->wave_count||!b->waves||b->never_unlock!=p->never_unlock||
+   b->delay_start||b->instance_zone.x||b->instance_zone.y||b->instance_zone.w||b->instance_zone.h||
+   b->has_survival_boss||b->is_managed_manually||b->native.managedManually||b->max_flight_delay||b->max_in_flight||
+   b->min_flight_delay||b->trigger_point!=p->trigger_point||b->wander_bottom||b->wander_middle||b->wander_top||
+   b->native.contentCount||
+   !same_guid(b->source_ctor_cameo,(MarvelCookedGuid){0})||!same_guid(b->source_read_cameo,(MarvelCookedGuid){0})||
+   !same_guid(b->cameo,(MarvelCookedGuid){0}))return false;
+ for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j){
+  bool used=j<MDB_WAVE0+3*p->wave_count;
+  if((s->components[j]!=0)!=used||(s->component_ptr[j]!=NULL)!=used)return false;
+ }
+ for(size_t i=p->wave_count;i<capacity;++i)if(b->source_waves.items[i])return false;
+ for(size_t i=p->wave_count;i<9;++i)if(s->wave_part[i]||b->source_wave_objects[i])return false;
+ for(size_t i=0;i<p->wave_count;++i){
+  const MarvelPrologueDiagnosticWave*w=b->source_wave_objects[i];const MarvelPrologueWave*m=b->waves+i;
+  if(!w||s->wave_part[i]!=MPBW_ADD||b->source_waves.items[i]!=w||w->ctor_group.id.size||w->ctor_group.actual_group||w->ctor_group.typed_group||
+     w->read_group.actual_group||w->read_group.typed_group||w->wave.group.actual_group||w->wave.group.typed_group||
+     w->wave.group.id.data!=w->read_group.id.data||w->wave.group.id.size!=w->read_group.id.size||
+     w->wave.difficulty!=7||w->wave.delay!=p->delays[i]||w->wave.threshold!=p->thresholds[i]||w->wave.start_active||w->wave.disabled||
+     !marvel_cooked_string_equals(w->read_group.id,p->groups[i])||
+     m->group.id.data!=w->read_group.id.data||
+     m->group.id.size!=w->read_group.id.size||m->group.actual_group||m->group.typed_group||m->difficulty!=7||m->delay!=p->delays[i]||m->threshold!=p->thresholds[i]||m->start_active||m->disabled)return false;
+ }
+ return b->native.obj.pos.x==p->x&&b->native.obj.pos.y==8.f&&!b->native.obj.pos.z&&b->native.obj.initialPos.x==p->x&&b->native.obj.initialPos.y==8.f&&!b->native.obj.initialPos.z;
+}
+static bool block_prior_committed(const MarvelPrologueDiagnosticReader*r,size_t ordinal){
+ /* Actual old source goList row must still match the same prior native
+    append; no assumption from native count or source registry.
+    Retained per-object incarnation validated as the existing pair,
+    not assumed globally unique across distinct actual objects. */
+ MarvelPrologueLayerItem i={0};if(ordinal!=6&&ordinal!=7&&ordinal!=8&&ordinal!=9&&ordinal!=10)return false;
+ const MarvelDiagnosticBlockSource*s=ordinal==6?&r->block:ordinal==7?&r->block_001:ordinal==8?&r->block_002:ordinal==9?&r->block_003:&r->block_005;
+ return r->block_count==ordinal-5&&s->block&&s->block->appended&&block_complete(r,s->block)&&
+    marvel_prologue_scene_read_item(r->scene,&r->layer,ordinal-1,&i)&&i.data==s->data&&
+    i.body==&s->block->native.obj&&i.typed==s->block->typed&&i.member==s->data->member&&i.incarnation==s->data->incarnation&&
+    marvel_product_prologue_camblock_owns(s->block,&i);
+}
+static bool layer_item(void*u,const MarvelProductPrologueLayer*l,size_t i,MarvelPrologueLayerItem*out){
+ MarvelPrologueDiagnosticReader*r=u;return live(r)&&l==&r->layer&&marvel_prologue_scene_read_item(r->scene,l,i,out);
+}
+static bool construct_data(void*u,MarvelProductPrologueLayer*l,const MarvelStage01TypedActor*a,const void**out){
+ MarvelPrologueDiagnosticReader*r=u;size_t k=l->emitted;
+ if(!live(r)||l!=&r->layer||l->phase!=MARVEL_PROLOGUE_LAYER_EMIT||!out||k>=67||k!=r->wrapper_count||r->wrappers[k]||a!=l->constructing_row||a!=r->catalog->objects+k)return false;
+ /* Original #2159 new GameObjectData before class read. Row2 wrapper
+    ctor is real reached source even when concrete Camera reader absent. */
+ MarvelProloguePhysicalData*d=calloc(1,sizeof *d);if(!d)return false;
+ *d=(MarvelProloguePhysicalData){.typed=a,.game_object_template="",.scene_owner="",.saveable=true};
+ r->wrappers[k]=d;
+ if(!r->ops->retain_gameobjectdata(r->ops->ctx,r,a,d,&d->member,&d->incarnation)||!d->member||!d->incarnation||
+    !r->ops->owns_gameobjectdata(r->ops->ctx,r,d)||!r->ops->read_gameobjectdata_base(r->ops->ctx,r,d))return false;
+ ++r->wrapper_count;*out=d;return true;
+}
+static bool read_concrete(void*u,MarvelProductPrologueLayer*l,const MarvelStage01TypedActor*a,const void*data,MarvelPrologueLayerItem*out){
+ MarvelPrologueDiagnosticReader*r=u;size_t i;
+ /* No skipped source order: row2 optional exact diagnostic camera;
+    row3 optional exact Waypoint; row4 separately enabled exact PlayerSpawnPoint. */
+ if(!live(r)||l!=&r->layer||!a)return false;
+ if(!exact_row(r,a,&i)){
+  if(r->camera_root&&exact_camera_row(r,a)&&l->emitted==2&&r->wrappers[2]==data&&!r->camera.data&&r->texture_count==2){
+   r->camera.data=r->wrappers[2];
+   if(!marvel_product_prologue_camera_construct(&r->camera.camera,l,r->camera.data,&r->camera_ops,out))return false;
+   ++r->camera_count;return true;
+  }
+  size_t path_index;
+  if(r->path_root&&exact_path_row(r,a,&path_index)&&l->emitted==path_index+3&&r->path_count==path_index&&r->wrappers[path_index+3]==data&&!r->paths[path_index].data&&
+     r->camera_count==1&&r->camera.camera&&r->camera.camera->appended&&camera_retained(r,r->camera.camera)){
+   MarvelDiagnosticPathSource*s=r->paths+path_index;s->data=r->wrappers[path_index+3];
+   if(!marvel_product_prologue_path_construct(&s->path,l,s->data,&r->path_ops,out))return false;
+   ++r->path_count;return true;
+  }
+  const MarvelPrologueDiagnosticBlockProfile*bp=marvel_prologue_diagnostic_camblock_profile(r->catalog,a);
+  if(r->block_root&&bp&&(bp->ordinal==5||(bp->ordinal==6&&r->camblock_001_enabled)||(bp->ordinal==7&&r->camblock_002_enabled)||(bp->ordinal==8&&r->camblock_003_enabled)||(bp->ordinal==9&&r->camblock_005_enabled))&&l->emitted==bp->ordinal&&
+     r->wrappers[bp->ordinal]==data&&r->block_count==bp->ordinal-5&&r->path_count==2&&r->paths[1].path&&r->paths[1].path->appended&&
+     path_retained(r,r->paths[1].path,NULL)&&path_complete(r->paths+1,r->paths[1].path,1)){
+   MarvelDiagnosticBlockSource*s=bp->ordinal==5?&r->block:bp->ordinal==6?&r->block_001:bp->ordinal==7?&r->block_002:bp->ordinal==8?&r->block_003:&r->block_005;
+   if(s->data||(bp->ordinal>5&&!block_prior_committed(r,bp->ordinal)))return false;
+   s->data=r->wrappers[bp->ordinal];
+   if(!marvel_product_prologue_camblock_construct(&s->block,l,s->data,&r->block_ops,out))return false;
+   ++r->block_count;return true;
+  }
+  if(r->rusher_root&&r->camblock_005_enabled&&l->emitted==10&&
+     marvel_prologue_diagnostic_rusher_row(r->catalog,a)&&r->wrappers[10]==data&&!r->rusher_prefix&&block_prior_committed(r,10)){
+   /* Actual source prefix begins only after proven prior source row9.
+      This source owner deliberately cannot publish complete row10. */
+   (void)marvel_prologue_diagnostic_rusher_prefix(&r->rusher_prefix,l,r->wrappers[10],r->rusher_root);
+   r->failure=MDR_RUSHER_PREFIX;r->blocked_ordinal=10;r->blocked_type=a->type;return false;
+  }
+  r->failure=MDR_CLASS_UNAVAILABLE;r->blocked_ordinal=l->emitted;r->blocked_type=a->type;return false;
+ }
+ if(i!=l->emitted||r->wrappers[i]!=data||r->textures[i].data)return false;
+ MarvelDiagnosticTextureSource*s=r->textures+i;s->data=r->wrappers[i];
+ if(!marvel_product_prologue_texture_construct(&s->texture,l,s->data,&r->texture_ops,out))return false;
+ ++r->texture_count;return true;
+}
+static MarvelDiagnosticTextureSource*item_entry(MarvelPrologueDiagnosticReader*r,const MarvelPrologueLayerItem*i){
+ size_t k;if(!live(r)||!i||!exact_row(r,i->typed,&k))return NULL;
+ MarvelDiagnosticTextureSource*s=r->textures+k;
+ return s->texture&&i->data==s->data&&i->body==&s->texture->native.obj&&marvel_product_prologue_texture_owns(s->texture,i)?s:NULL;
+}
+static bool camera_item(MarvelPrologueDiagnosticReader*r,const MarvelPrologueLayerItem*i){
+ const MarvelDiagnosticCameraSource*s=&r->camera;
+ return i&&s->camera&&camera_retained(r,s->camera)&&s->base_read&&s->actor_registered&&
+ marvel_product_prologue_camera_owns(s->camera,i);
+}
+static MarvelDiagnosticPathSource*path_item(MarvelPrologueDiagnosticReader*r,const MarvelPrologueLayerItem*i){
+ size_t k;if(!i||!exact_path_row(r,i->typed,&k))return NULL;
+ MarvelDiagnosticPathSource*s=r->paths+k;MarvelProloguePathActor*p=s->path;
+ if(!p||!path_retained(r,p,NULL)||!path_complete(s,p,k)||!marvel_product_prologue_path_owns(p,i))return NULL;
+ return s;
+}
+static MarvelDiagnosticBlockSource*block_item(MarvelPrologueDiagnosticReader*r,const MarvelPrologueLayerItem*i){
+ if(!live(r)||!i)return NULL;
+ MarvelDiagnosticBlockSource*s=i->typed==r->catalog->objects+5?&r->block:
+    (i->typed==r->catalog->objects+6?&r->block_001:i->typed==r->catalog->objects+7?&r->block_002:i->typed==r->catalog->objects+8?&r->block_003:i->typed==r->catalog->objects+9?&r->block_005:NULL);
+ return s&&s->block&&block_complete(r,s->block)&&marvel_product_prologue_camblock_owns(s->block,i)?s:NULL;
+}
+static bool owns_class(void*u,const MarvelProductPrologueLayer*l,const MarvelPrologueLayerItem*i){MarvelPrologueDiagnosticReader*r=u;return l==&r->layer&&(item_entry(r,i)||camera_item(r,i)||path_item(r,i)||block_item(r,i));}
+static bool owns_item(void*u,const MarvelProductPrologueLayer*l,const MarvelPrologueLayerItem*i){return owns_class(u,l,i);}
+static bool set_go(void*u,MarvelProductPrologueLayer*l,const MarvelPrologueLayerItem*i){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticTextureSource*s=item_entry(r,i);if(l!=&r->layer)return false;
+ if(s)return marvel_product_prologue_texture_set_game_object(s->texture);
+ if(camera_item(r,i))return marvel_product_prologue_camera_set_game_object(r->camera.camera);
+ MarvelDiagnosticBlockSource*b=block_item(r,i);if(b)return marvel_product_prologue_camblock_set_game_object(b->block);
+ MarvelDiagnosticPathSource*p=path_item(r,i);return p&&marvel_product_prologue_path_set_game_object(p->path);
+}
+static bool set_template(void*u,MarvelProductPrologueLayer*l,const MarvelPrologueLayerItem*i){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticTextureSource*s=item_entry(r,i);if(l!=&r->layer)return false;
+ if(s)return marvel_product_prologue_texture_set_empty_template(s->texture);
+ if(camera_item(r,i))return marvel_product_prologue_camera_set_empty_template(r->camera.camera);
+ MarvelDiagnosticBlockSource*b=block_item(r,i);if(b)return marvel_product_prologue_camblock_set_empty_template(b->block);
+ MarvelDiagnosticPathSource*p=path_item(r,i);return p&&marvel_product_prologue_path_set_empty_template(p->path);
+}
+static bool append_data(void*u,MarvelProductPrologueLayer*l,const MarvelPrologueLayerItem*i){
+ MarvelPrologueDiagnosticReader*r=u;MarvelDiagnosticTextureSource*s=item_entry(r,i);
+ if(l!=&r->layer)return false;
+ bool ok=false;MarvelDiagnosticBlockSource*b=block_item(r,i);
+ if(s)ok=marvel_product_prologue_texture_append(s->texture);
+ else if(camera_item(r,i))ok=marvel_product_prologue_camera_append(r->camera.camera);
+ else if(b)ok=marvel_product_prologue_camblock_append(b->block);
+ else{MarvelDiagnosticPathSource*p=path_item(r,i);ok=p&&marvel_product_prologue_path_append(p->path);}
+ return ok&&marvel_prologue_scene_append_data(r->scene,l,i);
+}
+static bool no_tail(void*u,MarvelProductPrologueLayer*l){
+ /* This owner cannot reach source tail with current ten rows; no
+    fake exact EOF, no PlayfieldPath load, no scene cache publication. */
+ (void)l;return fail(u);
+}
+bool marvel_prologue_diagnostic_reader_prepare(MarvelPrologueDiagnosticReader*r,const MarvelPrologueDiagnosticReaderOps*o,MarvelPrologueSceneOwner*s,const MarvelPrologueSceneContentLoad*d,const MarvelStage01TypedCatalog*c,const MarvelCookedSceneData*scene,MarvelSourceNewGuidOwner*guid){
+ if(!r||r->prepared||!o||!s||!d||!c||!scene||!guid||!s->diagnostic||!s->diagnostic_prefix_read||s->diagnostic_content!=d||
+    !marvel_prologue_scene_content_owns_read(d,s,c->accepted_scene)||!o->owns_reader||!o->retain_gameobjectdata||!o->owns_gameobjectdata||!o->read_gameobjectdata_base||!o->retain_native_texture_actor||!o->owns_native_texture_actor||
+    !o->owns_guid_owner||!o->retain_source_component||!o->owns_source_component||!o->unlink_original||!o->read_original_object_base||!o->read_original_priority||!o->load_original_texture||!o->owns_original_texture||!o->fault)return false;
+ *r=(MarvelPrologueDiagnosticReader){.ops=o,.scene=s,.content=d,.catalog=c,.source=scene,.guid=guid,.prepared=true};
+ r->layer_ops=(MarvelProductPrologueLayerOps){.ctx=r,.owns_visit=layer_visit,.owns_concrete_class=owns_class,.owns_item=owns_item,.read_count=layer_count,.read_item=layer_item,.construct_data=construct_data,.read_concrete=read_concrete,.set_game_object=set_go,.set_empty_template=set_template,.append_data=append_data,.read_actual_scene_tail=no_tail};
+ r->texture_ops=(MarvelPrologueTextureOps){.ctx=r,.owns_source=owns_source,.load_texture=texture_load,.owns_texture=texture_owns,.fault=texture_fault,.diagnostic_construct_base=construct_base,.diagnostic_read_base=read_base};
+ if(!live(r)||!o->owns_guid_owner(o->ctx,r,guid)||!exact_row(r,c->objects,NULL)||!exact_row(r,c->objects+1,NULL)||
+    !marvel_product_prologue_layer_prepare_diagnostic(&r->layer,&r->layer_ops,c,scene,d,s,marvel_prologue_scene_actual_go_list(s),s->scene)||!marvel_prologue_scene_bind_layer(s,&r->layer))return fail(r);
+ return true;
+}
+bool marvel_prologue_diagnostic_reader_bind_camera(MarvelPrologueDiagnosticReader*r,const MarvelDiagnosticCameraRootOps*o){
+ if(!live(r)||r->entered||r->camera_root||!o||!o->retain_native_camera||!o->owns_native_camera||!o->retain_component||!o->owns_component||
+ !o->unlink_original||!o->read_object_base||!o->read_priority||!o->read_editor||!o->read_renderer||!o->read_resolution||!o->read_cheat7||!o->read_active||
+ !exact_camera_row(r,r->catalog->objects+2))return false;
+ r->camera_root=o;
+ r->camera_ops=(MarvelPrologueCameraOps){.ctx=r,.owns_source=camera_source,.read_base_source=camera_read_base,.read_editor=camera_editor,.read_render_size=camera_render_size,
+ .read_game_resolution=camera_resolution,.position_boundaries=camera_boundaries,.store_position_dirty=camera_position,.fault=camera_fault,.diagnostic_ctor_part=camera_part,
+ .diagnostic_construct_base=camera_base_ctor,.diagnostic_renderer_present=camera_renderer_present};return true;
+}
+bool marvel_prologue_diagnostic_reader_bind_path(MarvelPrologueDiagnosticReader*r,const MarvelDiagnosticPathRootOps*o){
+ if(!live(r)||r->entered||r->path_root||!r->camera_root||!o||!o->retain_native_path||!o->owns_native_path||
+ !o->retain_component||!o->owns_component||!o->unlink_original||!o->read_object_base||!o->read_priority||!o->read_waypoint_base||!o->read_waypoints||
+ !exact_path_row(r,r->catalog->objects+3,NULL))return false;
+ r->path_root=o;r->path_ops=(MarvelProloguePathOps){.ctx=r,.owns_source=path_source,.read_base_source=path_read_base,.fault=path_fault,
+ .diagnostic_ctor_list=path_ctor_list,.diagnostic_construct_base=path_ctor_base,.diagnostic_read_waypoint=path_read_waypoint,
+ .diagnostic_add_waypoint=path_add_waypoint};return true;
+}
+bool marvel_prologue_diagnostic_reader_enable_spawnpoint(MarvelPrologueDiagnosticReader*r){
+ if(!live(r)||r->entered||r->spawnpoint_enabled||!r->path_root||
+    !marvel_prologue_diagnostic_spawnpoint_row(r->catalog,r->catalog->objects+4))return false;
+ r->spawnpoint_enabled=true;return true;
+}
+bool marvel_prologue_diagnostic_reader_bind_camblock(MarvelPrologueDiagnosticReader*r,const MarvelDiagnosticBlockRootOps*o){
+ if(!live(r)||r->entered||r->block_root||!r->spawnpoint_enabled||!o||!o->retain_native_block||!o->owns_native_block||
+    !o->retain_component||!o->owns_component||!o->unlink_original||!o->read_object_base||!o->read_priority||
+    !o->read_cameo||!o->read_wave_base||!o->read_group||!o->add_wave||
+    !marvel_prologue_diagnostic_camblock_row(r->catalog,r->catalog->objects+5))return false;
+ r->block_root=o;
+ r->block_ops=(MarvelPrologueCamBlockOps){.ctx=r,.owns_source=block_source,.read_base_source=block_read_base,.fault=block_fault,
+   .diagnostic_ctor_part=block_ctor_part,.diagnostic_construct_base=block_ctor_base,
+   .diagnostic_read_cameo=block_read_cameo,.diagnostic_wave_part=block_wave_part,
+   .read_serializing=block_trigger_serializing,.read_active_scene=block_trigger_active,.first_waypoint=block_trigger_waypoint,
+   .read_resolution=block_trigger_resolution};return true;
+}
+bool marvel_prologue_diagnostic_reader_enable_camblock_001(MarvelPrologueDiagnosticReader*r){
+ if(!live(r)||r->entered||r->camblock_001_enabled||!r->block_root||!r->spawnpoint_enabled||
+    !marvel_prologue_diagnostic_camblock_row6(r->catalog,r->catalog->objects+6))return false;
+ r->camblock_001_enabled=true;return true;
+}
+bool marvel_prologue_diagnostic_reader_enable_camblock_002(MarvelPrologueDiagnosticReader*r){
+ if(!live(r)||r->entered||r->camblock_002_enabled||!r->camblock_001_enabled||!r->block_root||
+    !marvel_prologue_diagnostic_camblock_row7(r->catalog,r->catalog->objects+7))return false;
+ r->camblock_002_enabled=true;return true;
+}
+bool marvel_prologue_diagnostic_reader_enable_camblock_003(MarvelPrologueDiagnosticReader*r){
+ if(!live(r)||r->entered||r->camblock_003_enabled||!r->camblock_002_enabled||!r->block_root||
+    !marvel_prologue_diagnostic_camblock_row8(r->catalog,r->catalog->objects+8))return false;
+ r->camblock_003_enabled=true;return true;
+}
+bool marvel_prologue_diagnostic_reader_enable_camblock_005(MarvelPrologueDiagnosticReader*r){
+ if(!live(r)||r->entered||r->camblock_005_enabled||!r->camblock_003_enabled||!r->block_root||
+    !marvel_prologue_diagnostic_camblock_row9(r->catalog,r->catalog->objects+9))return false;
+ r->camblock_005_enabled=true;return true;
+}
+bool marvel_prologue_diagnostic_reader_bind_rusher_prefix(MarvelPrologueDiagnosticReader*r,const MarvelDiagnosticRusherOps*o){
+ if(!live(r)||r->entered||r->rusher_root||!r->camblock_005_enabled||!o||
+    !o->owns||!o->retain_native||!o->owns_native||!o->retain_part||!o->owns_part||!o->blocked||
+    !marvel_prologue_diagnostic_rusher_row(r->catalog,r->catalog->objects+10))return false;
+ r->rusher_root=o;return true;
+}
+bool marvel_prologue_diagnostic_reader_emit(MarvelPrologueDiagnosticReader*r){
+ if(!live(r)||r->entered)return false;r->entered=true;
+ /* Return false on first missing concrete source class; no full read. */
+ if(!marvel_product_prologue_layer_emit(&r->layer))return fail(r);return true;
+}
+static const MarvelDiagnosticTextureSource*source_entry(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x){
+ if(!live(r)||!x||!x->object||!x->native||!x->incarnation)return NULL;
+ for(size_t i=0;i<2;i++){
+  const MarvelDiagnosticTextureSource*s=r->textures+i;
+  if(s->texture&&x->object==s->texture&&x->native==&s->texture->native.obj&&s->data&&x->incarnation==s->data->incarnation&&s->actor_registered&&r->ops->owns_native_texture_actor(r->ops->ctx,r,s->texture,x->incarnation))return s;
+ }
+ return NULL;
+}
+bool marvel_prologue_diagnostic_texture_source_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueLayerItem*i,MarvelPrologueSceneObjectRef*out){
+ if(!live(r)||!out||!i)return false;size_t k;
+ if(!exact_row(r,i->typed,&k))return false;const MarvelDiagnosticTextureSource*s=r->textures+k;
+ if(!s->texture||i->data!=s->data||i->body!=&s->texture->native.obj||i->incarnation!=s->data->incarnation||!s->base_read)return false;
+ MarvelPrologueSceneObjectRef x={s->texture,i->body,i->incarnation};
+ if(!source_entry(r,&x))return false;*out=x;return true;
+}
+bool marvel_prologue_diagnostic_texture_owns_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x){return source_entry(r,x)!=NULL;}
+bool marvel_prologue_diagnostic_texture_source_id(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x,MarvelCookedGuid*out){
+ const MarvelDiagnosticTextureSource*s=source_entry(r,x);if(!out||!s||!s->base_read||!same_guid(s->id,s->texture->typed->common.id))return false;*out=s->id;return true;
+}
+bool marvel_prologue_diagnostic_texture_source_scene(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x,const Scene**out){
+ const MarvelDiagnosticTextureSource*s=source_entry(r,x);if(!out||!s)return false;*out=s->source_scene;return true;
+}
+static const MarvelDiagnosticCameraSource*camera_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x){
+ if(!r||!x||!r->camera.camera||!camera_retained(r,r->camera.camera)||!r->camera.base_read||!r->camera.actor_registered||
+ x->object!=r->camera.camera||x->native!=&r->camera.camera->native.obj||x->incarnation!=r->camera.data->incarnation)return NULL;
+ return &r->camera;
+}
+static const MarvelDiagnosticPathSource*path_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x){
+ if(!r||!x)return NULL;
+ for(size_t i=0;i<2;++i){
+  const MarvelDiagnosticPathSource*s=r->paths+i;MarvelProloguePathActor*p=s->path;
+  if(p&&x->object==p&&x->native==&p->native&&x->incarnation==p->data->incarnation&&path_retained(r,p,NULL)&&path_complete(s,p,i))return s;
+ }
+ return NULL;
+}
+static const MarvelDiagnosticBlockSource*block_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x){
+ if(!r||!x)return NULL;
+ const MarvelDiagnosticBlockSource*s=x->object==r->block.block?&r->block:
+    (x->object==r->block_001.block?&r->block_001:x->object==r->block_002.block?&r->block_002:x->object==r->block_003.block?&r->block_003:x->object==r->block_005.block?&r->block_005:NULL);
+ if(!s||!s->block||!block_complete(r,s->block)||x->native!=&s->block->native.obj||x->incarnation!=s->data->incarnation)return NULL;
+ return s;
+}
+bool marvel_prologue_diagnostic_reader_source_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueLayerItem*i,MarvelPrologueSceneObjectRef*out){
+ if(!r||!i||!out||!live(r))return false;
+ if(marvel_prologue_diagnostic_texture_source_ref(r,i,out))return true;
+ if(camera_item((MarvelPrologueDiagnosticReader*)r,i)){
+  MarvelPrologueSceneObjectRef x={r->camera.camera,i->body,i->incarnation};
+  if(!camera_ref(r,&x))return false;*out=x;return true;
+ }
+ MarvelDiagnosticBlockSource*b=block_item((MarvelPrologueDiagnosticReader*)r,i);
+ if(b){
+  MarvelPrologueSceneObjectRef x={b->block,i->body,i->incarnation};
+  if(!block_ref(r,&x))return false;*out=x;return true;
+ }
+ MarvelDiagnosticPathSource*p=path_item((MarvelPrologueDiagnosticReader*)r,i);
+ if(!p)return false;MarvelPrologueSceneObjectRef x={p->path,i->body,i->incarnation};
+ if(!path_ref(r,&x))return false;*out=x;return true;
+}
+bool marvel_prologue_diagnostic_reader_owns_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x){
+ return marvel_prologue_diagnostic_texture_owns_ref(r,x)||camera_ref(r,x)||path_ref(r,x)||block_ref(r,x);
+}
+bool marvel_prologue_diagnostic_reader_source_id(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x,MarvelCookedGuid*out){
+ if(marvel_prologue_diagnostic_texture_source_id(r,x,out))return true;
+ if(!out)return false;
+ const MarvelDiagnosticCameraSource*s=camera_ref(r,x);
+ if(s){if(!same_guid(s->id,s->camera->typed->common.id))return false;*out=s->id;return true;}
+ const MarvelDiagnosticBlockSource*b=block_ref(r,x);if(b){*out=b->id;return true;}
+ const MarvelDiagnosticPathSource*p=path_ref(r,x);if(!p||!same_guid(p->id,p->path->typed->common.id))return false;*out=p->id;return true;
+}
+bool marvel_prologue_diagnostic_reader_source_scene(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x,const Scene**out){
+ if(marvel_prologue_diagnostic_texture_source_scene(r,x,out))return true;
+ if(!out)return false;
+ const MarvelDiagnosticCameraSource*s=camera_ref(r,x);if(s){*out=s->source_scene;return true;}
+ const MarvelDiagnosticBlockSource*b=block_ref(r,x);if(b){*out=b->source_scene;return true;}
+ const MarvelDiagnosticPathSource*p=path_ref(r,x);if(!p)return false;*out=p->source_scene;return true;
+}
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_prologue_diagnostic_reader.h BYTE 0 =====
+#ifndef MARVEL_PROLOGUE_DIAGNOSTIC_READER_H
+#define MARVEL_PROLOGUE_DIAGNOSTIC_READER_H
+#include "marvel_prologue_scene_owner.h"
+#include "marvel_product_prologue_texture.h"
+#include "marvel_product_prologue_camera.h"
+#include "marvel_product_prologue_camblock.h"
+#include "marvel_prologue_diagnostic_rusher.h"
+#include "marvel_source_identity_time.h"
+#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+typedef struct MarvelPrologueDiagnosticReader MarvelPrologueDiagnosticReader;
+typedef enum MarvelDiagnosticReaderFault {MDR_NONE,MDR_CLASS_UNAVAILABLE,MDR_TEXTURE_RESOURCE,MDR_SOURCE_OCCURRENCE,MDR_TRIGGER_SOURCE,MDR_RUSHER_PREFIX} MarvelDiagnosticReaderFault;
+typedef enum MarvelDiagnosticTextureSourceAllocation {
+ MDTS_HITS=1,MDTS_PRIORITY_CTOR,MDTS_OVERRIDE_PRIORITY,MDTS_PROPERTIES_CTOR,MDTS_CHILDREN,MDTS_PROPERTIES_READ,MDTS_PRIORITY_READ
+} MarvelDiagnosticTextureSourceAllocation;
+typedef struct MarvelDiagnosticSourceCollection {
+ uint64_t identity;
+ MarvelCookedBytes values[5];
+ size_t count;
+} MarvelDiagnosticSourceCollection;
+typedef struct MarvelDiagnosticSourcePriority {MarvelCookedBytes id;uint64_t identity;} MarvelDiagnosticSourcePriority;
+typedef struct MarvelDiagnosticTextureSource {
+ MarvelProloguePhysicalData*data;
+ MarvelProloguePhysicalTexture*texture;
+ const Scene*source_scene;const void*creator;
+ MarvelCookedGuid ctor_guid,id;
+ int64_t ctor_disposed_time,set_disposed_time;
+ MarvelDiagnosticSourceCollection hits,ctor_properties,read_properties,children;
+ MarvelDiagnosticSourcePriority ctor_priority,override_priority,read_priority;
+ MarvelCookedBytes texture_path;
+ float crop_pos[2],crop_size[2],origin[2],parallax[2],rotation;
+ uint8_t texture_color[4],triggered_color[4];
+ bool horizontal_flip,vertical_flip,translucent;
+ bool source_focus,dirty,force_network_sync,send_reliable;
+ unsigned saved_scope,ctor_unlinks;
+ bool actor_registered,base_constructed,base_read,path_loaded;
+} MarvelDiagnosticTextureSource;
+typedef struct MarvelDiagnosticCameraSource {
+ MarvelProloguePhysicalData*data;
+ MarvelProloguePhysicalCamera*camera;
+ const Scene*source_scene;const void*creator;
+ MarvelCookedGuid ctor_guid,id;
+ int64_t ctor_disposed_time,set_disposed_time;
+ MarvelDiagnosticSourceCollection hits,ctor_properties,read_properties,children;
+ MarvelDiagnosticSourcePriority ctor_priority,override_priority,read_priority;
+ uint64_t components[MDTS_PRIORITY_READ+MPCC_FADER+1];
+ const void*component_ptr[MDTS_PRIORITY_READ+MPCC_FADER+1];
+ unsigned ctor_parts,editor_reads,renderer_reads,resolution_reads,boundary_reads,ctor_unlinks,saved_scope;
+ bool actor_registered,source_focus,dirty,force_network_sync,send_reliable,base_constructed,base_read;
+} MarvelDiagnosticCameraSource;
+typedef enum MarvelDiagnosticCameraGetter {
+ MDC_EDITOR_ZOOM=1,MDC_EDITOR_FADE,MDC_RENDERER_TEST,MDC_RENDERER_SIZE,
+ MDC_RESOLUTION_X,MDC_RESOLUTION_Y,MDC_CHEAT7,MDC_ACTIVE_TEST,MDC_ACTIVE_LOCK,MDC_ACTIVE_PLAYFIELD
+} MarvelDiagnosticCameraGetter;
+typedef struct MarvelDiagnosticCameraRootOps {
+ void*ctx;
+ bool(*retain_native_camera)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamera*,uint64_t);
+ bool(*owns_native_camera)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamera*,uint64_t);
+ /* 1..MDTS_PRIORITY_READ actual base source components.
+    MDTS_PRIORITY_READ+MPCC_* actual derived/base camera ctor objects;
+    identities independent and distinct even for embedded CLR carriers. */
+ bool(*retain_component)(void*,MarvelPrologueDiagnosticReader*,MarvelDiagnosticCameraSource*,unsigned,const void*,uint64_t*);
+ bool(*owns_component)(void*,const MarvelPrologueDiagnosticReader*,const MarvelDiagnosticCameraSource*,unsigned,const void*,uint64_t);
+ bool(*unlink_original)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamera*,uint64_t);
+ bool(*read_object_base)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamera*,const MarvelStage01TypedActor*);
+ bool(*read_priority)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamera*,MarvelDiagnosticSourcePriority*,MarvelCookedBytes);
+ /* Source getter occurrence from actual retained Main Renderer,
+    EngineSettings, released CheatManager and Scene Active backing. */
+ bool(*read_editor)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamera*,MarvelDiagnosticCameraGetter,bool*);
+ bool(*read_renderer)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamera*,MarvelDiagnosticCameraGetter,bool*,float*,float*);
+ bool(*read_resolution)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamera*,MarvelDiagnosticCameraGetter,float*,float*);
+ bool(*read_cheat7)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamera*,MarvelDiagnosticCameraGetter,int*);
+ bool(*read_active)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamera*,MarvelDiagnosticCameraGetter,const Scene**);
+} MarvelDiagnosticCameraRootOps;
+typedef enum MarvelDiagnosticPathComponent {
+ MDP_SEGMENT_LIST=MDTS_PRIORITY_READ+1,MDP_WAYPOINT_LIST,MDP_WAYPOINT0,MDP_WAYPOINT1
+} MarvelDiagnosticPathComponent;
+typedef struct MarvelDiagnosticPathSource {
+ MarvelProloguePhysicalData*data;
+ MarvelProloguePathActor*path;
+ const Scene*source_scene;const void*creator;
+ MarvelCookedGuid ctor_guid,id;
+ int64_t ctor_disposed_time,set_disposed_time;
+ MarvelDiagnosticSourceCollection hits,ctor_properties,read_properties,children;
+ MarvelDiagnosticSourcePriority ctor_priority,override_priority,read_priority;
+ uint64_t components[MDP_WAYPOINT1+1];const void*component_ptr[MDP_WAYPOINT1+1];
+ const MarvelPrologueWaypointInfo*waypoint_objects[2];
+ unsigned ctor_lists,waypoint_reads,waypoint_adds,ctor_unlinks,saved_scope;
+ bool actor_registered,source_focus,dirty,force_network_sync,send_reliable,base_constructed,base_read;
+} MarvelDiagnosticPathSource;
+typedef struct MarvelDiagnosticPathRootOps {
+ void*ctx;
+ bool(*retain_native_path)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePathActor*,uint64_t);
+ bool(*owns_native_path)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePathActor*,uint64_t);
+ bool(*retain_component)(void*,MarvelPrologueDiagnosticReader*,MarvelDiagnosticPathSource*,unsigned,const void*,uint64_t*);
+ bool(*owns_component)(void*,const MarvelPrologueDiagnosticReader*,const MarvelDiagnosticPathSource*,unsigned,const void*,uint64_t);
+ bool(*unlink_original)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePathActor*,uint64_t);
+ bool(*read_object_base)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePathActor*,const MarvelStage01TypedActor*);
+ bool(*read_priority)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePathActor*,MarvelDiagnosticSourcePriority*,MarvelCookedBytes);
+ /* Exact #1787 BinaryContentManager.Singleton/Read then nested
+    #1793 typed WaypointInfo constructor/base read and #1787 get_Waypoints.
+    Source objects and list are retained independently. */
+ bool(*read_waypoint_base)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePathActor*,size_t,MarvelPrologueWaypointInfo*,const MarvelCookedRoleField*,const MarvelCookedRoleField*);
+ bool(*read_waypoints)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePathActor*,size_t,const MarvelPrologueWaypointInfo*,const MarvelProloguePathSourceList*);
+} MarvelDiagnosticPathRootOps;
+typedef enum MarvelDiagnosticBlockComponent {
+ MDB_FSM=MDTS_PRIORITY_READ+MPBC_FSM,MDB_CAMEO_CTOR=MDTS_PRIORITY_READ+MPBC_CAMEO,
+ MDB_CAMEO_READ,MDB_WAVE0,MDB_WAVE0_GROUP_CTOR,MDB_WAVE0_GROUP_READ,
+ MDB_WAVE1,MDB_WAVE1_GROUP_CTOR,MDB_WAVE1_GROUP_READ,
+ MDB_WAVE2,MDB_WAVE2_GROUP_CTOR,MDB_WAVE2_GROUP_READ,
+ MDB_WAVE3,MDB_WAVE3_GROUP_CTOR,MDB_WAVE3_GROUP_READ,
+ MDB_WAVE4,MDB_WAVE4_GROUP_CTOR,MDB_WAVE4_GROUP_READ,
+ MDB_WAVE5,MDB_WAVE5_GROUP_CTOR,MDB_WAVE5_GROUP_READ,
+ MDB_WAVE6,MDB_WAVE6_GROUP_CTOR,MDB_WAVE6_GROUP_READ,
+ MDB_WAVE7,MDB_WAVE7_GROUP_CTOR,MDB_WAVE7_GROUP_READ,
+ MDB_WAVE8,MDB_WAVE8_GROUP_CTOR,MDB_WAVE8_GROUP_READ
+} MarvelDiagnosticBlockComponent;
+typedef struct MarvelDiagnosticBlockSource {
+ MarvelProloguePhysicalData*data;MarvelProloguePhysicalCamBlock*block;
+ const Scene*source_scene;const void*creator;MarvelCookedGuid ctor_guid,id;
+ int64_t ctor_disposed_time,set_disposed_time;
+ MarvelDiagnosticSourceCollection hits,ctor_properties,read_properties,children;
+ MarvelDiagnosticSourcePriority ctor_priority,override_priority,read_priority;
+ uint64_t components[MDB_WAVE8_GROUP_READ+1];const void*component_ptr[MDB_WAVE8_GROUP_READ+1];
+ unsigned ctor_parts,ctor_unlinks,saved_scope,wave_part[9];
+ unsigned name_editor_reads,trigger_serializing_reads,trigger_active_reads,trigger_queries,trigger_resolution_reads;
+ const Scene*trigger_scene;const void*trigger_type;const MarvelPrologueSceneTypeCache*trigger_cache;
+ bool actor_registered,source_focus,dirty,force_network_sync,send_reliable,base_constructed,base_read,cameo_read;
+} MarvelDiagnosticBlockSource;
+typedef struct MarvelDiagnosticBlockRootOps {
+ void*ctx;
+ bool(*retain_native_block)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,uint64_t);
+ bool(*owns_native_block)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamBlock*,uint64_t);
+ bool(*retain_component)(void*,MarvelPrologueDiagnosticReader*,MarvelDiagnosticBlockSource*,unsigned,const void*,uint64_t*);
+ bool(*owns_component)(void*,const MarvelPrologueDiagnosticReader*,const MarvelDiagnosticBlockSource*,unsigned,const void*,uint64_t);
+ bool(*unlink_original)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,uint64_t);
+ bool(*read_object_base)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,const MarvelStage01TypedActor*);
+ bool(*read_priority)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,MarvelDiagnosticSourcePriority*,MarvelCookedBytes);
+ /* #1187 new GameObjectHandle from read Guid, distinct from ctor handle. */
+ bool(*read_cameo)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,MarvelCookedGuid*,const MarvelCookedRoleField*);
+ /* #1223 base reader and separate #1895 GroupID nested source read;
+    #1187 get_Waves/Add visits exact separate source wave object. */
+ bool(*read_wave_base)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,size_t,MarvelPrologueDiagnosticWave*);
+ bool(*read_group)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,size_t,MarvelPrologueGroupId*,const MarvelCookedRoleField*);
+ bool(*add_wave)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalCamBlock*,size_t,MarvelPrologueDiagnosticWave*,const MarvelPrologueCameraList*);
+ /* Actual #693 setter -> #734 source getter occurrences. Optional
+    until genuine root available; absence fails AT reached setter,
+    before any remaining source Read or native append. */
+ bool(*read_trigger_serializing)(void*,MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamBlock*,bool*);
+ bool(*read_trigger_active)(void*,MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamBlock*,unsigned,const Scene**);
+ bool(*query_trigger_waypoint)(void*,MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamBlock*,const Scene*,const void**,const MarvelPrologueSceneTypeCache**);
+ bool(*read_trigger_resolution)(void*,MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalCamBlock*,unsigned,float*,float*);
+} MarvelDiagnosticBlockRootOps;
+typedef struct MarvelPrologueDiagnosticReaderOps {
+ void*ctx;
+ /* Actual R57 source reader current source manager/cache/serializer,
+    exact typed reader occurrence and native source owner. */
+ bool(*owns_reader)(void*,const MarvelPrologueDiagnosticReader*);
+ bool(*retain_gameobjectdata)(void*,MarvelPrologueDiagnosticReader*,const MarvelStage01TypedActor*,MarvelProloguePhysicalData*,uint64_t*,uint64_t*);
+ bool(*owns_gameobjectdata)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalData*);
+ bool(*read_gameobjectdata_base)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalData*);
+ bool(*retain_native_texture_actor)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalTexture*,uint64_t);
+ bool(*owns_native_texture_actor)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalTexture*,uint64_t);
+ bool(*owns_guid_owner)(void*,const MarvelPrologueDiagnosticReader*,const MarvelSourceNewGuidOwner*);
+ bool(*retain_source_component)(void*,MarvelPrologueDiagnosticReader*,MarvelDiagnosticTextureSource*,MarvelDiagnosticTextureSourceAllocation,const void*,uint64_t*);
+ bool(*owns_source_component)(void*,const MarvelPrologueDiagnosticReader*,const MarvelDiagnosticTextureSource*,MarvelDiagnosticTextureSourceAllocation,const void*,uint64_t);
+ /* Actual #9718 MessageSystem.UnlinkAll and source class reader base
+    BeginRead/EndRead/RenderPriority reader occurrence, no generic no-op. */
+ bool(*unlink_original)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalTexture*,uint64_t);
+ bool(*read_original_object_base)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalTexture*,const MarvelStage01TypedActor*);
+ bool(*read_original_priority)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalTexture*,MarvelDiagnosticSourcePriority*,MarvelCookedBytes);
+ /* Actual #17677 ShouldLoadFile and LoadContent<ReloadableTexture>.
+    Real same source manager selected by source path/flags; actual
+    retained native logical texture lease (not atlas sheet pretending
+    to be original 2565-wide image). */
+ bool(*load_original_texture)(void*,MarvelPrologueDiagnosticReader*,MarvelProloguePhysicalTexture*,MarvelCookedBytes,MarvelPrologueTextureLease*);
+ bool(*owns_original_texture)(void*,const MarvelPrologueDiagnosticReader*,const MarvelProloguePhysicalTexture*,const MarvelPrologueTextureLease*);
+ void(*fault)(void*,MarvelPrologueDiagnosticReader*);
+} MarvelPrologueDiagnosticReaderOps;
+struct MarvelPrologueDiagnosticReader {
+ const MarvelPrologueDiagnosticReaderOps*ops;
+ MarvelPrologueSceneOwner*scene;
+ const MarvelPrologueSceneContentLoad*content;
+ const MarvelStage01TypedCatalog*catalog;
+ const MarvelCookedSceneData*source;
+ MarvelSourceNewGuidOwner*guid;
+ MarvelProductPrologueLayer layer;
+ MarvelProductPrologueLayerOps layer_ops;
+ MarvelPrologueTextureOps texture_ops;
+ const MarvelDiagnosticCameraRootOps*camera_root;
+ MarvelPrologueCameraOps camera_ops;
+ MarvelDiagnosticCameraSource camera;
+ const MarvelDiagnosticPathRootOps*path_root;
+ MarvelProloguePathOps path_ops;
+ MarvelDiagnosticPathSource paths[2];
+ const MarvelDiagnosticBlockRootOps*block_root;
+ MarvelPrologueCamBlockOps block_ops;
+ MarvelDiagnosticBlockSource block,block_001,block_002,block_003,block_005;
+ const MarvelDiagnosticRusherOps*rusher_root;
+ MarvelDiagnosticRusher*rusher_prefix;
+ unsigned block_count;
+ MarvelProloguePhysicalData*wrappers[67];
+ MarvelDiagnosticTextureSource textures[2];
+ unsigned wrapper_count,texture_count,camera_count,path_count;
+ size_t blocked_ordinal;MarvelCookedStageType blocked_type;MarvelDiagnosticReaderFault failure;
+ bool prepared,entered,failed,spawnpoint_enabled,camblock_001_enabled,camblock_002_enabled,camblock_003_enabled,camblock_005_enabled;
+};
+/* Genuine R57 scope3, R80 prefix already consumed. Rows0/1 are actual
+   TextureGameObjects. Optional distinct R82 camera root binds exact row2
+   only after both source textures loaded/appended. Optional R83 path
+   root exact row3 after row2, optional row4 and row5 only after
+   explicit source-specific binding. R98 separately enables row6;
+   R99 separately enables row7; R100 separately enables row8.
+   R101 separately enables row9 (authored _005); R102 may reach
+   exact row10 ctor/Read prefix but never admits a c

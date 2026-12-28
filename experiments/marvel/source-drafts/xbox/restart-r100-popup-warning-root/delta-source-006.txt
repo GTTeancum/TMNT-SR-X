@@ -1,0 +1,2388 @@
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_frontend_disc_provider.h BYTE 10230 =====
+elProductDashItem*);
+bool marvel_product_frontend_disc_begin_early_control(MarvelProductFrontendDiscProvider*,MarvelProductEarlyMenuKind,const MarvelNativeMenuControl*);
+bool marvel_product_frontend_disc_end_early_control(MarvelProductFrontendDiscProvider*,const MarvelNativeMenuControl*);
+bool marvel_product_frontend_disc_owns_early_global_load(MarvelProductFrontendDiscProvider*,uint64_t,MarvelCookedBytes);
+bool marvel_product_frontend_disc_owns_early_raw(void*,const MarvelProductContentContext*,MarvelCookedBytes);
+/* Original registered Main ContextInfo/ContentManager exists before its
+ * source class constructor. Actual default LoadContent may still select
+ * the actual global manager using live UseGlobal or existing global key. */
+bool marvel_product_frontend_disc_read_registered_main_menu(MarvelProductFrontendDiscProvider*,uint64_t actual_context,uint64_t actual_ticket,const char*,uint64_t*,MarvelCookedBytes*);
+bool marvel_product_frontend_disc_bind_registered_main_typed(MarvelProductFrontendDiscProvider*,uint64_t actual_context,uint64_t actual_ticket,uint64_t content,const MarvelFrontendMenu*);
+bool marvel_product_frontend_disc_begin_registered_main_notification(MarvelProductFrontendDiscProvider*,const struct MarvelProductMainMenuInit*,const struct MarvelProductMainMenuItem*);
+bool marvel_product_frontend_disc_end_registered_main_notification(MarvelProductFrontendDiscProvider*,const struct MarvelProductMainMenuItem*);
+bool marvel_product_frontend_disc_owns_registered_main_menu(MarvelProductFrontendDiscProvider*,uint64_t actual_context,uint64_t actual_ticket,uint64_t content,const MarvelFrontendMenu*);
+bool marvel_product_frontend_disc_begin_registered_main_control(MarvelProductFrontendDiscProvider*,uint64_t actual_context,uint64_t actual_ticket,const MarvelNativeMenuControl*);
+bool marvel_product_frontend_disc_end_registered_main_control(MarvelProductFrontendDiscProvider*,const MarvelNativeMenuControl*);
+bool marvel_product_frontend_disc_owns_registered_global_load(MarvelProductFrontendDiscProvider*,uint64_t,MarvelCookedBytes);
+/* Actual exact source NinePatch/texture visit selects existing global
+ * MMTX cache if original default route does; no second source texture. */
+bool marvel_product_frontend_disc_load_registered_main_texture(MarvelProductFrontendDiscProvider*,MarvelProductMenuTextureContent*local,MarvelProductMenuTextureContent*global,MarvelCookedBytes,const MarvelNativeControllerTexture**);
+/* Actual registered Logo context resource preparation: only private
+ * manifest metadata. Actual first/subsequent source LoadNextLogo visits
+ * acquire shared native master through real ContentManager routing. */
+bool marvel_product_frontend_disc_prepare_logo_content(MarvelProductFrontendDiscProvider*,MarvelStage01NativeLogoContent*,uint64_t actual_context,uint64_t actual_ticket,const char *animation_manifest,const uint8_t[32],const char *static_manifest,const uint8_t[32]);
+bool marvel_product_frontend_disc_owns_logo_global_load(MarvelProductFrontendDiscProvider*,uint64_t,MarvelCookedBytes);
+bool marvel_product_frontend_disc_retire_logo_global(MarvelProductFrontendDiscProvider*,uint64_t completed_frame);
+/* Actual VideoContext.Init source LoadContent<Video> after original base
+ * Init and display-shader disable, on actual registered loader. This is
+ * not a preloaded video object or an invented scope. */
+bool marvel_product_frontend_disc_prepare_video_source(MarvelProductFrontendDiscProvider*,MarvelStage01OpeningVideoProofOwner*,
+ uint64_t context,uint64_t ticket,MarvelCookedBytes original_key,const char *manifest,const uint8_t expected_sha[32]);
+bool marvel_product_frontend_disc_owns_video_source(MarvelProductFrontendDiscProvider*,const MarvelStage01OriginalVideoSourceLease*,uint64_t context);
+/* Called only after actual VideoContext.Uninit and VideoPlayer.Dispose,
+ * source native decoder/audio/source borrows detached, before registry
+ * retires this real ContextInfo. Actual global cache remains retained. */
+bool marvel_product_frontend_disc_retire_video_source(MarvelProductFrontendDiscProvider*,MarvelStage01OpeningVideoProofOwner*,uint64_t context,uint64_t completed_frame);
+bool marvel_product_frontend_disc_retire_video_global(MarvelProductFrontendDiscProvider*,uint64_t completed_frame);
+
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_global_provider.c BYTE 0 =====
+#include "marvel_product_global_provider.h"
+#include <string.h>
+static bool fail(MarvelProductGlobalProvider*p){if(p)p->failed=true;return false;}
+static bool live(const MarvelProductGlobalProvider*p){return p&&p->prepared&&!p->failed&&p->globals&&p->source;}
+static bool owns_epoch(void*u,uint64_t g){MarvelProductGlobalProvider*p=u;return live(p)&&g&&p->source->owns_actual_application(p->source->ctx,g);}
+static bool ctor_visit(void*u,MarvelProductCtorStep s,MarvelCookedBytes bytes,uint64_t*out){
+ MarvelProductGlobalProvider*p=u;if(!live(p)||!p->ctor_bound||!out||!marvel_product_global_services_ctor_current(p->globals,s)||s>=MARVEL_CTOR_COUNT)return false;
+ if(marvel_product_native_platform_ctor_supports(s))return marvel_product_native_platform_ctor_visit(p->platform,s,bytes,out);
+ if(marvel_product_settings_ctor_supports(s))return marvel_product_settings_ctor_visit(p->settings,s,bytes,out);
+ const MarvelProductCtorLeaf*l=p->source->ctor+s;return l->visit&&l->owns&&l->visit(l->ctx,s,bytes,out)&&*out&&l->owns(l->ctx,s,*out);
+}
+static bool ctor_owns(void*u,MarvelProductCtorStep s,uint64_t id){
+ MarvelProductGlobalProvider*p=u;if(!live(p)||!p->ctor_bound||!id||s>=MARVEL_CTOR_COUNT)return false;
+ if(marvel_product_native_platform_ctor_supports(s))return marvel_product_native_platform_ctor_owns(p->platform,s,id);
+ if(marvel_product_settings_ctor_supports(s))return marvel_product_settings_ctor_owns(p->settings,s,id);
+ const MarvelProductCtorLeaf*l=p->source->ctor+s;return l->owns&&l->owns(l->ctx,s,id);
+}
+static bool settings_id(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&p->source->read_settings_identity(p->source->ctx,out);}
+static bool renderer_prefix(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->renderer_prefix_bound)&&marvel_product_boot_render_registration_prefix(p->render,out);}
+static bool renderer_tail(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->renderer_prefix_bound)&&marvel_product_boot_render_registration_tail(p->render,out);}
+static bool renderer_owns(void*u,uint64_t a,uint64_t b,uint64_t c){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->renderer_prefix_bound)&&marvel_product_boot_render_registration_owns_init(p->render,a,b,c);}
+static bool audio_class(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->context_prefix_bound)&&marvel_original_product_audio_select_class(p->audio,out);}
+static bool ctx_targets(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->context_prefix_bound)&&marvel_product_boot_render_registration_targets(p->render,out);}
+static bool ctx_targets_owns(void*u,uint64_t id){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->context_prefix_bound)&&marvel_product_boot_render_registration_owns_targets(p->render,id);}
+static bool ctx_tail(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->context_prefix_bound)&&marvel_product_boot_render_registration_derived(p->render,out);}
+static bool ctx_owns(void*u,uint64_t a,uint64_t t){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->context_prefix_bound)&&marvel_original_product_audio_owns_class(p->audio,a)&&marvel_product_boot_render_registration_owns_derived(p->render,a,t);}
+static bool character(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&marvel_product_source_character_singleton(p->singletons,out);}
+static bool player(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&marvel_product_source_player_singleton(p->singletons,out);}
+static bool character_init(void*u,uint64_t id,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&marvel_product_source_character_init(p->singletons,id,out);}
+static bool character_owns(void*u,uint64_t id,uint64_t receipt){MarvelProductGlobalProvider*p=u;return live(p)&&marvel_product_source_character_owns_init(p->singletons,id,receipt);}
+static bool branches(void*u,bool*online,size_t*debug){
+ MarvelProductGlobalProvider*p=u;MarvelCookedBytes raw={0};return live(p)&&(p->source_bound||p->start_prefix_bound)&&online&&debug&&
+ marvel_cooked_boot_engine_has_online_multiplayer(p->globals->engine,online,&raw)&&raw.size==1&&p->local->ops->source_debug_pack_count(p->local->ops->ctx,debug);
+}
+static bool packs(void*u,bool*out){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->start_prefix_bound)&&marvel_product_local_services_read_packs_enabled(p->local,out);}
+static bool cursor_load(MarvelProductGlobalProvider*p,uint64_t*out){
+ MarvelCookedBytes raw={0};if(p->cursor_ready||!marvel_cooked_boot_engine_cursor(p->globals->engine,&p->cursor_key,&raw)||!raw.data||!p->cursor_key.size||
+ !p->source->owns_actual_cursor_visit(p->source->ctx,p->platform->renderer,p->cursor_key)||
+ !marvel_product_frontend_anim_acquire(p->globals->frontend,p->cursor_key,(MarvelCookedBytes){0},0,&p->cursor_lease)||
+ !p->cursor_lease.view||!marvel_product_frontend_anim_owns(p->globals->frontend,p->cursor_key,&p->cursor_lease))return fail(p);
+ /* Original Renderer.SetCursorPath allocates actual Animator2d then
+  * set_AnimationSetPath: disable audio, LoadAnimationData, SetAnimationData
+  * and restore. Source message owner and any reached first frame real. */
+ animatorInit(&p->cursor,p->cursor_lease.view);const AnimMarvelMessageOps*m=p->source->cursor_actual_messages(p->source->ctx,&p->cursor);
+ if(!m||!animatorBindMarvelMessages(&p->cursor,m)||!animatorRequireMarvelClip(&p->cursor,0))return fail(p);
+ p->cursor.audioOff=true;animatorSetData(&p->cursor,p->cursor_lease.view);p->cursor.audioOff=false;
+ if(animatorMarvelMessageFault(&p->cursor)||!marvel_product_global_services_identity_begin(p->globals))return fail(p);
+ bool ok=*p->globals->serial<UINT64_MAX;if(ok)p->cursor_id=++*p->globals->serial;
+ if(!marvel_product_global_services_identity_end(p->globals)||!ok)return fail(p);
+ p->cursor_ready=true;*out=p->cursor_id;return true;
+}
+static bool cursor_owns(MarvelProductGlobalProvider*p,uint64_t id){return live(p)&&p->cursor_ready&&id&&id==p->cursor_id&&
+ p->cursor.set==p->cursor_lease.view&&!animatorMarvelMessageFault(&p->cursor)&&marvel_product_frontend_anim_owns(p->globals->frontend,p->cursor_key,&p->cursor_lease);}
+bool marvel_product_global_provider_cursor_hidden(const MarvelProductGlobalProvider*p){
+ /* Actual Renderer.RenderCursor returns before position/render when
+  * original Engine.MenuAllowMouse=false. No fabricated mouse edge. */
+ return p&&cursor_owns((MarvelProductGlobalProvider*)p,p->cursor_id)&&!p->globals->data->engine.menu_allow_mouse;
+}
+static const char spawn_key[]="SpawnSequences\\SpawnSequences";
+static MarvelCookedBytes skey(void){return (MarvelCookedBytes){(const uint8_t*)spawn_key,sizeof spawn_key-1};}
+static bool spawn_next(void*u,uint64_t*out){
+ MarvelProductGlobalProvider*p=u;if(!live(p)||!out||!marvel_product_global_services_step_current(p->globals,MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST)||
+    !marvel_product_global_services_identity_begin(p->globals))return false;
+ bool ok=*p->globals->serial<UINT64_MAX;if(ok)*out=++*p->globals->serial;
+ return marvel_product_global_services_identity_end(p->globals)&&ok;
+}
+static bool spawn_owns(MarvelProductGlobalProvider*p,uint64_t id){
+ return live(p)&&p->spawn&&id&&id==p->spawn->lease&&p->spawn->source_generation==p->globals->generation&&
+ p->spawn->catalog.source.data==p->spawn_source.data&&p->spawn->catalog.source.size==p->spawn_source.size&&p->spawn_ops->owns_source(p->spawn_ops->ctx,skey(),p->spawn_source,p->globals->generation);
+}
+static bool external(void*u,MarvelSourceGlobalBootStep s,uint64_t*out){
+ MarvelProductGlobalProvider*p=u;if(!live(p)||(!p->source_bound&&!(p->renderer_prefix_bound&&s==MARVEL_GLOBAL_ENGINE_INITIALIZE)&&!(p->context_prefix_bound&&s==MARVEL_GLOBAL_APPLY_DISPLAY_FILTER)&&!(p->start_prefix_bound&&(s==MARVEL_GLOBAL_PLATFORM_INIT||s==MARVEL_GLOBAL_CURSOR)))||
+ !out||!marvel_product_global_services_step_current(p->globals,s))return false;
+ switch(s){
+ case MARVEL_GLOBAL_ENGINE_INITIALIZE:return marvel_product_engine_initialize_visit(&p->engine_initialize,out);
+ case MARVEL_GLOBAL_APPLY_DISPLAY_FILTER:{int mode=-1;if(!marvel_product_settings_display_filter(&p->platform->settings,&mode)||mode<0||
+    !marvel_original_boot_display_filter(&p->render->composition,(unsigned)mode))return false;*out=p->platform->renderer;return *out!=0;}
+ case MARVEL_GLOBAL_PLATFORM_INIT:return marvel_product_native_platform_init(p->platform,p->controllers,out);
+ case MARVEL_GLOBAL_CURSOR:return cursor_load(p,out);
+ case MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST:
+    if(SDL_AtomicGet(&p->spawn_published)||p->spawn->lease||!marvel_stage01_product_global_content_read(p->globals->content,skey(),4u*1024u*1024u,&p->spawn_source)||
+       !marvel_native_spawn_sequence_load_source_identity(p->spawn,p->spawn_ops,skey(),p->spawn_source,p->globals->generation,p,spawn_next))return false;
+    *out=p->spawn->lease;if(!spawn_owns(p,*out))return fail(p);
+    /* Actual original Load singleton now published. Custom Setup worker
+     * observes release/acquire before reading typed list/lease/source. */
+    SDL_AtomicSet(&p->spawn_published,1);return true;
+ default:return false; /* no service catch-all */
+ }
+}
+static bool external_owns(void*u,MarvelSourceGlobalBootStep s,uint64_t id){
+ MarvelProductGlobalProvider*p=u;if(!live(p)||(!p->source_bound&&!(p->renderer_prefix_bound&&s==MARVEL_GLOBAL_ENGINE_INITIALIZE)&&!(p->context_prefix_bound&&s==MARVEL_GLOBAL_APPLY_DISPLAY_FILTER)&&!(p->start_prefix_bound&&(s==MARVEL_GLOBAL_PLATFORM_INIT||s==MARVEL_GLOBAL_CURSOR)))||!id)return false;
+ switch(s){
+ case MARVEL_GLOBAL_ENGINE_INITIALIZE:return marvel_product_engine_initialize_owns(&p->engine_initialize,id);
+ case MARVEL_GLOBAL_APPLY_DISPLAY_FILTER:{int mode=-1;return id==p->platform->renderer&&p->render->composition.filter_applied&&
+    marvel_product_settings_display_filter(&p->platform->settings,&mode)&&mode>=0&&p->render->composition.display_filter==(unsigned)mode;}
+ case MARVEL_GLOBAL_PLATFORM_INIT:return marvel_product_native_platform_owns_init(p->platform,id);
+ case MARVEL_GLOBAL_CURSOR:return cursor_owns(p,id);
+ case MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST:return SDL_AtomicGet(&p->spawn_published)!=0&&spawn_owns(p,id);
+ default:return false;
+ }
+}
+static bool animation_id(void*u,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&p->source->read_actual_animation_message_singleton(p->source->ctx,out);}
+bool marvel_product_global_provider_prepare(MarvelProductGlobalProvider*p,const MarvelProductGlobalProviderOps*o,MarvelProductGlobalServices*g,
+ MarvelProductNativePlatformCtor*platform,MarvelProductSettingsCtor*settings,MarvelProductPlatformController*controllers,MarvelProductBootRenderRegistration*render,
+ MarvelOriginalProductAudio*audio,MarvelProductSourceSingletons*singletons,MarvelProductPlayerSaveRegistry*saves,MarvelProductLocalServices*local,
+ MarvelProductBootOverlays*overlays,MarvelProductAchievementOwner*achievements,MarvelProductDebugOwner*debug,MarvelProductAnimationMessageOwner*anim,
+ const MarvelProductAnimationMessageOwnerOps*anim_ops,MarvelProductAttackLoadOwner*attack,MarvelNativeSpawnSequenceOwner*spawn,const MarvelNativeSpawnSequenceOps*spawn_ops){
+ if(!p||p->prepared||!o||!g||!platform||!settings||!controllers||!render||!audio||!singletons||!saves||!local||!overlays||!achievements||!debug||!anim||!anim_ops||!attack||!spawn||!spawn_ops||!spawn_ops->owns_source||
+ !o->owns_actual_application||!o->read_settings_identity||!o->read_actual_animation_message_singleton||!o->owns_actual_cursor_visit||!o->cursor_actual_messages)return false;
+ for(unsigned i=0;i<MARVEL_CTOR_COUNT;++i)if(!marvel_product_native_platform_ctor_supports((MarvelProductCtorStep)i)&&!marvel_product_settings_ctor_supports((MarvelProductCtorStep)i)&&(!o->ctor[i].visit||!o->ctor[i].owns))return false;
+ *p=(MarvelProductGlobalProvider){.source=o,.globals=g,.platform=platform,.settings=settings,.controllers=controllers,.render=render,.audio=audio,.singletons=singletons,.saves=saves,.local=local,.overlays=overlays,.achievements=achievements,.debug=debug,.animation_message=anim,.animation_ops=anim_ops,.attack=attack,.spawn=spawn,.spawn_ops=spawn_ops,.prepared=true};
+ p->ops=(MarvelProductGlobalServicesOps){.ctx=p,.owns_epoch=owns_epoch,.ctor_visit=ctor_visit,.owns_ctor=ctor_owns,.read_settings_identity=settings_id,.visit_external=external,.owns_external=external_owns,
+ .renderer_init_prefix=renderer_prefix,.renderer_init_tail=renderer_tail,.owns_renderer_init=renderer_owns,.character_singleton=character,.player_singleton=player,
+ .character_noneditor_init=character_init,.owns_character_init=character_owns,.read_boot_branches=branches,.read_asset_pack_enabled=packs,
+ .game_context_init_audio_event_class=audio_class,.context_manager_init_render_targets=ctx_targets,.owns_context_manager_init_render_targets=ctx_targets_owns,
+ .game_context_init_tail=ctx_tail,.owns_game_context_init=ctx_owns};
+ return true;
+}
+bool marvel_product_global_provider_bind_ctors(MarvelProductGlobalProvider*p){
+ if(!live(p)||p->ctor_bound||!p->globals->prepared||p->globals->constructed||p->globals->ops!=&p->ops||
+ !marvel_product_native_platform_ctor_prepare(p->platform,p->globals)||!marvel_product_settings_ctor_prepare(p->settings,p->globals))return fail(p);
+ p->ctor_bound=true;return true;
+}
+bool marvel_product_global_provider_bind_renderer_prefix(MarvelProductGlobalProvider*p)
+{
+ if(!live(p)||!p->ctor_bound||p->renderer_prefix_bound||p->source_bound||!p->globals->constructed||p->globals->step_live||
+    !p->render->prepared||p->render->globals!=p->globals||!p->local->prepared||p->local->failed||
+    p->engine_initialize.prepared)return fail(p);
+ if(p->globals->local?p->globals->local!=p->local:!marvel_product_global_services_bind_local(p->globals,p->local))return fail(p);
+ if(!marvel_product_engine_initialize_prepare(&p->engine_initialize,p->globals,p->platform))return fail(p);
+ p->renderer_prefix_bound=true;return true;
+}
+bool marvel_product_global_provider_bind_context_prefix(MarvelProductGlobalProvider*p)
+{
+ if(!live(p)||!p->ctor_bound||!p->renderer_prefix_bound||p->context_prefix_bound||p->source_bound||!p->globals->constructed||
+    !p->globals->initialize_renderer_prefix_complete||p->globals->initialize_context_prefix_complete||p->globals->step_live||
+    !p->render->prepared||p->render->globals!=p->globals||
+    (!p->audio->prepared
+#ifdef TMNX_MARVEL_SAVING_COLD_AUDIO_SOURCE
+     &&!marvel_original_product_audio_cold_bound(p->audio)
+#endif
+    )||p->audio->globals!=p->globals||
+    !p->overlays->source_order||!p->singletons->prepared||p->singletons->globals!=p->globals||
+    !p->saves->prepared||p->saves->globals!=p->globals)return fail(p);
+ if(p->globals->overlays?p->globals->overlays!=p->overlays:!marvel_product_global_services_bind_context_prefix(p->globals,p->overlays))return fail(p);
+ if(p->globals->source_singletons?p->globals->source_singletons!=p->singletons:!marvel_product_global_services_bind_singletons(p->globals,p->singletons))return fail(p);
+ if(p->globals->data->player_saves?p->globals->data->player_saves!=p->saves:!marvel_stage01_product_global_bind_player_saves(p->globals->data,p->saves))return fail(p);
+ if(!p->overlays->source_context_state&&p->render->boot->source_context_state&&
+    !marvel_product_boot_overlays_bind_context_state(p->overlays,p->render->boot->source_context_state))return fail(p);
+ p->context_prefix_bound=true;return true;
+}
+bool marvel_product_global_provider_bind_start_prefix(MarvelProductGlobalProvider*p)
+{
+ if(!live(p)||!p->ctor_bound||!p->renderer_prefix_bound||!p->context_prefix_bound||p->start_prefix_bound||p->source_bound||
+    !p->globals->constructed||p->globals->step_live||!p->globals->initialize_context_prefix_complete||p->globals->start_prefix_complete||
+    !p->debug->prepared||p->debug->failed||!p->globals->debug_font_spec||!p->globals->source_singletons||
+    p->globals->source_singletons!=p->singletons||!p->globals->local||!p->globals->overlays||!p->audio->source_class_selected)return fail(p);
+ if(p->globals->debug?p->globals->debug!=p->debug:
+    !marvel_product_global_services_bind_debug_animation(p->globals,p->debug,p->animation_message,p->animation_ops,animation_id))return fail(p);
+ p->start_prefix_bound=true;return true;
+}
+bool marvel_product_global_provider_bind_source(MarvelProductGlobalProvider*p){
+ if(!live(p)||!p->ctor_bound||p->source_bound||!p->globals->constructed||p->globals->step_live||
+ !p->singletons->prepared||p->singletons->globals!=p->globals||!p->saves->prepared||p->saves->globals!=p->globals||
+ !p->render->prepared||p->render->globals!=p->globals||!p->audio->prepared||p->audio->globals!=p->globals||
+ !p->overlays->source_order||!p->attack->prepared||p->attack->globals!=p->globals||
+ (p->globals->local?p->globals->local!=p->local:!marvel_product_global_services_bind_local(p->globals,p->local))||
+ (p->globals->achievements?(p->globals->overlays!=p->overlays||p->globals->achievements!=p->achievements):!marvel_product_global_services_bind_source_extras(p->globals,p->overlays,p->achievements))||
+ ((p->globals->debug||p->globals->animation_message)?(p->globals->debug!=p->debug||p->globals->animation_message!=p->animation_message||p->globals->animation_message_ops!=p->animation_ops||p->globals->read_actual_animation_message_singleton!=animation_id):!marvel_product_global_services_bind_debug_animation(p->globals,p->debug,p->animation_message,p->animation_ops,animation_id))||
+ (p->globals->source_singletons?p->globals->source_singletons!=p->singletons:!marvel_product_global_services_bind_singletons(p->globals,p->singletons))||
+ (p->globals->data->player_saves?p->globals->data->player_saves!=p->saves:!marvel_stage01_product_global_bind_player_saves(p->globals->data,p->saves))||
+ (p->globals->attack_load?p->globals->attack_load!=p->attack:!marvel_product_global_services_bind_attack_load(p->globals,p->attack)))return fail(p);
+ if(p->start_prefix_bound&&!p->globals->start_prefix_complete)return fail(p);
+ if(p->context_prefix_bound&&!p->globals->initialize_context_prefix_complete)return fail(p);
+ if(p->renderer_prefix_bound){
+    if(!p->globals->initialize_renderer_prefix_complete||!marvel_product_engine_initialize_owns(&p->engine_initialize,p->globals->receipt[MARVEL_GLOBAL_ENGINE_INITIALIZE]))return fail(p);
+ }else if(!marvel_product_engine_initialize_prepare(&p->engine_initialize,p->globals,p->platform))return fail(p);
+ if(!p->overlays->source_context_state&&p->render->boot->source_context_state&&
+    !marvel_product_boot_overlays_bind_context_state(p->overlays,p->render->boot->source_context_state))return fail(p);
+ p->source_bound=true;return true;
+}
+bool marvel_product_global_provider_read_singleton(void*u,MarvelOriginalPreloadRole role,bool*out){
+ MarvelProductGlobalProvider*p=u;if(!live(p)||!p->source_bound||!out)return false;
+ if(role==MARVEL_PRELOAD_ATTACK_LIST)return marvel_product_attack_load_read_published(p->attack,out);
+ if(role==MARVEL_PRELOAD_SPAWN_SEQUENCE_LIST){*out=SDL_AtomicGet(&p->spawn_published)!=0;return !*out||spawn_owns(p,p->spawn->lease);}
+ return false;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_initial_save_owner.c BYTE 0 =====
+#include "marvel_product_initial_save_owner.h"
+#include "tmnx-original-save-slot.h"
+#include <windows.h>
+#include <math.h>
+#include <limits.h>
+#include <string.h>
+static bool live(const MarvelProductInitialSaveOwner*p){return p&&p->prepared&&!p->failed&&p->globals&&p->globals->prepared&&!p->globals->failed&&p->ops&&p->ops->owns_actual_native_storage(p->ops->ctx,p->globals->storage,p->globals->generation);}
+static bool fail(MarvelProductInitialSaveOwner*p){if(p)p->failed=true;return false;}
+static bool next(MarvelProductInitialSaveOwner*p,uint64_t*out){if(!marvel_product_global_services_identity_begin(p->globals))return false;bool ok=*p->globals->serial<UINT64_MAX;if(ok)*out=++*p->globals->serial;return marvel_product_global_services_identity_end(p->globals)&&ok;}
+bool marvel_product_initial_save_prepare(MarvelProductInitialSaveOwner*p,const MarvelProductInitialSaveOps*o,MarvelProductGlobalServices*g){
+ if(!p||p->prepared||!g||!g->prepared||g->constructed||!g->serial||!o||!o->owns_actual_ctor||!o->owns_actual_native_storage||!o->read_actual_steam_initialized||!o->read_actual_threaded_save_system||!o->enter_actual_save_thread_type4||!o->owns_actual_save_thread_type4||!o->send_initial_done_loading9||!o->import_empty_original_ugc||!o->owns_ugc_import||!o->read_actual_startup_display||!o->apply_actual_initial_display_filter||!o->set_actual_initial_language||!o->login_actual_initial_network||!o->owns_initial_settings_tail)return false;
+ *p=(MarvelProductInitialSaveOwner){.ops=o,.globals=g,.main_thread=SDL_ThreadID(),.current=-1,.prepared=true};return live(p)&&p->main_thread;
+}
+bool marvel_product_initial_save_supports(MarvelProductCtorStep v){return v==MARVEL_CTOR_SAVE_SYSTEM_INIT||v==MARVEL_CTOR_UGC_SAVE_REQUEST||v==MARVEL_CTOR_SETTINGS_SAVE_REQUEST||v==MARVEL_CTOR_BLOCK_SAVE_LOAD;}
+static bool source_missing(MarvelInitialSaveKind k){
+ unsigned long err=0;int r=k==MARVEL_INITIAL_SAVE_UGC?tmnxOriginalUGCSaveProbe("UGCSave.dat",&err):tmnxOriginalSettingsProbe("Settings.cfg",&err);
+ return r==0&&err==ERROR_FILE_NOT_FOUND;
+}
+static bool row_owns(const MarvelProductInitialSaveOwner*p,unsigned i){
+ if(!live(p)||!p->initialized||!p->lock||i>=p->count||i>=2)return false;
+ const MarvelProductInitialSaveRow*r=p->rows+i;
+ return r->identity&&r->player_index==INT_MAX&&r->local&&r->used&&!r->loaded&&!r->network_save&&!r->cloud_save&&
+ r->version==(i==0?1:5)&&r->filename&&!strcmp(r->filename,i==0?"UGCSave.dat":"Settings.cfg")&&
+ (r->done_loading?!r->request_load||p->current==(int)i:r->request_load);
+}
+bool marvel_product_initial_save_owns_done9(const MarvelProductInitialSaveOwner*p,uint64_t id){
+ return live(p)&&p->loading&&p->load_thread_id==SDL_ThreadID()&&p->current>=0&&p->current<2&&id&&
+ row_owns(p,(unsigned)p->current)&&p->rows[p->current].identity==id&&p->rows[p->current].request_load&&!p->rows[p->current].done_loading&&
+ p->ops->owns_actual_save_thread_type4(p->ops->ctx,p,p->load_thread_id);
+}
+static bool load_one(MarvelProductInitialSaveOwner*p,unsigned i){
+ MarvelProductInitialSaveRow*r=p->rows+i;p->current=(int)i;
+ if(!row_owns(p,i)||!r->request_load||r->done_loading||!source_missing((MarvelInitialSaveKind)i))return false;
+ /* Actual SaveSystem.Load missing path assigns Loaded=false, then
+  * virtual DoneLoading; base SendMessage(null,9,null,0,0);
+  * derived tail then original RequestLoad clears. */
+ r->loaded=false;
+ if(!marvel_product_initial_save_owns_done9(p,r->identity)||!p->ops->send_initial_done_loading9(p->ops->ctx,p,r->identity))return false;
+ if(i==MARVEL_INITIAL_SAVE_UGC){
+   if(!p->ops->import_empty_original_ugc(p->ops->ctx,p,r->identity,&p->ugc_import)||!p->ugc_import||!p->ops->owns_ugc_import(p->ops->ctx,r->identity,p->ugc_import))return false;
+   r->version=1;
+ }else{
+   bool forced=false,vsync=false;int mode=0;float scale=0;
+   if(!p->ops->read_actual_startup_display(p->ops->ctx,&forced,&mode,&scale,&vsync)||!isfinite(scale)||scale<0||!vsync||(forced&&(mode<0||mode>2)))return false;
+   /* Actual fresh SettingsSaveGame defaults and source DoneLoading
+    * display mode assignment, forced-mode optional consumed by source. */
+   p->force_mode=forced;p->settings_display_mode=forced?mode:1;
+   p->settings_renderer_scale=scale==0.f?5.f:scale;p->settings_vsync=vsync;
+   if(!p->ops->apply_actual_initial_display_filter(p->ops->ctx,p,0)||
+      !p->ops->set_actual_initial_language(p->ops->ctx,p,"")||
+      !p->ops->login_actual_initial_network(p->ops->ctx,p,false))return false;
+   p->settings_tail=true;
+   if(!p->ops->owns_initial_settings_tail(p->ops->ctx,p))return false;
+ }
+ r->done_loading=true;r->request_load=false;++p->completed;p->current=-1;return true;
+}
+static int load_worker(void*u){
+ MarvelProductInitialSaveOwner*p=u;if(!live(p)||!p->loading||p->count!=2||p->completed||p->current!=-1)return -1;
+ p->load_thread_id=SDL_ThreadID();
+ if(!p->load_thread_id||p->load_thread_id==p->main_thread||!p->ops->enter_actual_save_thread_type4(p->ops->ctx,p,p->load_thread_id)||!p->ops->owns_actual_save_thread_type4(p->ops->ctx,p,p->load_thread_id)||SDL_LockMutex(p->lock))return -1;
+ /* BlockUntilPendingLoadComplete visits reverse, first Settings; DoLoad
+  * starts actual thread whose Load visits all pending rows forward. */
+ bool ok=load_one(p,0)&&load_one(p,1);
+ if(SDL_UnlockMutex(p->lock))ok=false;return ok?0:-1;
+}
+bool marvel_product_initial_save_visit(void*u,MarvelProductCtorStep v,MarvelCookedBytes src,uint64_t*out){
+ MarvelProductInitialSaveOwner*p=u;if(!live(p)||!out||src.data||src.size||SDL_ThreadID()!=p->main_thread||!marvel_product_initial_save_supports(v)||!marvel_product_global_services_ctor_current(p->globals,v)||!p->ops->owns_actual_ctor(p->ops->ctx,p,v))return fail(p);
+ switch(v){
+ case MARVEL_CTOR_SAVE_SYSTEM_INIT:
+  if(p->initialized||p->identity||p->lock||!(p->lock=SDL_CreateMutex())||!next(p,&p->identity))return fail(p);
+  /* Actual source SaveSystemBase..ctor publishes lock/list singleton,
+   * original SaveSystem.Init stores company Tribute Games / project
+   * MARVELCosmicInvasion. Private native mount is independently held. */
+  p->company_name="Tribute Games";p->game_name="MARVELCosmicInvasion";
+  p->source_disabled=false;p->source_master_save_disabled=false;p->source_save_flags_constructed=true;
+  p->initialized=true;*out=p->identity;break;
+ case MARVEL_CTOR_UGC_SAVE_REQUEST:case MARVEL_CTOR_SETTINGS_SAVE_REQUEST:{
+  unsigned i=v==MARVEL_CTOR_UGC_SAVE_REQUEST?0:1;bool steam=true;
+  if(!p->initialized||p->count!=i||!p->ops->read_actual_steam_initialized(p->ops->ctx,&steam)||steam||
+     (i==1&&p->globals->data->engine.save_slots!=1))return fail(p);
+  if(i==MARVEL_INITIAL_SAVE_SETTINGS){p->settings_static_defaults=true;p->settings_vibration=p->settings_shaking=p->settings_damage_numbers=true;}
+  MarvelProductInitialSaveRow*r=p->rows+i;
+  *r=(MarvelProductInitialSaveRow){.version=i?5:1,.player_index=INT_MAX,.local=true,.used=true,.request_load=true,.filename=i?"Settings.cfg":"UGCSave.dat"};
+  if(!next(p,&r->identity))return fail(p);++p->count;*out=r->identity;break;}
+ case MARVEL_CTOR_BLOCK_SAVE_LOAD:{
+  bool threaded=false;if(!p->initialized||p->count!=2||p->loading||p->joined||p->completed||!p->ops->read_actual_threaded_save_system(p->ops->ctx,&threaded)||!threaded||!p->rows[1].request_load)return fail(p);
+  p->loading=true;++p->block_checks;
+  p->load_thread=SDL_CreateThread(load_worker,"Load",p);if(!p->load_thread)return fail(p);
+  int result=-1;SDL_WaitThread(p->load_thread,&result);p->load_thread=NULL;p->joined=true;p->loading=false;
+  if(result||p->completed!=2||p->current!=-1||p->rows[0].request_load||p->rows[1].request_load||!p->settings_tail||!next(p,&p->load_receipt))return fail(p);
+  ++p->block_checks;/* remaining reverse visit UGC now no request */
+  p->loaded=true;*out=p->load_receipt;break;}
+ default:return fail(p);
+ }return marvel_product_initial_save_owns(p,v,*out)||fail(p);
+}
+bool marvel_product_initial_save_owns(void*u,MarvelProductCtorStep v,uint64_t id){
+ MarvelProductInitialSaveOwner*p=u;if(!live(p)||!id||!p->initialized||!p->lock||!p->identity||!p->company_name||strcmp(p->company_name,"Tribute Games")||!p->game_name||strcmp(p->game_name,"MARVELCosmicInvasion"))return false;
+ switch(v){
+ case MARVEL_CTOR_SAVE_SYSTEM_INIT:return id==p->identity;
+ case MARVEL_CTOR_UGC_SAVE_REQUEST:return row_owns(p,0)&&id==p->rows[0].identity;
+ case MARVEL_CTOR_SETTINGS_SAVE_REQUEST:return row_owns(p,1)&&id==p->rows[1].identity;
+ case MARVEL_CTOR_BLOCK_SAVE_LOAD:return id==p->load_receipt&&p->loaded&&p->joined&&!p->loading&&p->completed==2&&p->block_checks==2&&row_owns(p,0)&&row_owns(p,1)&&p->rows[0].done_loading&&p->rows[1].done_loading&&p->settings_tail&&p->ops->owns_ugc_import(p->ops->ctx,p->rows[0].identity,p->ugc_import)&&p->ops->owns_initial_settings_tail(p->ops->ctx,p);
+ default:return false;}
+}
+bool marvel_product_initial_save_read_settings(void*u,uint64_t*out){MarvelProductInitialSaveOwner*p=u;if(!out||!live(p)||!marvel_product_initial_save_owns(p,MARVEL_CTOR_BLOCK_SAVE_LOAD,p->load_receipt))return false;*out=p->rows[1].identity;return true;}
+bool marvel_product_initial_save_owns_fresh_settings(void*u,uint64_t id,uint64_t g){MarvelProductInitialSaveOwner*p=u;uint64_t actual=0;return live(p)&&g==p->globals->generation&&marvel_product_initial_save_read_settings(p,&actual)&&id==actual;}
+bool marvel_product_initial_save_register_player(void*u,unsigned i,MarvelSourceSaveGame*s,uint64_t*out){
+ MarvelProductInitialSaveOwner*p=u;if(!live(p)||!p->loaded||!s||!s->id||!out||i>=4||p->player_count!=i||s->player_index!=i||s->generation!=p->globals->generation||s->storage!=p->globals->storage||SDL_LockMutex(p->lock))return false;
+ bool ok=true;for(unsigned j=0;j<i;++j)if(p->player_rows[j]==s||p->player_rows[j]->id==s->id)ok=false;
+ if(ok)ok=next(p,p->player_receipts+i);if(ok){p->player_rows[i]=s;*out=p->player_receipts[i];++p->player_count;}
+ if(SDL_UnlockMutex(p->lock))ok=false;return ok;
+}
+bool marvel_product_initial_save_owns_player(void*u,unsigned i,const MarvelSourceSaveGame*s,uint64_t id){
+ MarvelProductInitialSaveOwner*p=u;return live(p)&&p->loaded&&i<4&&i<p->player_count&&s&&s==p->player_rows[i]&&id&&id==p->player_receipts[i]&&s->player_index==i&&s->storage==p->globals->storage&&s->generation==p->globals->generation;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_initial_save_owner.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_INITIAL_SAVE_OWNER_H
+#define MARVEL_PRODUCT_INITIAL_SAVE_OWNER_H
+#include "marvel_stage01_product_global_services.h"
+#include <SDL_thread.h>
+/* Original Paris ctor SaveSystem.Init, UGC and Settings AddSave, and
+ * BlockUntilPendingLoadComplete. Product readonly fresh source route only:
+ * existing native save, unavailable storage, or Steam cloud stops. */
+typedef enum MarvelInitialSaveKind {MARVEL_INITIAL_SAVE_UGC,MARVEL_INITIAL_SAVE_SETTINGS} MarvelInitialSaveKind;
+typedef struct MarvelProductInitialSaveRow {
+ uint64_t identity;
+ unsigned version;
+ int32_t player_index;
+ bool local,used,loaded,request_load,network_save,cloud_save,done_loading;
+ bool request_save,request_delete; /* original CLR-false backing, no synthetic requests */
+ const char *filename;
+} MarvelProductInitialSaveRow;
+typedef struct MarvelProductInitialSaveOwner MarvelProductInitialSaveOwner;
+typedef struct MarvelProductInitialSaveOps {
+ void *ctx;
+ bool (*owns_actual_ctor)(void*,const MarvelProductInitialSaveOwner*,MarvelProductCtorStep);
+ bool (*owns_actual_native_storage)(void*,uint64_t,uint64_t);
+ bool (*read_actual_steam_initialized)(void*,bool*);
+ bool (*read_actual_threaded_save_system)(void*,bool*);
+ bool (*enter_actual_save_thread_type4)(void*,const MarvelProductInitialSaveOwner*,SDL_threadID);
+ bool (*owns_actual_save_thread_type4)(void*,const MarvelProductInitialSaveOwner*,SDL_threadID);
+ bool (*send_initial_done_loading9)(void*,const MarvelProductInitialSaveOwner*,uint64_t);
+ /* Actual lazy source UGCManager ctor + ImportUGCSave on its real empty
+  * AllUGCBlobs list. Not external content fetch. */
+ bool (*import_empty_original_ugc)(void*,const MarvelProductInitialSaveOwner*,uint64_t,uint64_t*);
+ bool (*owns_ugc_import)(void*,uint64_t,uint64_t);
+ /* Actual Settings.DoneLoading tail (including source Force mode handling).
+  * A fresh empty language does not choose language before original Loc.Init.
+  * Original caller must execute real local network login invocation, EPC
+  * unavailable status is retained, no remote credentials or invented result. */
+ bool (*read_actual_startup_display)(void*,bool*,int*,float*,bool*);
+ bool (*apply_actual_initial_display_filter)(void*,const MarvelProductInitialSaveOwner*,unsigned);
+ bool (*set_actual_initial_language)(void*,const MarvelProductInitialSaveOwner*,const char*);
+ bool (*login_actual_initial_network)(void*,const MarvelProductInitialSaveOwner*,bool);
+ bool (*owns_initial_settings_tail)(void*,const MarvelProductInitialSaveOwner*);
+} MarvelProductInitialSaveOps;
+struct MarvelProductInitialSaveOwner {
+ const MarvelProductInitialSaveOps *ops;
+ MarvelProductGlobalServices *globals;
+ SDL_mutex *lock;
+ SDL_Thread *load_thread;
+ SDL_threadID main_thread,load_thread_id;
+ MarvelProductInitialSaveRow rows[2];
+ const MarvelSourceSaveGame *player_rows[4];
+ uint64_t player_receipts[4],identity,ugc_import,load_receipt;
+ const char *company_name,*game_name;
+ unsigned count,player_count,completed,block_checks;
+ int current;
+ int settings_display_mode;
+ float settings_renderer_scale;
+ bool prepared,failed,initialized,loading,joined,loaded,settings_tail,force_mode,settings_vsync;
+ /* Actual SaveSystemBase ctor CLR-false Disabled and MasterSaveDisabled. */
+ bool source_save_flags_constructed,source_disabled,source_master_save_disabled;
+ /* Original SettingsSaveGame..cctor source fields; DialogBubble static
+  * constructor is separately reached by the actual subtitles getter. */
+ bool settings_static_defaults,settings_vibration,settings_shaking,settings_damage_numbers;
+ bool subtitles_static_constructed,settings_subtitles;
+};
+bool marvel_product_initial_save_prepare(MarvelProductInitialSaveOwner*,const MarvelProductInitialSaveOps*,MarvelProductGlobalServices*);
+bool marvel_product_initial_save_supports(MarvelProductCtorStep);
+bool marvel_product_initial_save_visit(void*,MarvelProductCtorStep,MarvelCookedBytes,uint64_t*);
+bool marvel_product_initial_save_owns(void*,MarvelProductCtorStep,uint64_t);
+bool marvel_product_initial_save_read_settings(void*,uint64_t*);
+bool marvel_product_initial_save_owns_fresh_settings(void*,uint64_t,uint64_t);
+bool marvel_product_initial_save_owns_done9(const MarvelProductInitialSaveOwner*,uint64_t);
+/* Actual same SaveSystem.AddSave list, four later original PlayerManager
+ * SaveGame objects. Never allocate a diagnostic duplicate. */
+bool marvel_product_initial_save_register_player(void*,unsigned,MarvelSourceSaveGame*,uint64_t*);
+bool marvel_product_initial_save_owns_player(void*,unsigned,const MarvelSourceSaveGame*,uint64_t);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_late_save_worker.c BYTE 0 =====
+#include "marvel_product_late_save_worker.h"
+#include <SDL.h>
+#include <windows.h>
+#include <math.h>
+static bool root(const MarvelProductLateSaveWorker*w)
+{
+ return w&&w->prepared&&w->system&&w->players&&w->paris&&w->system->prepared&&!w->system->failed&&
+    w->system->loaded&&w->system->joined&&w->system->completed==2&&!w->system->loading&&!w->system->load_thread&&w->system->lock&&
+    w->players->globals==w->system->globals&&w->system->globals&&w->system->globals->constructed&&!w->system->globals->failed&&
+    w->system->globals->data->player_saves==w->players&&w->players->initialized&&!w->players->failed&&
+    w->system->player_count==4&&w->players->registered==4&&w->system->count==2&&w->tls&&
+    SDL_AtomicGet((SDL_atomic_t*)&w->state)!=3&&SDL_AtomicGet((SDL_atomic_t*)&w->save_state)!=3;
+}
+static bool identity_row(const MarvelProductLateSaveWorker*w,unsigned i,const MarvelSourceSaveGame*s)
+{
+ return root(w)&&i<4&&s&&w->system->player_rows[i]==s&&w->system->player_receipts[i]&&
+    marvel_product_initial_save_owns_player(w->system,i,s,w->players->receipts[i])&&
+    s->player_index==i&&!s->save_slot&&s->is_local;
+}
+static bool row(const MarvelProductLateSaveWorker*w,unsigned i,const MarvelSourceSaveGame*s)
+{
+ if(!identity_row(w,i,s)||s->accepted_eula||s->request_save||s->request_merge||s->request_delete)return false;
+ /* Used may be set by genuinely reached original initial-controller
+    AddPlayer. Neither LoadAllSaves nor original missing-file completion
+    requires an unclaimed save, and this source worker never selects a
+    participant or changes Used. Original MarkSaveUsed and load share the
+    real SaveSystem lock; no torn participant-owner read here. */
+ return true;
+}
+bool marvel_product_late_save_prepare(MarvelProductLateSaveWorker*w,MarvelProductInitialSaveOwner*s,MarvelProductPlayerSaveRegistry*p,MarvelProductParisTick*paris)
+{
+ if(!w||w->prepared||!s||!p||!paris||!s->loaded||!s->joined||p->globals!=s->globals||!p->initialized||
+    s->player_count!=4||p->registered!=4)return false;
+ SDL_TLSID tls=SDL_TLSCreate();if(!tls)return false;
+ *w=(MarvelProductLateSaveWorker){.system=s,.players=p,.paris=paris,.tls=tls,.prepared=true};SDL_AtomicSet(&w->state,0);
+ return root(w);
+}
+bool marvel_product_late_save_request(void*u,unsigned i,const MarvelSourceSaveGame*s)
+{
+ MarvelProductLateSaveWorker*w=u;
+ return row(w,i,s)&&SDL_ThreadID()==w->system->main_thread&&SDL_AtomicGet(&w->state)==0&&
+    marvel_product_global_services_step_current(w->system->globals,MARVEL_GLOBAL_LOAD_ALL_SAVES)&&
+    w->players->request_started&&w->players->requested==i&&!s->request_load&&!s->loaded;
+}
+bool marvel_product_late_save_missing(void*u,unsigned i,const MarvelSourceSaveGame*s)
+{
+ MarvelProductLateSaveWorker*w=u;
+ return row(w,i,s)&&SDL_TLSGet(w->tls)==w&&SDL_AtomicGet(&w->state)==1&&w->worker_thread==SDL_ThreadID()&&
+    w->players->load_started&&w->players->completed==i&&w->players->current_loading==s&&s->request_load&&!s->loaded;
+}
+bool marvel_product_late_save_missing_global(void*u,const MarvelSourceSaveGame*s)
+{return s&&marvel_product_late_save_missing(u,s->player_index,s);}
+static int load(void*u)
+{
+ MarvelProductLateSaveWorker*w=u;bool ok=false;
+ if(root(w)&&SDL_AtomicGet(&w->state)==1&&!SDL_TLSSet(w->tls,w,NULL)&&
+    SDL_ThreadID()!=w->system->main_thread){
+    w->worker_thread=SDL_ThreadID();
+    /* Source SaveSystem.Load #13465 enters actual same ThreadLock,
+       then base Load #13449 SetThreadType(4); actual single CPU returns
+       from original affinity method, not fake added worker. */
+    SYSTEM_INFO info={0};
+    if(!SDL_LockMutex(w->system->lock)){
+       GetSystemInfo(&info);
+       if(info.dwNumberOfProcessors==1&&w->worker_thread){
+          ++w->worker_visits;
+          ok=marvel_product_global_services_save_complete(w->system->globals)&&
+             w->players->completed==4&&w->system->globals->data->save_ready;
+       }
+       if(SDL_UnlockMutex(w->system->lock))ok=false;
+    }
+    SDL_TLSSet(w->tls,NULL,NULL);
+ }
+ SDL_AtomicSet(&w->state,ok?2:3);return ok?0:-1;
+}
+bool marvel_product_late_save_bind_native_write(MarvelProductLateSaveWorker*w,const MarvelProductNativeSaveWriteOps*o)
+{
+ if(!root(w)||w->write_ops||w->last_outer||w->thread||w->save_thread||!o||!o->ctx||
+ !o->read_actual_system_disabled||!o->read_actual_master_save_disabled||!o->read_actual_context_loading||!o->write_actual_native_port_save||!o->owns_actual_native_port_write)return false;
+ w->write_ops=o;return true;
+}
+bool marvel_product_late_save_owns_native_write(const MarvelProductLateSaveWorker*w,const MarvelSourceSaveGame*s)
+{
+ return root(w)&&w->write_ops&&s&&w->write_current==s&&SDL_TLSGet(w->tls)==w&&
+  SDL_AtomicGet((SDL_atomic_t*)&w->save_state)==1&&w->save_thread_id==SDL_ThreadID()&&
+  identity_row(w,s->player_index,s)&&s->request_save&&!s->save_disabled&&!s->accepted_eula;
+}
+static int save(void*u)
+{
+ MarvelProductLateSaveWorker*w=u;bool ok=false;
+ if(root(w)&&w->write_ops&&SDL_AtomicGet(&w->save_state)==1&&!SDL_TLSSet(w->tls,w,NULL)&&
+    SDL_ThreadID()!=w->system->main_thread){
+    w->save_thread_id=SDL_ThreadID();
+    /* Original SaveSystem.Save #13464 holds same ThreadLock, calls base
+     * Save #13448 ThreadType4 then visits exact source save list in order.
+     * First actual local title write only; later accepted/merge/delete/
+     * other initial-row writes require their concrete source owners. */
+    SYSTEM_INFO info={0};
+    if(!SDL_LockMutex(w->system->lock)){
+       GetSystemInfo(&info);
+       ok=info.dwNumberOfProcessors==1&&w->save_thread_id;
+       if(ok)++w->save_visits;
+       for(unsigned i=0;i<2&&ok;i++)if(w->system->rows[i].request_save||w->system->rows[i].request_delete)ok=false;
+       for(unsigned i=0;i<4&&ok;i++){
+          const MarvelSourceSaveGame*s=w->system->player_rows[i];
+          if(!identity_row(w,i,s)){ok=false;break;}
+          /* Source loop skips RequestSave false or actual SaveDisabled.
+           * Disabled is a DoSave entry guard, not a new per-row skip. */
+          if(!s->request_save||s->save_disabled)continue;
+          bool master=false;
+          if(!w->write_ops->read_actual_master_save_disabled(w->write_ops->ctx,w,&master)){ok=false;break;}
+          if(master)continue;
+          MarvelSourceSaveOwner*o=marvel_product_player_saves_find(w->players,s->id);
+          if(!o||&o->save!=s||!o->source_load_complete||s->accepted_eula||s->request_load||
+             s->request_merge||s->request_delete||!s->used||!s->owner){ok=false;break;}
+          const uint64_t owner=s->owner;
+          uint64_t receipt=0;w->write_current=s;
+          ok=marvel_product_late_save_owns_native_write(w,s)&&
+           w->write_ops->write_actual_native_port_save(w->write_ops->ctx,w,o,&receipt)&&receipt&&
+           w->write_ops->owns_actual_native_port_write(w->write_ops->ctx,w,s,receipt)&&
+           marvel_product_late_save_owns_native_write(w,s)&&s->used&&s->owner==owner&&s->loaded&&
+           !s->request_load&&!s->request_merge&&!s->request_delete;
+          w->write_current=NULL;
+          if(!ok)break;
+          /* Source #431 sets actual Loaded=true within successful original
+           * logical Write, not in this scheduler. Actual set_RequestSave(false)
+           * requires still !SaveDisabled (including MasterSaveDisabled).
+           * Never clear pending on fault or fabricate Loaded/EULA. */
+          if(s->save_disabled)continue;
+          bool master_now=false;
+          if(!w->write_ops->read_actual_master_save_disabled(w->write_ops->ctx,w,&master_now)){ok=false;break;}
+          if(master_now)continue;
+          o->save.request_save=false;
+          o->save.ready=!o->save.request_load&&!o->save.request_merge&&!o->save.request_delete;
+          ++w->save_completed;
+       }
+       if(SDL_UnlockMutex(w->system->lock))ok=false;
+    }
+    SDL_TLSSet(w->tls,NULL,NULL);
+ }
+ SDL_AtomicSet(&w->save_state,ok?2:3);return ok?0:-1;
+}
+static bool native_save_tick(MarvelProductLateSaveWorker*w,bool*handled)
+{
+ *handled=false;
+ /* Original SaveSystemBase.Tick first LoadThread (caller), then SaveThread;
+  * even after join original returns this visit, no second DoSave. */
+ int state=SDL_AtomicGet(&w->save_state);
+ if(w->save_thread){
+    *handled=true;if(state==1)return true;
+    int code=-1;SDL_WaitThread(w->save_thread,&code);w->save_thread=NULL;
+    if(code||state!=2)return false;
+    ++w->save_joined_visits;SDL_AtomicSet(&w->save_state,0);return true;
+ }
+ if(state)return false;
+ if(!w->write_ops)return true; /* exact V24 read-only path retained */
+ bool disabled=false;
+ if(!w->write_ops->read_actual_system_disabled(w->write_ops->ctx,w,&disabled))return false;
+ if(disabled){*handled=true;return true;}
+ bool loading=false;
+ for(unsigned i=0;i<2;i++){
+    const MarvelProductInitialSaveRow*r=w->system->rows+i;
+    if(!r->identity||!r->local||!w->write_ops->read_actual_context_loading(w->write_ops->ctx,w,&loading)||
+       r->request_save||r->request_delete||r->request_load)return false; /* actual later initial-row owner not supplied */
+ }
+ for(unsigned i=0;i<4;i++){
+    const MarvelSourceSaveGame*s=w->system->player_rows[i];
+    if(!identity_row(w,i,s)||!w->write_ops->read_actual_context_loading(w->write_ops->ctx,w,&loading))return false;
+    if(!loading&&s->request_save&&!s->save_disabled){
+       bool master=false;
+       if(!w->write_ops->read_actual_master_save_disabled(w->write_ops->ctx,w,&master))return false;
+       if(!master){
+          bool threaded=false,disabled_again=false;
+          if(s->accepted_eula||s->request_load||s->request_merge||s->request_delete||
+             !w->write_ops->read_actual_system_disabled(w->write_ops->ctx,w,&disabled_again))return false;
+          *handled=true;
+          if(disabled_again)return true;
+          if(!w->system->ops->read_actual_threaded_save_system(w->system->ops->ctx,&threaded)||!threaded)return false;
+          /* Original #13443 DoSave: CanSave literal true, real threaded Save. */
+          SDL_AtomicSet(&w->save_state,1);w->save_thread=SDL_CreateThread(save,"Save",w);
+          if(!w->save_thread){SDL_AtomicSet(&w->save_state,3);return false;}return true;
+       }
+    }
+    /* Original row checks load before delete after unavailable Save. This
+     * optional native writer does not change existing startup Load owner;
+     * unsupported mixed later load/delete/merge visits remain fail closed. */
+    if(s->request_load)return true;
+    if(s->request_delete||s->request_merge)return false;
+ }
+ /* Exact source RequestSave + SaveDisabled/Loading is still pending.
+  * Do not claim completion or clear pending; next true Tick re-evaluates. */
+ *handled=true;return true;
+}
+bool marvel_product_late_save_tick(MarvelProductLateSaveWorker*w,uint64_t outer,float dt)
+{
+ if(!root(w)||SDL_ThreadID()!=w->system->main_thread||!outer||outer<=w->last_outer||!isfinite(dt)||dt<0||
+    !marvel_product_paris_tick_owns_source_visit(w->paris,MARVEL_PARIS_SAVE_TICK,outer,0,dt))return false;
+ w->last_outer=outer;int state=SDL_AtomicGet(&w->state);
+ /* Original SaveSystemBase.Tick #13442: non-null LoadThread first,
+    alive return; stopped clear thread field and return this visit. */
+ if(w->thread){
+    if(state==1)return true;
+    int code=-1;SDL_WaitThread(w->thread,&code);w->thread=NULL;
+    if(code||state!=2)return false;
+    ++w->joined_visits;SDL_AtomicSet(&w->state,4);return true;
+ }
+ if(state!=0&&state!=4)return false;
+ bool handled=false;if(!native_save_tick(w,&handled))return false;if(handled)return true;
+ /* Exact source singleton owns same two earlier Save rows (no pending)
+    and four actual registered local PlayerSave rows. Source boot route
+    forbids any requested save/delete/merge; never silently accept EULA. */
+ if(w->system->rows[0].request_load||w->system->rows[1].request_load)return false;
+ bool pending=false;
+ for(unsigned i=0;i<4;++i){const MarvelSourceSaveGame*s=w->system->player_rows[i];
+    if(!row(w,i,s))return false;if(s->request_load)pending=true;}
+ if(!pending)return true;
+ bool threaded=false;
+ if(state||!w->system->globals->data->save_requested||!marvel_product_player_saves_owns_requests(w->players)||
+    !w->system->ops->read_actual_threaded_save_system(w->system->ops->ctx,&threaded)||!threaded)return false;
+ /* Actual source SaveSystemBase.DoLoad #13445 CanLoad literal true,
+    original fresh Disabled CLR false (no setter in reached boot).
+    Creates true native Load thread, does not wait on main. */
+ SDL_AtomicSet(&w->state,1);w->thread=SDL_CreateThread(load,"Load",w);
+ if(!w->thread){SDL_AtomicSet(&w->state,3);return false;}return true;
+}
+bool marvel_product_late_save_loading(void*u,bool*out)
+{
+ MarvelProductLateSaveWorker*w=u;if(!root(w)||!out)return false;
+ int state=SDL_AtomicGet(&w->state);*out=state==1;
+ return state==0||state==1||state==2||state==4;
+}
+bool marvel_product_late_save_saving(void*u,const MarvelProductInitialSaveOwner*s,bool*out)
+{
+ MarvelProductLateSaveWorker*w=u;
+ /* Actual source no SaveThread created in this read-only boot owner,
+    not inferred from user selection. Actual save request supported
+    separately only after real user action, this scope fails closed. */
+ if(!root(w)||!out||s!=w->system)return false;
+ if(!w->write_ops){
+    for(unsigned i=0;i<4;++i)if(w->system->player_rows[i]->request_save||w->system->player_rows[i]->request_delete)return false;
+ }
+ *out=SDL_AtomicGet(&w->save_state)==1;return true;
+}
+
+/* Original #13415 list order: RequestSave || (RequestLoad &&
+ * !NetworkSave) || RequestDelete => false, then Saving/Loading/Deleting.
+ * Same native source save lock protects actual volatile request snapshots;
+ * the reached local source only has a real Load worker. No write/clear. */
+bool marvel_product_late_save_ready(void*u,bool*out)
+{
+ MarvelProductLateSaveWorker*w=u;
+ if(!root(w)||!out||SDL_ThreadID()!=w->system->main_thread||SDL_LockMutex(w->system->lock))return false;
+ bool ok=true,ready=true;
+ for(unsigned j=0;j<2&&ready;++j){const MarvelProductInitialSaveRow*r=w->system->rows+j;
+    if(!r->identity||!r->local){ok=false;break;}
+    if(r->request_save||(r->request_load&&!r->network_save)||r->request_delete)ready=false;
+ }
+ for(unsigned j=0;j<4&&ok&&ready;++j){const MarvelSourceSaveGame*r=w->system->player_rows[j];
+    if(!r||!r->is_local||!marvel_product_initial_save_owns_player(w->system,j,r,w->players->receipts[j])){ok=false;break;}
+    /* Exact actual product registered local PlayerSave (no network row).
+       No request_merge/Used/AcceptEULA restriction in original Ready. */
+    if(r->request_save||r->request_load||r->request_delete)ready=false;
+ }
+ if(ok&&ready){int state=SDL_AtomicGet(&w->state);
+    if(state==1||SDL_AtomicGet(&w->save_state)==1)ready=false;
+    else if(state!=0&&state!=2&&state!=4)ok=false;
+ }
+ if(SDL_UnlockMutex(w->system->lock))ok=false;
+ if(ok)*out=ready;return ok;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_late_save_worker.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_LATE_SAVE_WORKER_H
+#define MARVEL_PRODUCT_LATE_SAVE_WORKER_H
+#include "marvel_product_initial_save_owner.h"
+#include "marvel_product_player_save_registry.h"
+#include "marvel_stage01_product_paris_tick.h"
+/* Same actual SaveSystemBase singleton/list/lock as original ctor.
+ * Original SaveSystem.Tick -> DoLoad -> one true SDL worker, no saves
+ * written or accepted legal prompt in this fresh missing-file route. */
+struct MarvelProductLateSaveWorker;
+typedef struct MarvelProductNativeSaveWriteOps {
+ void*ctx;
+ /* Actual source SaveSystem Disabled/MasterSaveDisabled, and original
+  * ContextManager.Loading in real source outer Tick. No inferred Ready. */
+ bool(*read_actual_system_disabled)(void*,const struct MarvelProductLateSaveWorker*,bool*);
+ bool(*read_actual_master_save_disabled)(void*,const struct MarvelProductLateSaveWorker*,bool*);
+ bool(*read_actual_context_loading)(void*,const struct MarvelProductLateSaveWorker*,bool*);
+ /* Native port-owned fresh/save-owned platform storage only. Require full
+  * actual original logical field serialization and independent persisted
+  * readback proof for this exact registered SaveGame. No desktop protected
+  * slot access, no synthetic successful write/consent. Concrete writer
+  * owns actual SaveGame.Write #431 timestamp and final Loaded=true only
+  * after actual logical serialization, before platform persistence. */
+ bool(*write_actual_native_port_save)(void*,struct MarvelProductLateSaveWorker*,MarvelSourceSaveOwner*,uint64_t*);
+ bool(*owns_actual_native_port_write)(void*,const struct MarvelProductLateSaveWorker*,const MarvelSourceSaveGame*,uint64_t);
+} MarvelProductNativeSaveWriteOps;
+typedef struct MarvelProductLateSaveWorker {
+ MarvelProductInitialSaveOwner*system;
+ MarvelProductPlayerSaveRegistry*players;
+ MarvelProductParisTick*paris;
+ SDL_Thread*thread;
+ SDL_TLSID tls;
+ SDL_atomic_t state; /* 0 never,1 alive,2 stopped,3 fault,4 joined */
+ SDL_threadID worker_thread;
+ uint64_t last_outer;
+ size_t worker_visits,joined_visits;
+ const MarvelProductNativeSaveWriteOps*write_ops;
+ SDL_Thread*save_thread;
+ SDL_atomic_t save_state; /* 0 absent,1 alive,2 stopped,3 fault */
+ SDL_threadID save_thread_id;
+ const MarvelSourceSaveGame*write_current;
+ size_t save_visits,save_joined_visits,save_completed;
+ bool prepared;
+} MarvelProductLateSaveWorker;
+bool marvel_product_late_save_prepare(MarvelProductLateSaveWorker*,MarvelProductInitialSaveOwner*,MarvelProductPlayerSaveRegistry*,MarvelProductParisTick*);
+bool marvel_product_late_save_tick(MarvelProductLateSaveWorker*,uint64_t,float);
+bool marvel_product_late_save_request(void*,unsigned,const MarvelSourceSaveGame*);
+bool marvel_product_late_save_missing(void*,unsigned,const MarvelSourceSaveGame*);
+bool marvel_product_late_save_missing_global(void*,const MarvelSourceSaveGame*);
+bool marvel_product_late_save_loading(void*,bool*);
+bool marvel_product_late_save_saving(void*,const MarvelProductInitialSaveOwner*,bool*);
+/* Actual SaveSystemBase.get_Ready #13415, read only same six source rows. */
+bool marvel_product_late_save_ready(void*,bool*);
+bool marvel_product_late_save_bind_native_write(MarvelProductLateSaveWorker*,const MarvelProductNativeSaveWriteOps*);
+/* Exact in-flight real native SDL Save worker, actual registered row and
+ * actual same source ThreadLock-held write scope; storage owner uses this. */
+bool marvel_product_late_save_owns_native_write(const MarvelProductLateSaveWorker*,const MarvelSourceSaveGame*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_local_services.c BYTE 0 =====
+#include "marvel_product_local_services.h"
+#include <string.h>
+/* Source StatsData..cctor base row followed by GameStats..cctor source rows. */
+static const MarvelProductStatInfo stat_rows[]={
+ {"STAT_TIMEPLAYED",1},{"STAT_NB_DEATH",0},{"STAT_NB_TEAM_ASSIST",0},
+ {"STAT_NB_HEROES_MAXED_OUT",0},{"STAT_NB_TEAM_LEVEL",0},{"STAT_NB_MAX_COMBO",0},
+ {"STAT_NB_COSMIC_VAULT_ITEM",0},{"STAT_NB_COSMIC_CUBE_STAGE",0},{"STAT_NB_GAMES_COMPLETED",0},
+ {"STAT_NB_CAPTAIN_AMERICA_DEFLECTS",0},{"STAT_NB_PHYLA_VELL_TELEPORTS",0},
+ {"STAT_NB_CGR_GUNS_KO",0},{"STAT_NB_NOVA_BLAST_KO",0},{"STAT_NB_BRB_HAMMER_KO",0},
+ {"STAT_NB_ROCKET_GRENADE_KO",0},{"STAT_NB_PHOENIX_FIRE_DASH_KO",0},
+ {"STAT_NB_STORM_ELEC_ABSORB_ATK",0},{"STAT_NB_BLACK_PANTHER_PARRIES",0},
+ {"STAT_NB_IRON_MAN_CHARGED_TRAPS",0}};
+static bool fail(MarvelProductLocalServices*s){if(s)s->failed=true;return false;}
+static bool live(const MarvelProductLocalServices*s){return s&&s->prepared&&!s->failed&&s->epoch&&s->ops&&s->ops->owns_epoch(s->ops->ctx,s->epoch);}
+static bool steam_absent(const MarvelProductLocalServices*s){bool initialized;return s->ops->read_steam_initialized(s->ops->ctx,&initialized)&&!initialized;}
+bool marvel_product_local_services_prepare(MarvelProductLocalServices*s,const MarvelProductLocalServicesOps*o,MarvelProductLocalNetwork*n,uint64_t epoch){
+ if(!s||s->prepared||s->failed||!epoch||!o||!n||!o->owns_epoch||!o->owns_reached_step||!o->read_steam_initialized||
+    !o->source_asset_pack_folder||!o->source_language||!o->source_debug_pack_count||!o->owns_target||!o->owns_outer_visit||
+    !o->owns_epoch(o->ctx,epoch))return false;
+ *s=(MarvelProductLocalServices){.ops=o,.network=n,.epoch=epoch,.prepared=true};return true;
+}
+bool marvel_product_local_services_supports(MarvelSourceGlobalBootStep v){
+ switch(v){
+ case MARVEL_GLOBAL_STATS_ADD:case MARVEL_GLOBAL_STATS_INIT:case MARVEL_GLOBAL_ANALYTICS_INIT:case MARVEL_GLOBAL_LEADERBOARDS:
+ case MARVEL_GLOBAL_NETWORK_MESSAGE_INIT:case MARVEL_GLOBAL_GAMEINFO_INIT:case MARVEL_GLOBAL_ASSET_PACKS_CREATE:
+ case MARVEL_GLOBAL_ASSET_PACKS_ENABLE:case MARVEL_GLOBAL_DEFAULT_ASSET_PACKS:case MARVEL_GLOBAL_TEXT_LANGUAGE_PACK:
+ case MARVEL_GLOBAL_VO_LANGUAGE_PACK:case MARVEL_GLOBAL_ADD_GAME_PACKETS:case MARVEL_GLOBAL_NETWORK_CHANNELS:
+ case MARVEL_GLOBAL_IAP_INIT:case MARVEL_GLOBAL_PRIORITY_LIST:return true;
+ default:return false;}
+}
+bool marvel_product_local_services_visit(void*u,MarvelSourceGlobalBootStep v,uint64_t*out){
+ MarvelProductLocalServices*s=u;uint64_t target=0;
+ if(!live(s)||!out||!marvel_product_local_services_supports(v)||s->receipt[v]||
+    !s->ops->owns_reached_step(s->ops->ctx,v)||!s->ops->owns_target(s->ops->ctx,v,&target)||!target)return fail(s);
+ switch(v){
+ case MARVEL_GLOBAL_STATS_ADD:
+   /* StatsManagerBase constructor initializes dummy/default flag and adds
+    * StatsData before Paris.Initialize appends the game's stat array. */
+   s->dummy=(MarvelProductStatInfo){"DUMMY",1};s->can_update_stats=true;
+   memcpy(s->stats,stat_rows,sizeof stat_rows);s->stat_count=sizeof stat_rows/sizeof stat_rows[0];break;
+ case MARVEL_GLOBAL_STATS_INIT:
+   /* Base sets Initialized; derived Steam guard returns with derived
+    * _ready=false if the actual native Steam provider is uninitialized. */
+   if(s->stat_count!=19||!steam_absent(s))return fail(s);
+   s->stats_initialized=true;break;
+ case MARVEL_GLOBAL_LEADERBOARDS:
+   /* Original constructor owns empty list; Init clears it; platform getter
+    * LeaderboardImplemented true; actual authored LeaderboardData empty. */
+   s->leaderboards_initialized=true;break;
+ case MARVEL_GLOBAL_ANALYTICS_INIT:
+   /* Original getter lazily creates actual source stack/lock and
+    * auto-reset unsignaled gate. Init itself is a literal ret. */
+   s->analytics_gate=SDL_CreateSemaphore(0);s->analytics_lock=SDL_CreateMutex();
+   if(!s->analytics_gate||!s->analytics_lock)return fail(s);
+   s->analytics_initialized=true;break;
+ case MARVEL_GLOBAL_NETWORK_MESSAGE_INIT:
+ case MARVEL_GLOBAL_GAMEINFO_INIT:
+ case MARVEL_GLOBAL_PRIORITY_LIST:
+   /* Original reached literal-ret routines, actual target required. */
+   break;
+ case MARVEL_GLOBAL_ASSET_PACKS_CREATE:
+   /* Source constructor new dictionary and enabled list, initially empty. */
+   s->asset_packs_created=true;break;
+ case MARVEL_GLOBAL_ASSET_PACKS_ENABLE:
+   if(!s->asset_packs_created)return fail(s);s->asset_packs_enabled=true;break;
+ case MARVEL_GLOBAL_DEFAULT_ASSET_PACKS:{
+   size_t debug;bool original_exists,native_exists;
+   if(!s->asset_packs_enabled||!s->ops->source_debug_pack_count(s->ops->ctx,&debug)||debug||
+      !s->ops->source_asset_pack_folder(s->ops->ctx,&original_exists,&native_exists)||original_exists||native_exists)return fail(s);
+   /* Actual missing source default folder => no LoadPack calls. */
+   s->packs_checked=true;break;}
+ case MARVEL_GLOBAL_TEXT_LANGUAGE_PACK:
+ case MARVEL_GLOBAL_VO_LANGUAGE_PACK:{
+   bool voice=v==MARVEL_GLOBAL_VO_LANGUAGE_PACK;
+   const char*language=0;
+   if(!s->packs_checked||s->loaded_packs||!s->ops->source_language(s->ops->ctx,voice,&language)||(!voice&&!language))return fail(s);
+   /* Original FindPackByLanguage returns null on empty source dictionary;
+    * EnablePack(null, flag) returns without changing ShouldReload. */
+   if(voice){s->voice_language=language;s->voice_language_visited=true;}else s->text_language=language;break;}
+ case MARVEL_GLOBAL_ADD_GAME_PACKETS:
+   if(!marvel_product_local_network_add_game_packets(s->network))return fail(s);break;
+ case MARVEL_GLOBAL_NETWORK_CHANNELS:
+   if(!marvel_product_local_network_assign_channels(s->network))return fail(s);break;
+ case MARVEL_GLOBAL_IAP_INIT:
+   /* Original empty purchase list. Init sets needRefresh=true; source
+    * UpdateIAP returns before querying stores if Steam uninitialized. */
+   if(!steam_absent(s))return fail(s);s->iap_initialized=true;s->iap_needs_refresh=true;break;
+ default:return fail(s);}
+ *out=s->receipt[v]=target;return marvel_product_local_services_owns(s,v,target);
+}
+bool marvel_product_local_services_owns(void*u,MarvelSourceGlobalBootStep v,uint64_t r){
+ MarvelProductLocalServices*s=u;uint64_t target=0;
+ if(!live(s)||!marvel_product_local_services_supports(v)||!r||s->receipt[v]!=r||
+    !s->ops->owns_target(s->ops->ctx,v,&target)||target!=r)return false;
+ switch(v){
+ case MARVEL_GLOBAL_STATS_ADD:return s->stat_count==19&&s->can_update_stats;
+ case MARVEL_GLOBAL_STATS_INIT:return s->stats_initialized&&!s->stats_ready&&steam_absent(s);
+ case MARVEL_GLOBAL_LEADERBOARDS:return s->leaderboards_initialized&&!s->leaderboards;
+ case MARVEL_GLOBAL_ANALYTICS_INIT:return s->analytics_initialized&&s->analytics_gate&&s->analytics_lock&&!s->analytics_stack;
+ case MARVEL_GLOBAL_ASSET_PACKS_CREATE:return s->asset_packs_created;
+ case MARVEL_GLOBAL_ASSET_PACKS_ENABLE:return s->asset_packs_enabled;
+ case MARVEL_GLOBAL_DEFAULT_ASSET_PACKS:return s->packs_checked&&!s->loaded_packs&&!s->enabled_packs&&!s->pack_should_reload;
+ case MARVEL_GLOBAL_TEXT_LANGUAGE_PACK:return s->text_language&&!s->enabled_packs;
+ case MARVEL_GLOBAL_VO_LANGUAGE_PACK:return s->voice_language_visited&&!s->enabled_packs;
+ case MARVEL_GLOBAL_ADD_GAME_PACKETS:return s->network->game_packets_added&&s->network->packet_count==22;
+ case MARVEL_GLOBAL_NETWORK_CHANNELS:return marvel_product_local_network_boot_ready(s->network);
+ case MARVEL_GLOBAL_IAP_INIT:return s->iap_initialized&&s->iap_needs_refresh&&!s->purchases&&steam_absent(s);
+ default:return true;}
+}
+bool marvel_product_local_services_read_packs_enabled(void*u,bool*out){
+ MarvelProductLocalServices*s=u;if(!live(s)||!out||!s->asset_packs_created)return false;*out=s->asset_packs_enabled;return true;
+}
+bool marvel_product_local_services_iap_tick(MarvelProductLocalServices*s,uint64_t visit){
+ /* Actual source outer IAP Tick enumerates retained empty list; UpdateIAP
+  * with needRefresh and Steam false returns before any purchase query. */
+ return live(s)&&visit&&s->iap_initialized&&!s->purchases&&s->iap_needs_refresh&&steam_absent(s)&&
+     s->ops->owns_outer_visit(s->ops->ctx,MARVEL_GLOBAL_IAP_INIT,visit);
+}
+
+bool marvel_product_local_services_leaderboards_tick(MarvelProductLocalServices*s,uint64_t visit){
+ return live(s)&&visit&&s->leaderboards_initialized&&!s->leaderboards&&steam_absent(s)&&
+    s->ops->owns_outer_visit(s->ops->ctx,MARVEL_GLOBAL_LEADERBOARDS,visit);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_local_services.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_LOCAL_SERVICES_H
+#define MARVEL_PRODUCT_LOCAL_SERVICES_H
+#include "marvel_stage01_source_global_boot_order.h"
+#include "marvel_product_local_network.h"
+#include <SDL_mutex.h>
+/* Native actual original local platform branches only. No Steam/EOS connection,
+ * achievement completion, purchase, analytics post, or online leaderboard. */
+typedef struct MarvelProductStatInfo {const char *id; uint8_t source_type;} MarvelProductStatInfo;
+typedef struct MarvelProductLocalServicesOps {
+ void *ctx;
+ bool (*owns_epoch)(void*,uint64_t);
+ bool (*owns_reached_step)(void*,MarvelSourceGlobalBootStep);
+ bool (*read_steam_initialized)(void*,bool*);
+ /* Actual registrations by native ContentManager and full original source
+  * inventory, plus actual native original AssetPacks folder lookup.
+  * Missing from a handpicked scoped DVD does NOT prove source absence. */
+ bool (*source_asset_pack_folder)(void*,bool *archive_exists,bool *native_exists);
+ bool (*source_language)(void*,bool voice,const char **actual_name);
+ bool (*source_debug_pack_count)(void*,size_t*);
+ /* Actual source platform singleton object identity and source no-op leaf
+  * target, not merely the boot step number. */
+ bool (*owns_target)(void*,MarvelSourceGlobalBootStep,uint64_t*);
+ bool (*owns_outer_visit)(void*,MarvelSourceGlobalBootStep,uint64_t);
+} MarvelProductLocalServicesOps;
+typedef struct MarvelProductLocalServices {
+ const MarvelProductLocalServicesOps *ops;
+ MarvelProductLocalNetwork *network;
+ uint64_t epoch,receipt[MARVEL_GLOBAL_BOOT_COUNT];
+ MarvelProductStatInfo stats[19],dummy;
+ size_t stat_count,analytics_stack,purchases,leaderboards,loaded_packs,enabled_packs;
+ SDL_sem *analytics_gate;
+ SDL_mutex *analytics_lock;
+ const char *text_language,*voice_language;
+ bool prepared,failed,stats_initialized,stats_ready,can_update_stats,
+ analytics_initialized,leaderboards_initialized,asset_packs_created,asset_packs_enabled,packs_checked,
+ pack_should_reload,iap_initialized,iap_needs_refresh,voice_language_visited;
+} MarvelProductLocalServices;
+bool marvel_product_local_services_prepare(MarvelProductLocalServices*,const MarvelProductLocalServicesOps*,MarvelProductLocalNetwork*,uint64_t);
+bool marvel_product_local_services_visit(void*,MarvelSourceGlobalBootStep,uint64_t*);
+bool marvel_product_local_services_owns(void*,MarvelSourceGlobalBootStep,uint64_t);
+bool marvel_product_local_services_supports(MarvelSourceGlobalBootStep);
+bool marvel_product_local_services_read_packs_enabled(void*,bool*);
+bool marvel_product_local_services_iap_tick(MarvelProductLocalServices*,uint64_t);
+bool marvel_product_local_services_leaderboards_tick(MarvelProductLocalServices*,uint64_t);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_main_boot_owner.c BYTE 0 =====
+#include "marvel_product_main_boot_owner.h"
+#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+#include "marvel_original_main_gamemenu.h"
+#endif
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL_atomic.h>
+SDL_atomic_t marvel_main_boot_enter_diagnostic;
+static bool fail(MarvelProductMainBootOwner*b){if(b){
+#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ if(b->source_gamemenu&&b->source_menu_load_live&&b->source_gamemenu->phase!=MMG_RETURN)
+    marvel_original_main_gamemenu_abort(b->source_gamemenu);
+ b->source_menu_load_live=false;
+#endif
+ b->failed=true;}return false;}
+static bool live(const MarvelProductMainBootOwner*b){return b&&b->prepared&&!b->failed&&b->ops&&b->globals&&b->globals->constructed&&!b->globals->failed&&b->flow&&!b->flow->failed;}
+static bool registered(const MarvelProductMainBootOwner*b,uint64_t id){
+ return live(b)&&b->allocated&&b->registry&&b->registry->current&&id==b->context&&
+ b->registry->current->actual_source_object==b&&b->registry->current->ticket==b->ticket&&
+ marvel_stage01_native_boot_registry_owns_registered(b->registry,MARVEL_BOOT_MAIN,id,b->ticket);
+}
+bool marvel_product_main_boot_prepare(MarvelProductMainBootOwner*b,const MarvelProductMainBootOps*o,const MarvelProductMenuContextOps*c,const MarvelProductMainMenuInitOps*m,MarvelProductGlobalServices*g,MarvelFrontendFlow*f){
+ if(!b||b->prepared||b->failed||!o||!c||!m||!g||!g->constructed||!f||!f->contexts||f->contexts->live||
+ !o->owns_actual_allocate||!o->read_actual_menu||!o->owns_actual_menu||!o->art||!o->bind_actual_presenter||!o->owns_actual_presenter||
+ !o->actual_fsm_pre_tick||!o->actual_menu_tick_tail||!o->source_main_tick_tail||!o->draw_actual_main||!o->owns_actual_draw)return false;
+ *b=(MarvelProductMainBootOwner){.ops=o,.context_ops=c,.main_ops=m,.globals=g,.flow=f,.prepared=true};
+ return live(b);
+}
+bool marvel_product_main_boot_allocate(void*u,const void**out){
+ MarvelProductMainBootOwner*b=u;if(!live(b)||!out||*out||b->allocated||!b->ops->owns_actual_allocate(b->ops->ctx,b))return fail(b);
+ /* Storage allocation only, original ctor requires actual registered
+  * ContextInfo/ContentManager (created before Activator.CreateInstance). */
+ b->allocated=true;*out=b;return true;
+}
+bool marvel_product_main_boot_source_current(void*u,uint64_t id,const MarvelNativeMenuTree*t){
+ MarvelProductMainBootOwner*b=u;return registered(b,id)&&t==&b->tree&&b->tree.live&&!b->tree.failed&&b->tree.source_initialized&&
+ b->ops->owns_actual_menu(b->ops->ctx,id,b->content,&b->typed);
+}
+bool marvel_product_main_boot_enter(void*u,uint64_t id,uint64_t ticket,MarvelCookedBytes type,const void*obj,MarvelStage01NativeBootRegistry*r){
+ SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,1);
+ MarvelProductMainBootOwner*b=u;if(!live(b)||!b->allocated||b->entered||b->registry||obj!=b||!r||!id||!ticket||!r->fields||
+ type.data!=r->fields->main_menu.data||type.size!=r->fields->main_menu.size)return fail(b);
+ b->registry=r;b->context=id;b->ticket=ticket;
+ const char*key="Menu\\Project\\MainMenu";MarvelCookedBytes bytes={0};
+#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ /* Actual native split of the original MenuContext ctor GameMenu
+    LoadContent call. It has not returned until actual physical Read
+    and EndRead complete; never claim success from typed prevalidation. */
+ if(b->source_gamemenu){if(b->source_menu_load_live||b->source_menu_load_returned)return fail(b);b->source_menu_load_live=true;}
+#endif
+ if((SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,2),!registered(b,id))||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,3),!b->ops->read_actual_menu(b->ops->ctx,id,key,&b->content,&bytes))||!b->content||!bytes.data||!bytes.size)return fail(b);
+ SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,4);
+ b->nodes=calloc(38,sizeof *b->nodes);b->fields=calloc(512,sizeof *b->fields);if(!b->nodes||!b->fields)return fail(b);
+ b->typed=(MarvelFrontendMenu){.nodes=b->nodes,.fields=b->fields,.capacity=38,.field_capacity=512};
+ if((SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,5),!marvel_cooked_frontend_menu_read((MarvelCookedBytes){(const uint8_t*)key,strlen(key)},bytes,&b->typed))||b->typed.count!=38||
+ (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,6),!b->ops->owns_actual_menu(b->ops->ctx,id,b->content,&b->typed)))return fail(b);
+ SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,7);
+ const MarvelNativeMenuArtOps*a=b->ops->art(b->ops->ctx,b);
+ if(!a)return fail(b);
+ SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,8);
+#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ if(b->source_gamemenu){
+  /* Exact source ordered physical class bridge mandatory. Old flattened
+     preorder tree construct cannot stand in for parent Read/child/End. */
+  if(!marvel_original_main_gamemenu_run_ordered(b->source_gamemenu,a))return fail(b);
+  b->source_menu_load_live=false;b->source_menu_load_returned=true;
+ }else
+#endif
+ if(!marvel_native_menu_tree_construct(&b->tree,&b->typed,b->content,b->globals->serial,a))return fail(b);
+ if((SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,9),!marvel_product_menu_context_construct(&b->menu,b->context_ops,b->globals,MARVEL_PRODUCT_MENU_MAIN,id,&b->tree,a))||
+ (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,10),!marvel_product_menu_context_init_prefix(&b->menu))||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,11),!marvel_product_menu_context_init_finish(&b->menu))||
+ (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,12),!b->ops->bind_actual_presenter(b->ops->ctx,b))||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,13),!b->ops->owns_actual_presenter(b->ops->ctx,b))||
+ (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,14),!marvel_product_main_menu_init(&b->main,b->main_ops,id,&b->tree,b->globals->serial))||
+ (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,15),!marvel_product_main_menu_reset_title(&b->main))||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,16),!marvel_product_menu_context_owns(&b->menu,true))||b->menu.reset_visits!=1||
+ r->current->base_init!=1||r->current->base_reset!=1)return fail(b);
+ b->flow->players=&b->globals->data->players;
+ if((SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,17),!marvel_frontend_flow_bind_boot_main(b->flow,b,marvel_product_main_boot_source_current))||
+ (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,18),!marvel_frontend_flow_main_bind_initialized(b->flow,&b->main)))return fail(b);
+ /* Original FSM.SetState sets HasChanged after StateTitleScreen.Enter. */
+ b->menu.fsm_has_changed=true;
+ if((SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,19),!marvel_product_menu_context_regain_focus(&b->menu)))return fail(b);
+ /* Main inherits literal-ret Context.Load; its actual MenuContext
+  * RegainFocus resets only the Menu action set, reached above. */
+ b->entered=true;SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,20);bool ok=marvel_product_main_boot_ready(b,id,b);if(ok)SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,100);return ok||fail(b);
+}
+bool marvel_product_main_boot_ready(void*u,uint64_t id,const void*obj){
+ MarvelProductMainBootOwner*b=u;return obj==b&&registered(b,id)&&b->entered&&b->flow->original_main==&b->main&&
+ b->flow->tree==&b->tree&&b->menu.regained_focus&&marvel_product_menu_context_owns(&b->menu,true)&&
+ marvel_product_main_menu_init_owns(&b->main)&&b->ops->owns_actual_presenter(b->ops->ctx,b);
+}
+bool marvel_product_main_boot_fade(void*u,uint64_t id,const void*obj){
+ MarvelProductMainBootOwner*b=u;if(!marvel_product_main_boot_ready(b,id,obj)||b->faded)return fail(b);
+ /* MainMenu inherits Context.OnFadeIn literal ret. */
+ b->faded=true;return true;
+}
+bool marvel_product_main_boot_tick(void*u,uint64_t id,uint64_t visit,float dt,const void*obj){
+ MarvelProductMainBootOwner*b=u;if(!marvel_product_main_boot_ready(b,id,obj)||!visit||visit<=b->last_visit||!isfinite(dt)||dt<0||
+ !marvel_stage01_native_boot_registry_owns_tick(b->registry,id,visit,dt)||
+ !b->ops->actual_fsm_pre_tick(b->ops->ctx,b,dt)||!marvel_stage01_native_boot_registry_base_tick(b->registry,id,dt)||
+  !(b->flow->main_state<=MARVEL_MAIN_WAIT_SAVE?marvel_frontend_flow_title_tick(b->flow,visit,dt):marvel_frontend_flow_main_tick(b->flow,visit,dt))||
+ !b->ops->actual_menu_tick_tail(b->ops->ctx,b,visit,dt)||
+ !b->ops->source_main_tick_tail(b->ops->ctx,b))return fail(b);
+ b->last_visit=visit;return true;
+}
+bool marvel_product_main_boot_draw(void*u,uint64_t id,const void*obj){
+ MarvelProductMainBootOwner*b=u;return marvel_product_main_boot_ready(b,id,obj)&&b->ops->owns_actual_draw(b->ops->ctx,b)&&b->ops->draw_actual_main(b->ops->ctx,b);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_main_boot_owner.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MAIN_BOOT_OWNER_H
+#define MARVEL_PRODUCT_MAIN_BOOT_OWNER_H
+#include "marvel_product_menu_context.h"
+#include "marvel_product_main_menu_init.h"
+#include "marvel_stage01_source_frontend_flow.h"
+#include "marvel_stage01_native_boot_registry.h"
+/* Same actual registered original MainMenu ContextInfo/typed tree before
+ * and after boot fade handoff. No readonly visual-profile adoption and
+ * no fabricated Title press. */
+struct MarvelProductMainBootOwner;
+typedef struct MarvelProductMainBootOps {
+ void *ctx;
+ bool (*owns_actual_allocate)(void*,const struct MarvelProductMainBootOwner*);
+ bool (*read_actual_menu)(void*,uint64_t,const char*,uint64_t*,MarvelCookedBytes*);
+ bool (*owns_actual_menu)(void*,uint64_t,uint64_t,const MarvelFrontendMenu*);
+ const MarvelNativeMenuArtOps *(*art)(void*,struct MarvelProductMainBootOwner*);
+ bool (*bind_actual_presenter)(void*,struct MarvelProductMainBootOwner*); /* same typed native control/lease owner */
+ bool (*owns_actual_presenter)(void*,const struct MarvelProductMainBootOwner*);
+ bool (*actual_fsm_pre_tick)(void*,struct MarvelProductMainBootOwner*,float);
+ bool (*actual_menu_tick_tail)(void*,struct MarvelProductMainBootOwner*,uint64_t,float);
+ bool (*source_main_tick_tail)(void*,struct MarvelProductMainBootOwner*); /* exact source description BGs after base Tick */
+ bool (*draw_actual_main)(void*,const struct MarvelProductMainBootOwner*);
+ bool (*owns_actual_draw)(void*,const struct MarvelProductMainBootOwner*);
+} MarvelProductMainBootOps;
+typedef struct MarvelProductMainBootOwner {
+ const MarvelProductMainBootOps *ops;
+#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ struct MarvelOriginalMainGameMenu *source_gamemenu;
+ bool source_menu_load_live,source_menu_load_returned;
+#endif
+ const MarvelProductMenuContextOps *context_ops;
+ const MarvelProductMainMenuInitOps *main_ops;
+ MarvelProductGlobalServices *globals;
+ MarvelStage01NativeBootRegistry *registry;
+ MarvelFrontendFlow *flow;
+ MarvelFrontendMenu typed;
+ MarvelNativeMenuTree tree;
+ MarvelFrontendNode *nodes;
+ MarvelFrontendField *fields;
+ MarvelProductMenuContext menu;
+ MarvelProductMainMenuInit main;
+ uint64_t context,ticket,content,last_visit;
+ bool prepared,allocated,entered,failed,faded;
+} MarvelProductMainBootOwner;
+bool marvel_product_main_boot_prepare(MarvelProductMainBootOwner*,const MarvelProductMainBootOps*,const MarvelProductMenuContextOps*,const MarvelProductMainMenuInitOps*,MarvelProductGlobalServices*,MarvelFrontendFlow*);
+bool marvel_product_main_boot_allocate(void*,const void**);
+bool marvel_product_main_boot_enter(void*,uint64_t,uint64_t,MarvelCookedBytes,const void*,MarvelStage01NativeBootRegistry*);
+bool marvel_product_main_boot_ready(void*,uint64_t,const void*);
+bool marvel_product_main_boot_fade(void*,uint64_t,const void*);
+bool marvel_product_main_boot_tick(void*,uint64_t,uint64_t,float,const void*);
+bool marvel_product_main_boot_draw(void*,uint64_t,const void*);
+bool marvel_product_main_boot_source_current(void*,uint64_t,const MarvelNativeMenuTree*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_main_menu_init.c BYTE 0 =====
+#include "marvel_product_main_menu_init.h"
+#include <math.h>
+#include <SDL_atomic.h>
+SDL_atomic_t marvel_main_init_diagnostic;
+#include <stdio.h>
+#include <string.h>
+#define U8(r,g,b,a) ((uint32_t)(r)|((uint32_t)(g)<<8)|((uint32_t)(b)<<16)|((uint32_t)(a)<<24))
+static bool fail(MarvelProductMainMenuInit*m){if(m)m->failed=true;return false;}
+static bool live(const MarvelProductMainMenuInit*m){return m&&m->prepared&&!m->failed&&m->tree&&m->tree->live&&!m->tree->failed&&m->ops&&m->ops->owns_actual_context(m->ops->ctx,m->context,m->tree);}
+static MarvelNativeMenuControl *named(MarvelProductMainMenuInit*m,const char*n,const char*type){
+ MarvelNativeMenuControl*r=0;
+ for(size_t i=0;i<m->tree->count;i++)if(marvel_cooked_string_equals(m->tree->node[i].source->base.name,n)){
+    if(r||!marvel_cooked_string_equals(m->tree->node[i].source->base.reader_name,type))return 0;r=m->tree->node+i;
+ }return r;
+}
+#define T(n) "ParisSerializer." #n "ReadWriter"
+static bool hide(MarvelProductMainMenuInit*m,const char*n,const char*t){MarvelNativeMenuControl*r=named(m,n,t);if(!r)return false;r->visible=false;return true;}
+static MarvelProductMainMenuItem *item(MarvelProductMainMenuInit*m,uint64_t control,const char*loc,unsigned ordinal,MarvelProductSelectionKind type){
+ if(m->count>=MARVEL_MAIN_DYNAMIC_ITEMS||(!m->ops->allocate_source_identity&&*m->serial==UINT64_MAX)||!control||!loc)return 0;
+ uint64_t id=0;if(m->ops->allocate_source_identity){if(!m->ops->allocate_source_identity(m->ops->ctx,&id)||!id)return 0;}else id=++*m->serial;
+ MarvelProductMainMenuItem*i=m->items+m->count;
+ *i=(MarvelProductMainMenuItem){.id=id,.control=control,.loc=loc,.source_index=ordinal,.type=type,.enabled=true,.values_wrap=true,.width=type==MARVEL_MAIN_OPTION_ITEM?340:0};
+ if(type==MARVEL_MAIN_NOTIFICATION_ITEM&&m->ops->construct_notification){
+  m->notification_ctor_live=i;i->has_notification=true;
+  bool ok=m->ops->construct_notification(m->ops->ctx,m,i,&i->notification_receipt)&&i->notification_receipt&&
+      m->ops->owns_notification(m->ops->ctx,m,i,i->notification_receipt);
+  m->notification_ctor_live=NULL;if(!ok)return NULL;
+ }
+ ++m->count;return i;
+}
+static bool choice(MarvelProductMainMenuItem*i,const char*loc,const char*raw){
+ if(!i||i->value_count>=MARVEL_MAIN_OPTIONS_VALUES||(!loc&&!raw))return false;
+ MarvelProductMenuOptionValue*v=i->choices+i->value_count++;
+ v->loc=loc;if(raw){int n=snprintf(v->raw,sizeof v->raw,"%s",raw);if(n<0||(size_t)n>=sizeof v->raw)return false;}return true;
+}
+static bool options(MarvelProductMainMenuInit*m){
+ const MarvelProductMainMenuInitOps*o=m->ops;MarvelProductMainMenuSettings*s=&m->settings;
+ if(!o->read_actual_option_state(o->ctx,s)||s->language_count!=13||s->language>=13||s->filter>2||s->display_mode>2||
+    s->display_width<1||s->display_height<1||!isfinite(s->game_width)||!isfinite(s->game_height)||!isfinite(s->game_scale)||
+    s->game_width<=0||s->game_height<=0||s->game_scale<1)return false;
+ for(unsigned i=0;i<4;i++)if(!isfinite(s->volume[i])||s->volume[i]<0||s->volume[i]>1)return false;
+ const char*keys[]={"mnuLanguage","optnMasterVolume","mnuMusicVolume","mnuSoundVolume","mnuVoiceOverVolume","mnuSubtitles","mnuVibration","optnShakingEffects","optnDamageNumbers","optnDisplayFilter","mnuWindowMode","mnuResolution","mnuVSync","mnuCustomizeControls","mnuResetToDefaults","mnuResetHeroProgression","optReviewEULA"};
+ MarvelProductMainMenuItem*rows[17];
+ for(unsigned j=0;j<17;j++){rows[j]=item(m,m->options_selection->id,keys[j],j,j<14?MARVEL_MAIN_OPTION_ITEM:MARVEL_MAIN_TEXT_ITEM);if(!rows[j])return false;rows[j]->callback=j+1;rows[j]->select_callback=j>=13;++m->options_count;}
+ for(unsigned j=0;j<13;j++){const char*n=0;if(!o->read_actual_language_name(o->ctx,j,&n)||!n||!choice(rows[0],0,n))return false;}rows[0]->value=s->language;
+ for(unsigned v=0;v<=100;v+=5){char raw[8];snprintf(raw,sizeof raw,"%u",v);for(unsigned j=1;j<=4;j++)if(!choice(rows[j],0,raw))return false;}
+ for(unsigned j=1;j<=4;j++){rows[j]->value=(unsigned)ceilf(s->volume[j-1]*100.f)/5;rows[j]->values_wrap=false;}
+ const bool flags[]={s->subtitles,s->vibration,s->shaking,s->damage_numbers};
+ for(unsigned j=5;j<=8;j++){if(!choice(rows[j],"mnuOn",0)||!choice(rows[j],"mnuOff",0))return false;rows[j]->value=!flags[j-5];}
+ if(!choice(rows[9],"mnuOff",0)||!choice(rows[9],"optnDisplayFilterCRT",0)||!choice(rows[9],"optnDisplayFilterCRTCurve",0))return false;
+ rows[9]->value=s->filter;
+ if(!choice(rows[10],"mnuWindowed",0)||!choice(rows[10],"mnuBorderlessFullscreen",0)||!choice(rows[10],"mnuExclusiveFullscreen",0))return false;
+ rows[10]->value=s->display_mode;rows[10]->tag=rows[11]->id;
+ unsigned wi=(unsigned)(s->display_width/s->game_width),he=(unsigned)(s->display_height/s->game_height),n=wi<he?wi:he;
+ if(!n||n>MARVEL_MAIN_OPTIONS_VALUES)return false;
+ for(unsigned j=1;j<=n;j++){char raw[32];int k=snprintf(raw,sizeof raw,"%.9gx%.9g",(double)(s->game_width*j),(double)(s->game_height*j));if(k<=0||(size_t)k>=sizeof raw||!choice(rows[11],0,raw))return false;}
+ float scale=fminf(fmaxf(s->game_scale,1),(float)n);rows[11]->value=(unsigned)scale-1;rows[11]->enabled=s->display_mode==0;
+ if(!choice(rows[12],"mnuOn",0)||!choice(rows[12],"mnuOff",0))return false;rows[12]->value=!s->vsync;
+ return true;
+}
+bool marvel_product_main_menu_init(MarvelProductMainMenuInit*m,const MarvelProductMainMenuInitOps*o,uint64_t context,MarvelNativeMenuTree*t,uint64_t*serial){
+ SDL_AtomicSet(&marvel_main_init_diagnostic,1);
+ if(!m||m->prepared||m->failed||!o||!context||!t||!t->live||!t->typed||!serial||!marvel_cooked_string_equals(t->typed->key,"Menu\\Project\\MainMenu")||
+    (!!o->construct_notification!=!!o->owns_notification)||!o->owns_actual_context||!o->owns_menu_context_init||!o->disable_game_creation||!o->load_arrow_texture||!o->owns_arrow_texture||
+    !o->read_actual_option_state||!o->read_actual_language_name||!o->owns_actual_selection_style||!o->owns_button_display_style||
+    !o->menu_context_reset||!o->read_main_save_state||!o->read_actual_version_text||!o->set_version_text||!o->set_fade_color||!o->set_press_colors)return false;
+ SDL_AtomicSet(&marvel_main_init_diagnostic,2);
+ *m=(MarvelProductMainMenuInit){.ops=o,.tree=t,.context=context,.serial=serial,.prepared=true};
+ if(!live(m)||!o->owns_menu_context_init(o->ctx,context,t)||!o->disable_game_creation(o->ctx,context,true))return fail(m);
+ SDL_AtomicSet(&marvel_main_init_diagnostic,3);
+ m->style=(MarvelProductMainMenuStyle){"Groundhog",U8(247,211,7,255),U8(247,211,7,255),U8(147,147,147,255),U8(0,0,0,255),0,1,2};
+ if(!o->owns_actual_selection_style(o->ctx,&m->style))return fail(m);
+ SDL_AtomicSet(&marvel_main_init_diagnostic,4);
+ m->title=named(m,"TitleScreen",T(AnimatedObjectControl));m->press=named(m,"PressAnyButton",T(MenuTextControl));m->main_group=named(m,"MainMenuGroup",T(GroupControl));
+ m->main_selection=named(m,"MainMenuSelection",T(GameSelectionMenuControl));m->story_selection=named(m,"StoryMenuSelection",T(GameSelectionMenuControl));
+ m->extras_selection=named(m,"ExtrasMenuSelection",T(GameSelectionMenuControl));m->options_selection=named(m,"OptionsSelection",T(GameSelectionMenuControl));
+ m->fade=named(m,"Fade",T(ColoredBoxControl));m->version=named(m,"VersionNumber",T(FloatTextControl));m->right_panel=named(m,"RightPanel",T(AnimatedObjectControl));
+ if(!m->title||!m->press||!m->main_group||!m->main_selection||!m->story_selection||!m->extras_selection||!m->options_selection||!m->fade||!m->version||!m->right_panel)return fail(m);
+ m->title->visible=false;m->right_panel->visible=false;
+ /* Original named dialog and background types are exact actual source nodes;
+  * generic backgrounds are verified by unique tree membership, no substitute. */
+ SDL_AtomicSet(&marvel_main_init_diagnostic,5);
+ const char*dialogs[]={"MainSectionDescription","RightPanelDescription"};
+ for(unsigned j=0;j<2;j++)if(!named(m,dialogs[j],T(DialogControl)))return fail(m);
+ const char*bg[]={"MainSectionDescriptionBG","RightPanelDescriptionBG"};
+ for(unsigned j=0;j<2;j++){MarvelNativeMenuControl*r=0;for(size_t i=0;i<t->count;i++)if(marvel_cooked_string_equals(t->node[i].source->base.name,bg[j])){if(r)return fail(m);r=t->node+i;}if(!r)return fail(m);r->visible=false;}
+ if(!o->set_fade_color(o->ctx,m->fade->id,0)||!hide(m,"ExtrasGroup",T(GroupControl))||!hide(m,"OptionsGroup",T(GroupControl))||!hide(m,"StoryMenuGroup",T(GroupControl)))return fail(m);
+ SDL_AtomicSet(&marvel_main_init_diagnostic,6);
+ const char*main[]={"mnuStory","mnuArcade","mnuExtras","mnuOptions","mnuHowToPlay","mnuExit"},*story[]={"mnuContinue","mnuNewGame"},*extras[]={"mnuHeroLab","mnuCosmicVault","mnuCorpsFiles","mnuAchievements","mnuCredits"};
+ for(unsigned j=0;j<6;j++){MarvelProductMainMenuItem*r=item(m,m->main_selection->id,main[j],j,j==2?MARVEL_MAIN_NOTIFICATION_ITEM:MARVEL_MAIN_TEXT_ITEM);if(!r)return fail(m);++m->main_count;}
+ SDL_AtomicSet(&marvel_main_init_diagnostic,7);
+ for(unsigned j=0;j<2;j++){if(!item(m,m->story_selection->id,story[j],j,MARVEL_MAIN_TEXT_ITEM))return fail(m);++m->story_count;}
+ SDL_AtomicSet(&marvel_main_init_diagnostic,8);
+ for(unsigned j=0;j<5;j++){if(!item(m,m->extras_selection->id,extras[j],j,j==1||j==2?MARVEL_MAIN_NOTIFICATION_ITEM:MARVEL_MAIN_TEXT_ITEM))return fail(m);++m->extras_count;}
+ SDL_AtomicSet(&marvel_main_init_diagnostic,9);
+ const char*arrow[]={"HUD\\ArrowLeft","HUD\\ArrowRight"};
+ for(unsigned j=0;j<2;j++)if(!o->load_arrow_texture(o->ctx,context,arrow[j],m->arrow+j)||!m->arrow[j]||!o->owns_arrow_texture(o->ctx,context,arrow[j],m->arrow[j]))return fail(m);
+ SDL_AtomicSet(&marvel_main_init_diagnostic,10);
+ if(!options(m)||!hide(m,"ControlsGroup",T(GroupControl))||!named(m,"ControlsSelection",T(GameSelectionMenuControl)))return fail(m);
+ SDL_AtomicSet(&marvel_main_init_diagnostic,11);
+ MarvelNativeMenuControl*parent=marvel_native_menu_control(t,m->options_selection->parent);if(!parent)return fail(m);parent->visible=false;m->items[4].hidden=true;
+ SDL_AtomicSet(&marvel_main_init_diagnostic,12);
+ if(!o->owns_button_display_style(o->ctx,context,"PommeTilt",U8(255,255,255,255),U8(0,0,0,255),0,0,1,2))return fail(m);
+ SDL_AtomicSet(&marvel_main_init_diagnostic,13);
+ if(o->owns_notification){size_t count=0;for(size_t j=0;j<m->count;j++){MarvelProductMainMenuItem*i=m->items+j;if(i->type!=MARVEL_MAIN_NOTIFICATION_ITEM)continue;
+  if(!i->has_notification||!i->notification_receipt||!o->owns_notification(o->ctx,m,i,i->notification_receipt))return fail(m);++count;
+ }if(count!=3)return fail(m);}
+ m->initialized=true;SDL_AtomicSet(&marvel_main_init_diagnostic,100);return true;
+}
+static float alpha(float timer){double v=cos((double)(timer*4.f))*.5+(double).6f;v=fmin(fmax(v,0),1);return (float)(floor(v*32+.5)/32.);}
+bool marvel_product_main_menu_reset_title(MarvelProductMainMenuInit*m){
+ SDL_AtomicSet(&marvel_main_init_diagnostic,21);
+ if(!live(m)||!m->initialized||m->reset||!m->ops->menu_context_reset(m->ops->ctx,m->context,m->tree)||!m->ops->set_fade_color(m->ops->ctx,m->fade->id,0))return fail(m);
+ SDL_AtomicSet(&marvel_main_init_diagnostic,22);
+ const char*version=0;unsigned source_state=0;
+ if(!hide(m,"OptionsGroup",T(GroupControl))||!m->ops->read_actual_version_text(m->ops->ctx,&version)||!version||!m->ops->set_version_text(m->ops->ctx,m->version->id,version)||
+    !m->ops->read_main_save_state(m->ops->ctx,&source_state)||source_state!=255)return fail(m);
+ /* Original MainMenu.Reset fresh state255 -> FSM.SetState(1) and actual
+  * StateTitleScreen entry. Existing prior menu routes remain unsupported. */
+ SDL_AtomicSet(&marvel_main_init_diagnostic,23);
+ m->reset=true;m->title->visible=true;m->main_group->visible=false;m->press->visible=true;m->title_timer=0;
+ SDL_AtomicSet(&marvel_main_init_diagnostic,24);
+ if(!m->ops->set_press_colors(m->ops->ctx,m->press->id,alpha(0),alpha(0)))return fail(m);
+ m->title_entered=true;SDL_AtomicSet(&marvel_main_init_diagnostic,120);return true;
+}
+bool marvel_product_main_menu_title_visual_tick(MarvelProductMainMenuInit*m,float dt,bool*allow_input){
+ if(!live(m)||!m->title_entered||!allow_input||!isfinite(dt)||dt<0||
+    !m->ops->set_press_colors(m->ops->ctx,m->press->id,alpha(m->title_timer),1))return fail(m);
+ /* #1869 IL0x23c branches to 0x245. If delayTick=true source
+  * clears it at0x240, then falls through to the SAME timer increment
+  * and SomeonePressedSomething query. It does not suppress input. */
+ if(m->delay_tick)m->delay_tick=false;m->title_timer+=dt;*allow_input=true;return true;
+}
+bool marvel_product_main_menu_title_enter_again(MarvelProductMainMenuInit*m){
+ /* #1869 Enter event: actual same retained title/menu/press controls,
+  * timer0 and source text+outline pulse. No duplicate Main.Init/Reset. */
+ if(!live(m)||!m->initialized||!m->reset||!m->title_entered||!m->delay_tick)return fail(m);
+ m->title->visible=true;m->main_group->visible=false;m->press->visible=true;m->title_timer=0;
+ return m->ops->set_press_colors(m->ops->ctx,m->press->id,alpha(0),alpha(0))||fail(m);
+}
+bool marvel_product_main_menu_title_press_visual(MarvelProductMainMenuInit*m){
+ if(!live(m)||!m->title_entered||!m->ops->set_press_colors(m->ops->ctx,m->press->id,1,1))return fail(m);m->press->visible=true;return true;
+}
+static bool notification_live(const MarvelProductMainMenuInit*m){
+ if(!m||!m->ops||m->notification_ctor_live)return false;
+ if(!m->ops->owns_notification)return true; /* prior explicit scoped owner */
+ size_t count=0;
+ for(size_t j=0;j<m->count;j++){const MarvelProductMainMenuItem*i=m->items+j;if(i->type!=MARVEL_MAIN_NOTIFICATION_ITEM)continue;
+  /* Original HasNotification may change after actual source UpdateMenuNotifications.
+   * Resource lifetime is independent of presentation state. */
+  if(!i->notification_receipt||!m->ops->owns_notification(m->ops->ctx,m,i,i->notification_receipt))return false;++count;
+ }
+ return count==3;
+}
+bool marvel_product_main_menu_init_owns(const MarvelProductMainMenuInit*m){
+ return live(m)&&notification_live(m)&&m->initialized&&m->reset&&m->title_entered&&m->count==30&&m->main_count==6&&m->story_count==2&&m->extras_count==5&&m->options_count==17&&m->items[4].hidden&&
+  m->ops->owns_arrow_texture(m->ops->ctx,m->context,"HUD\\ArrowLeft",m->arrow[0])&&m->ops->owns_arrow_texture(m->ops->ctx,m->context,"HUD\\ArrowRight",m->arrow[1]);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_main_menu_init.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MAIN_MENU_INIT_H
+#define MARVEL_PRODUCT_MAIN_MENU_INIT_H
+#include "marvel_stage01_native_menu_owner.h"
+enum {MARVEL_MAIN_DYNAMIC_ITEMS=30,MARVEL_MAIN_OPTIONS_MAX=17,MARVEL_MAIN_OPTIONS_VALUES=32};
+typedef enum MarvelProductSelectionKind {MARVEL_MAIN_TEXT_ITEM,MARVEL_MAIN_NOTIFICATION_ITEM,MARVEL_MAIN_OPTION_ITEM} MarvelProductSelectionKind;
+typedef struct MarvelProductMenuOptionValue {const char *loc;char raw[32];} MarvelProductMenuOptionValue;
+typedef struct MarvelProductMainMenuItem {
+ uint64_t id,control;
+ const char *loc;
+ MarvelProductSelectionKind type;
+ unsigned source_index,value_count,value,callback;
+ MarvelProductMenuOptionValue choices[MARVEL_MAIN_OPTIONS_VALUES];
+ bool enabled,hidden,values_wrap,select_callback;
+ float position[2];
+ unsigned width;uint64_t tag; /* original WindowMode tag points to resolution */
+ uint64_t notification_receipt;
+ bool has_notification;
+} MarvelProductMainMenuItem;
+typedef struct MarvelProductMainMenuStyle {
+ const char *font;
+ uint32_t selected,unselected,disabled,outline;
+ float shadow_x,shadow_y;
+ unsigned source_case;
+} MarvelProductMainMenuStyle;
+typedef struct MarvelProductMainMenuSettings {
+ unsigned language,language_count,filter,display_mode,display_width,display_height;
+ float game_width,game_height,game_scale,volume[4];
+ bool subtitles,vibration,shaking,damage_numbers,vsync;
+} MarvelProductMainMenuSettings;
+struct MarvelProductMainMenuInit;
+typedef struct MarvelProductMainMenuInitOps {
+ void *ctx;
+ bool (*owns_actual_context)(void*,uint64_t,const MarvelNativeMenuTree*);
+ /* Original MenuContext.Init completed actual GameMenu.Init, ButtonDisplay
+  * style/action loc IDs, controller reset, FSM/AddStates and shader setup. */
+ bool (*owns_menu_context_init)(void*,uint64_t,const MarvelNativeMenuTree*);
+ bool (*disable_game_creation)(void*,uint64_t,bool);
+ bool (*load_arrow_texture)(void*,uint64_t,const char*,uint64_t*);
+ bool (*owns_arrow_texture)(void*,uint64_t,const char*,uint64_t);
+ bool (*read_actual_option_state)(void*,MarvelProductMainMenuSettings*);
+ bool (*read_actual_language_name)(void*,size_t,const char**);
+ bool (*owns_actual_selection_style)(void*,const MarvelProductMainMenuStyle*);
+ bool (*owns_button_display_style)(void*,uint64_t,const char*,uint32_t,uint32_t,uint32_t,float,float,unsigned);
+ /* Actual source MenuContext.Reset executes native menu reset and source
+  * ButtonDisplay.RefreshLayout, clears DisableInput. */
+ bool (*menu_context_reset)(void*,uint64_t,MarvelNativeMenuTree*);
+ bool (*read_main_save_state)(void*,unsigned*);
+ bool (*read_actual_version_text)(void*,const char**);
+ bool (*set_version_text)(void*,uint64_t,const char*);
+ bool (*set_fade_color)(void*,uint64_t,uint32_t);
+ bool (*set_press_colors)(void*,uint64_t,float,float);
+ bool (*allocate_source_identity)(void*,uint64_t*);
+ bool (*construct_notification)(void*,struct MarvelProductMainMenuInit*,MarvelProductMainMenuItem*,uint64_t*);
+ bool (*owns_notification)(void*,const struct MarvelProductMainMenuInit*,const MarvelProductMainMenuItem*,uint64_t);
+} MarvelProductMainMenuInitOps;
+typedef struct MarvelProductMainMenuInit {
+ const MarvelProductMainMenuInitOps *ops;
+ MarvelNativeMenuTree *tree;
+ uint64_t context,*serial;
+ MarvelProductMainMenuItem items[MARVEL_MAIN_DYNAMIC_ITEMS];
+ MarvelProductMainMenuStyle style;
+ MarvelProductMainMenuSettings settings;
+ MarvelNativeMenuControl *title,*press,*main_group,*main_selection,*story_selection,*extras_selection,*options_selection,*fade,*version,*right_panel;
+ uint64_t arrow[2];
+ size_t count,main_count,story_count,extras_count,options_count;
+ float title_timer;
+ bool prepared,failed,initialized,reset,title_entered,delay_tick;
+ MarvelProductMainMenuItem *notification_ctor_live;
+} MarvelProductMainMenuInit;
+bool marvel_product_main_menu_init(MarvelProductMainMenuInit*,const MarvelProductMainMenuInitOps*,uint64_t,MarvelNativeMenuTree*,uint64_t*);
+bool marvel_product_main_menu_reset_title(MarvelProductMainMenuInit*);
+bool marvel_product_main_menu_title_visual_tick(MarvelProductMainMenuInit*,float,bool*allow_input);
+bool marvel_product_main_menu_title_enter_again(MarvelProductMainMenuInit*);
+bool marvel_product_main_menu_title_press_visual(MarvelProductMainMenuInit*);
+bool marvel_product_main_menu_init_owns(const MarvelProductMainMenuInit*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_context.c BYTE 0 =====
+#include "marvel_product_menu_context.h"
+#include <math.h>
+#include <string.h>
+#include <limits.h>
+static const char*const main_states[]={"StateFadeToSection","StateTitleScreen","StateWaitForSaveToValidateEULA","StateMainMenu","StateStorySelect","StateExtras","StateOptions","StateButtonConfig","StateWaitForPopup","StateSlideRightPanel"};
+static const char*const dash_states[]={"StateHidden","StateShow","StateMain","StateSelectMode","StateOnline","StateJoinGame","StateJoining","StateCreating","StateInvite","StateLobbyCodeInput","StateInviteNotificationList","StateHide","StateGameShareMode"};
+static const char*const dlc_states[]={"StateIdle","StateMissingDLC","StateInstalling"};
+static bool fail(MarvelProductMenuContext*m){if(m)m->failed=true;return false;}
+static bool live(const MarvelProductMenuContext*m){return m&&m->prepared&&!m->failed&&m->globals&&m->globals->constructed&&!m->globals->failed&&m->context&&m->ops&&m->ops->owns_actual_context(m->ops->ctx,m);}
+static const char*const*state_names(MarvelProductMenuContextKind k,unsigned*out){
+ switch(k){case MARVEL_PRODUCT_MENU_MAIN:*out=10;return main_states;case MARVEL_PRODUCT_MENU_MULTIDASH:*out=13;return dash_states;
+ case MARVEL_PRODUCT_MENU_DLC:*out=3;return dlc_states;case MARVEL_PRODUCT_MENU_POPUP:*out=0;return NULL;default:*out=0;return NULL;}
+}
+static bool exact_tree(MarvelProductMenuContextKind k,const MarvelNativeMenuTree*t){
+ if(!t||!t->live||t->failed||!t->typed||k>MARVEL_PRODUCT_MENU_MAIN)return false;
+ const char*key=k==MARVEL_PRODUCT_MENU_MAIN?"Menu\\Project\\MainMenu":k==MARVEL_PRODUCT_MENU_MULTIDASH?"Menu\\Project\\MultiplayerDash":
+ k==MARVEL_PRODUCT_MENU_POPUP?"Menu\\Project\\Popup":"Menu\\Project\\DLC";
+ const size_t count[]={0,1,41,38};
+ return marvel_cooked_string_equals(t->typed->key,key)&&(!count[k]||count[k]==t->count);
+}
+static bool layout(MarvelProductMenuContext*m){
+ uint64_t actual=0;if(!live(m)||!m->ops->read_button_renderer_controller(m->ops->ctx,&actual))return false;
+ m->button.start[0]=m->button.origin[0];m->button.start[1]=m->button.origin[1];
+ if(!actual){m->button.layout_dirty=true;return true;} /* actual source early return before fonts/Loc */
+ return m->ops->source_button_layout(m->ops->ctx,m)&&!m->button.layout_dirty;
+}
+bool marvel_product_menu_context_construct(MarvelProductMenuContext*m,const MarvelProductMenuContextOps*o,MarvelProductGlobalServices*g,MarvelProductMenuContextKind k,uint64_t id,MarvelNativeMenuTree*t,const MarvelNativeMenuArtOps*a){
+ if(!m||m->prepared||m->failed||!o||!g||!g->constructed||!g->data||!id||k>MARVEL_PRODUCT_MENU_MAIN||
+ (k==MARVEL_PRODUCT_MENU_DLC?(t||a):(!t||!a||!exact_tree(k,t)||t->source_initialized))||
+ !o->owns_actual_context||!o->owns_actual_constructor||!o->owns_actual_init||!o->read_actual_noneditor_no_scene||
+ !o->shared_menu_native||!o->owns_shared_menu_native||!o->context_base_init||!o->context_base_reset||!o->read_button_renderer_controller||
+ !o->source_set_player_active_menu||!o->source_button_layout||!o->source_register_state||!o->source_owns_state||
+ !o->reset_control_subtype||!o->source_regain_focus_reset_menu_actions)return false;
+ *m=(MarvelProductMenuContext){.ops=o,.globals=g,.kind=k,.context=id,.tree=t,.art=a,.prepared=true,.constructor_live=true,.state=255};
+ float w=g->data->engine.logical_resolution[0],h=g->data->engine.logical_resolution[1];
+ if(!isfinite(w)||!isfinite(h)||w<=9||h<=9||!live(m)||!o->owns_actual_constructor(o->ctx,m)||
+ !o->shared_menu_native(o->ctx,id,&m->shared_receipt)||!m->shared_receipt||!o->owns_shared_menu_native(o->ctx,m->shared_receipt))return fail(m);
+ m->button.origin[0]=w-9.f;m->button.origin[1]=h-9.f;m->button.active=k==MARVEL_PRODUCT_MENU_MULTIDASH?33:0;
+ m->constructor_live=false;return true;
+}
+bool marvel_product_menu_context_init_prefix(MarvelProductMenuContext*m){
+ bool allowed=false;
+ if(!live(m)||m->prefix||m->initialized||!m->ops->owns_actual_init(m->ops->ctx,m)||!m->ops->read_actual_noneditor_no_scene(m->ops->ctx,&allowed)||!allowed||
+ !m->ops->context_base_init(m->ops->ctx,m))return fail(m);
+ /* Original MenuHelper.GetButtonDisplayStyle PommeTilt, white/black,
+  * transparent gradient, shadow black, offset (0,1), uppercase. */
+ m->button.font="PommeTilt";m->button.text=0xffffffffU;m->button.outline=0xff000000U;m->button.gradient=0;
+ m->button.shadow=0xff000000U;m->button.shadow_offset[1]=1;m->button.text_case=2;
+ /* Exact source ResetController: first getter tests Count, conditional
+  * second getter reads first controller, final getter visits all players. */
+ if(!marvel_product_menu_context_reset_controller_actual(m))return fail(m);
+ m->prefix=true;return true;
+}
+static bool controls_initialized(MarvelProductMenuContext*m){
+ if(!exact_tree(m->kind,m->tree)||!m->tree->source_initialized)return false;
+ for(size_t i=0;i<m->tree->count;++i){MarvelNativeMenuControl*n=m->tree->node+i;if(!n->live||!m->art->owns_control(m->art->ctx,n))return false;
+ m->controls[i]=(MarvelProductMenuControlState){.control=n,.visible=n->visible,.active=n->source->base.starts_active,.initialized=true};}
+ return true;
+}
+bool marvel_product_menu_context_init_finish(MarvelProductMenuContext*m){
+ if(!live(m)||!m->prefix||m->initialized||!m->ops->owns_actual_init(m->ops->ctx,m))return fail(m);
+ if(m->tree&&!m->tree->source_initialized&&!marvel_native_menu_tree_source_init(m->tree,m->art))return fail(m);
+ if(m->tree&&!controls_initialized(m))return fail(m);
+ m->button.loc[0]="mnuConfirm";m->button.loc[5]="mnuBack";m->button.loc[3]="mnuHelp";
+ if(!layout(m))return fail(m);
+ /* Source UpdateActiveShader simply gets Renderer.Singleton, pops result. */
+ unsigned count=0;const char*const*names=state_names(m->kind,&count);
+ for(unsigned i=0;i<count;++i){if(!m->ops->source_register_state(m->ops->ctx,m,i,names[i],m->states+i)||!m->states[i]||
+ !m->ops->source_owns_state(m->ops->ctx,m,i,names[i],m->states[i]))return fail(m);++m->state_count;}
+ m->initialized=true;return true;
+}
+bool marvel_product_menu_context_attach_dlc_menu(MarvelProductMenuContext*m,MarvelNativeMenuTree*t,const MarvelNativeMenuArtOps*a){
+ if(!live(m)||m->kind!=MARVEL_PRODUCT_MENU_DLC||!m->initialized||m->tree||!a||!exact_tree(m->kind,t)||t->source_initialized)return fail(m);
+ m->tree=t;m->art=a;return (marvel_native_menu_tree_source_init(t,a)&&controls_initialized(m))||fail(m);
+}
+static bool reset_node(MarvelProductMenuContext*m,size_t i){
+ MarvelNativeMenuControl*n=m->tree->node+i;MarvelProductMenuControlState*s=m->controls+i;
+ if(!s->initialized||s->control!=n||!m->art->owns_control(m->art->ctx,n))return false;
+ /* Source MenuObject.Reset does not set _visible. Source active and initial
+  * position, hasFocus, renderer overrides reset before children. */
+ s->active=n->source->base.starts_active;s->has_focus=true;s->render_offset[0]=s->render_offset[1]=0;s->disable_flash=s->forced_color=false;
+ n->x=n->source->base.x;n->y=n->source->base.y;n->z=n->source->base.z;
+ for(size_t j=i+1;j<m->tree->count;++j)if(m->tree->node[j].parent==n->id&&!reset_node(m,j))return false;
+ if(!m->ops->reset_control_subtype(m->ops->ctx,m,n))return false;++s->resets;return true;
+}
+bool marvel_product_menu_context_reset_controls(MarvelProductMenuContext*m){
+ if(!live(m)||!m->initialized||!m->tree)return fail(m);
+ for(size_t i=0;i<m->tree->count;++i)if(!m->tree->node[i].parent&&!reset_node(m,i))return fail(m);
+ return true;
+}
+bool marvel_product_menu_context_reset(MarvelProductMenuContext*m){
+ bool allowed=false;if(!live(m)||!m->initialized||!m->tree||!m->ops->read_actual_noneditor_no_scene(m->ops->ctx,&allowed)||!allowed||
+ !m->ops->context_base_reset(m->ops->ctx,m)||!layout(m))return fail(m);
+ if(!marvel_product_menu_context_reset_controls(m))return fail(m);
+ m->disable_input=false;++m->reset_visits;return true;
+}
+bool marvel_product_menu_context_tick_no_controller(MarvelProductMenuContext*m,float dt){
+ if(!live(m)||!m->initialized||!m->reset_visits||!m->tree||
+    !isfinite(dt)||dt<0||!m->ops->source_tick_actual_menu||!m->ops->source_tick_actual_state||
+    m->globals->data->engine.menu_allow_mouse)return fail(m);
+ /* Original FSM.PreTick then Context.Tick literal ret, actual State.Tick.
+  * State255 (not entered) has no delegate. No synthetic state/input. */
+ if(m->state!=255&&!m->ops->source_tick_actual_state(m->ops->ctx,m,dt))return fail(m);
+ bool keyboard=m->controller&&m->ops->source_owns_logical_keyboard_idle&&m->ops->source_owns_logical_keyboard_idle(m->ops->ctx,m->controller);
+ if(m->controller&&!keyboard)return fail(m);
+ if(keyboard){if(m->button.active)return fail(m);m->game_menu_controller=m->disable_input?0:m->controller;}else if(m->game_menu_controller)return fail(m);
+ /* Original ButtonDisplay.Tick visits menu button order and clears
+  * held timer for inactive or null controller; source MenuAllowMouse
+  * false returns before mouse hit tests/layout. */
+ for(unsigned i=0;i<28;i++)m->button.held_button_timer[i]=0.f;
+ if(!m->ops->source_tick_actual_menu(m->ops->ctx,m,dt))return fail(m);
+ /* Exact final null/disabled/HasChanged source ResetController branch;
+  * logical keyboard has no native keyboard backend. */
+ if(keyboard&&!m->disable_input&&!m->fsm_has_changed)return true;
+ return marvel_product_menu_context_reset_controller_actual(m)||fail(m);
+}
+bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*m){
+ if(!live(m)||!m->reset_visits||m->regained_focus||!m->ops->source_regain_focus_reset_menu_actions(m->ops->ctx,m))return fail(m);
+ m->regained_focus=true;return true;
+}
+bool marvel_product_menu_context_owns(const MarvelProductMenuContext*m,bool reset){
+ if(!live(m)||!m->initialized||!m->prefix||!m->ops->owns_shared_menu_native(m->ops->ctx,m->shared_receipt)||!m->tree||!m->tree->source_initialized||
+ (reset&&!m->reset_visits))return false;
+ unsigned count=0;const char*const*names=state_names(m->kind,&count);if(m->state_count!=count)return false;
+ for(unsigned i=0;i<count;++i)if(!m->ops->source_owns_state(m->ops->ctx,m,i,names[i],m->states[i]))return false;
+ for(size_t i=0;i<m->tree->count;++i)if(m->controls[i].control!=m->tree->node+i||!m->art->owns_control(m->art->ctx,m->tree->node+i)||
+ (reset&&!m->controls[i].resets))return false;
+ return true;
+}
+static bool language_node(MarvelProductMenuContext*m,size_t i){
+ MarvelNativeMenuControl*n=m->tree->node+i;
+ if(!m->art->owns_control(m->art->ctx,n)||!n->live)return false;
+ /* Original GameMenu.RecursiveObjectList SelectMany roots. Actual
+  * GameObject2d.RecursiveChildren = children.SelectMany(...).Concat(self),
+  * therefore forward child-first DFS, not typed preorder. */
+ for(size_t j=i+1;j<m->tree->count;++j)if(m->tree->node[j].parent==n->id&&!language_node(m,j))return false;
+ bool button=marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.ButtonControlReadWriter");
+ bool dialog=marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter");
+ if((button||dialog)&&(!m->ops->source_language_control||!m->ops->source_language_control(m->ops->ctx,m,n,dialog)))return false;
+ ++m->language_controls;return true;
+}
+bool marvel_product_menu_context_language_changed(MarvelProductMenuContext*m){
+ if(!live(m)||!m->initialized||!m->ops->owns_actual_language_notice||!m->ops->owns_actual_language_notice(m->ops->ctx,m))return fail(m);
+ /* Original MenuContext.ProcessMessage(0): GameMenu nullable -> exact
+  * virtual language visits, then nullable ButtonDisplay.RefreshLayout. */
+ if(m->tree){
+    if(!m->tree->source_initialized)return fail(m);
+    unsigned prior=m->language_controls;
+    for(size_t i=0;i<m->tree->count;++i)if(!m->tree->node[i].parent&&!language_node(m,i))return fail(m);
+    if(m->language_controls-prior!=m->tree->count)return fail(m);
+ }
+ if(!layout(m)||m->language_notices==UINT_MAX)return fail(m);++m->language_notices;return true;
+}
+bool marvel_product_menu_context_set_visible(MarvelProductMenuContext*m,MarvelNativeMenuControl*n,bool b){
+ if(!live(m)||!m->initialized||!m->tree||!n||n->ordinal>=m->tree->count||n!=m->tree->node+n->ordinal||!m->art->owns_control(m->art->ctx,n))return false;
+ n->visible=b;m->controls[n->ordinal].visible=b;return true;
+}
+bool marvel_product_menu_context_set_controller(MarvelProductMenuContext*m,uint64_t c){
+ if(!live(m)||!m->initialized)return false;
+ if(c){bool found=false;MarvelSourcePlayerManager*p=&m->globals->data->players;
+ for(size_t i=0;i<p->count;++i)if(p->rows[i].live&&p->rows[i].controller==c)found=true;if(!found)return false;}
+ /* Original MenuContext.set_Controller is only the backing-field write.
+  * ButtonDisplay.CurrentController is a separate source setter. */
+ m->controller=c;return true;
+}
+bool marvel_product_menu_context_set_button_controller(MarvelProductMenuContext*m,uint64_t c){
+ if(!live(m))return false;
+ /* Source ButtonDisplay.set_CurrentController marks LayoutDirty only
+  * when the actual Controller reference changes. */
+ if(m->button.controller!=c){m->button.layout_dirty=true;m->button.controller=c;}return true;
+}
+bool marvel_product_menu_context_refresh_button_layout(MarvelProductMenuContext*m){return layout(m);}
+bool marvel_product_menu_context_render_empty_buttons(MarvelProductMenuContext*m){
+ if(!live(m)||!m->initialized||m->button.active)return false;
+ /* Actual original ButtonDisplay.Render checks _layoutDirty before any
+  * active-flag loop. Zero active flags produce no button/text draw. */
+ return !m->button.layout_dirty||layout(m);
+}
+bool marvel_product_menu_context_reset_controller_actual(MarvelProductMenuContext*m){
+ if(!live(m)||m->reset_controller_live)return false;
+ m->reset_controller_live=true;MarvelStage01ProductGlobalData*d=m->globals->data;
+ bool ok=marvel_product_global_services_player_singleton(m->globals)&&d->players_constructed&&marvel_source_players_owns_constructor(&d->players,d->player_manager,false);
+ if(ok&&d->players.count){
+    ok=marvel_product_global_services_player_singleton(m->globals)&&d->players.rows[0].live&&d->players.rows[0].controller;
+    if(ok){m->controller=d->players.rows[0].controller;ok=marvel_product_menu_context_set_button_controller(m,m->controller);}
+ }
+ if(ok)ok=marvel_product_global_services_player_singleton(m->globals);
+ for(size_t i=0;ok&&i<d->players.count;++i)ok=d->players.rows[i].live&&m->ops->source_set_player_active_menu(m->ops->ctx,d->players.rows+i);
+ m->reset_controller_live=false;return ok;
+}
+bool marvel_product_menu_context_set_focus(MarvelProductMenuContext*m,uint64_t c){
+ if(!live(m)||!m->initialized||!m->tree||(c&&!marvel_native_menu_control(m->tree,c)))return false;
+ m->focus=c;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_context.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MENU_CONTEXT_H
+#define MARVEL_PRODUCT_MENU_CONTEXT_H
+#include "marvel_stage01_product_global_services.h"
+#include "marvel_stage01_native_menu_owner.h"
+typedef enum MarvelProductMenuContextKind {MARVEL_PRODUCT_MENU_POPUP,MARVEL_PRODUCT_MENU_DLC,MARVEL_PRODUCT_MENU_MULTIDASH,MARVEL_PRODUCT_MENU_MAIN} MarvelProductMenuContextKind;
+typedef struct MarvelProductButtonDisplay {
+ uint64_t controller;
+ float origin[2],start[2],size[2];
+ const char *loc[28],*font;
+ uint32_t text,outline,gradient,shadow;
+ float shadow_offset[2],held_button_timer[28];
+ unsigned active,text_case;
+ bool layout_dirty;
+} MarvelProductButtonDisplay;
+typedef struct MarvelProductMenuControlState {
+ const MarvelNativeMenuControl *control;
+ bool active,visible,has_focus,initialized;
+ float render_offset[2];
+ bool disable_flash,forced_color;
+ unsigned resets;
+} MarvelProductMenuControlState;
+struct MarvelProductMenuContext;
+typedef struct MarvelProductMenuContextOps {
+ void *ctx;
+ bool (*owns_actual_context)(void*,const struct MarvelProductMenuContext*);
+ bool (*owns_actual_constructor)(void*,const struct MarvelProductMenuContext*);
+ bool (*owns_actual_init)(void*,const struct MarvelProductMenuContext*);
+ bool (*read_actual_noneditor_no_scene)(void*,bool*);
+ bool (*shared_menu_native)(void*,uint64_t,uint64_t*);
+ bool (*owns_shared_menu_native)(void*,uint64_t);
+ bool (*context_base_init)(void*,const struct MarvelProductMenuContext*);
+ bool (*context_base_reset)(void*,const struct MarvelProductMenuContext*);
+ bool (*read_button_renderer_controller)(void*,uint64_t*);
+ bool (*source_set_player_active_menu)(void*,const MarvelSourcePlayer*);
+ bool (*source_button_layout)(void*,struct MarvelProductMenuContext*);
+ bool (*source_register_state)(void*,struct MarvelProductMenuContext*,unsigned,const char*,uint64_t*);
+ bool (*source_owns_state)(void*,const struct MarvelProductMenuContext*,unsigned,const char*,uint64_t);
+ /* Actual source virtual subtype Reset after children, actual resources. */
+ bool (*reset_control_subtype)(void*,struct MarvelProductMenuContext*,MarvelNativeMenuControl*);
+ bool (*source_tick_actual_state)(void*,struct MarvelProductMenuContext*,float);
+ bool (*source_tick_actual_menu)(void*,struct MarvelProductMenuContext*,float);
+ bool (*source_regain_focus_reset_menu_actions)(void*,struct MarvelProductMenuContext*);
+ /* Actual synchronous original Message0 occurrence. Only ButtonControl
+  * and DialogControl override source OnLanguageChanged. */
+ bool (*owns_actual_language_notice)(void*,const struct MarvelProductMenuContext*);
+ bool (*source_language_control)(void*,struct MarvelProductMenuContext*,MarvelNativeMenuControl*,bool dialog);
+ bool (*source_owns_logical_keyboard_idle)(void*,uint64_t);
+} MarvelProductMenuContextOps;
+typedef struct MarvelProductMenuContext {
+ const MarvelProductMenuContextOps *ops;
+ MarvelProductGlobalServices *globals;
+ MarvelNativeMenuTree *tree;
+ const MarvelNativeMenuArtOps *art;
+ MarvelProductMenuContextKind kind;
+ uint64_t context,shared_receipt,controller,game_menu_controller,focus;
+ MarvelProductButtonDisplay button;
+ MarvelProductMenuControlState controls[MARVEL_NATIVE_MENU_NODES];
+ uint64_t states[13];
+ unsigned state_count,state,reset_visits,language_notices,language_controls;
+ bool prepared,failed,prefix,initialized,disable_input,regained_focus,constructor_live,visible;
+ bool reset_controller_live; /* actual source ResetController getter visits */
+ bool fsm_has_changed; /* actual source FSM.HasChanged backing field */
+} MarvelProductMenuContext;
+bool marvel_product_menu_context_construct(MarvelProductMenuContext*,const MarvelProductMenuContextOps*,MarvelProductGlobalServices*,MarvelProductMenuContextKind,uint64_t,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
+bool marvel_product_menu_context_init_prefix(MarvelProductMenuContext*);
+bool marvel_product_menu_context_init_finish(MarvelProductMenuContext*);
+bool marvel_product_menu_context_attach_dlc_menu(MarvelProductMenuContext*,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
+bool marvel_product_menu_context_reset_controls(MarvelProductMenuContext*);
+bool marvel_product_menu_context_reset(MarvelProductMenuContext*);
+bool marvel_product_menu_context_tick_no_controller(MarvelProductMenuContext*,float);
+bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*);
+bool marvel_product_menu_context_owns(const MarvelProductMenuContext*,bool reset);
+bool marvel_product_menu_context_language_changed(MarvelProductMenuContext*);
+bool marvel_product_menu_context_set_visible(MarvelProductMenuContext*,MarvelNativeMenuControl*,bool);
+bool marvel_product_menu_context_reset_controller_actual(MarvelProductMenuContext*);
+bool marvel_product_menu_context_set_button_controller(MarvelProductMenuContext*,uint64_t);
+bool marvel_product_menu_context_refresh_button_layout(MarvelProductMenuContext*);
+bool marvel_product_menu_context_render_empty_buttons(MarvelProductMenuContext*);
+bool marvel_product_menu_context_set_controller(MarvelProductMenuContext*,uint64_t);
+bool marvel_product_menu_context_set_focus(MarvelProductMenuContext*,uint64_t);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_context_binding.c BYTE 0 =====
+#include "marvel_product_menu_context_binding.h"
+#include <string.h>
+static bool live(const MarvelProductMenuContextBinding*b,const MarvelProductMenuContext*m){return b&&b->prepared&&!b->failed&&m==b->menu&&b->globals==m->globals&&b->source->owns_actual_context(b->source->ctx,m);}
+static bool own(void*u,const MarvelProductMenuContext*m){return live(u,m);}
+static bool ctor(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&m->constructor_live&&b->source->owns_ctor(b->source->ctx,m);}
+static bool init(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&b->source->owns_init(b->source->ctx,m);}
+static bool scene(void*u,bool*out){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->read_noneditor_no_scene(b->source->ctx,out);}
+static bool shared(void*u,uint64_t context,uint64_t*out){MarvelProductMenuContextBinding*b=u;return live(b,b->menu)&&b->menu->context==context&&marvel_product_boot_render_registration_menu_shared(b->render,context,out);}
+static bool shared_owns(void*u,uint64_t id){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&marvel_product_boot_render_registration_owns_menu_shared(b->render,id);}
+static bool base_init(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&b->source->base_init(b->source->ctx,m);}
+static bool base_reset(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&b->source->base_reset(b->source->ctx,m);}
+static bool button(void*u,uint64_t*out){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->read_actual_button_controller(b->source->ctx,out);}
+static bool active_player(void*u,const MarvelSourcePlayer*p){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->activate_actual_player_menu&&b->source->activate_actual_player_menu(b->source->ctx,p);}
+static bool keyboard(void*u,uint64_t id){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->owns_logical_keyboard_idle&&b->source->owns_logical_keyboard_idle(b->source->ctx,id);}
+static bool layout(void*u,MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;if(!live(b,m))return false;
+ /* Original RefreshLayout still applies source EngineSettings offsets
+  * even with no active buttons. Route both through actual source owner. */
+ return b->source->layout_actual_active_buttons(b->source->ctx,m);
+}
+static bool state(void*u,MarvelProductMenuContext*m,unsigned i,const char*name,uint64_t*out){
+ MarvelProductMenuContextBinding*b=u;if(!live(b,m)||!out||!name||i>=13||b->delegates[i]||!b->source->owns_actual_state_delegate(b->source->ctx,m,i,name)||!marvel_product_global_services_identity_begin(b->globals))return false;
+ bool ok=*b->globals->serial!=UINT64_MAX;if(ok){b->delegates[i]=++*b->globals->serial;b->delegate_name[i]=name;*out=b->delegates[i];}
+ return marvel_product_global_services_identity_end(b->globals)&&ok;
+}
+static bool state_owns(void*u,const MarvelProductMenuContext*m,unsigned i,const char*name,uint64_t id){
+ MarvelProductMenuContextBinding*b=u;return live(b,m)&&i<13&&id&&b->delegates[i]==id&&b->delegate_name[i]&&name&&!strcmp(name,b->delegate_name[i])&&b->source->owns_actual_state_delegate(b->source->ctx,m,i,name);
+}
+static bool reset(void*u,MarvelProductMenuContext*m,MarvelNativeMenuControl*n){
+ MarvelProductMenuContextBinding*b=u;return live(b,m)&&m->tree==b->presenter->tree&&marvel_product_menu_presenter_reset_control(b->presenter,n);
+}
+static bool focus(void*u,MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&marvel_source_input_registry_menu_set_reset(&b->globals->data->input);}
+static bool notice(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&b->source->owns_actual_language_notice(b->source->ctx,m);}
+static bool language(void*u,MarvelProductMenuContext*m,MarvelNativeMenuControl*n,bool dialog){MarvelProductMenuContextBinding*b=u;return live(b,m)&&marvel_product_menu_controls_language(b->controls,n,dialog);}
+static bool tick_state(void*u,MarvelProductMenuContext*m,float dt){MarvelProductMenuContextBinding*b=u;return live(b,m)&&m->state<m->state_count&&state_owns(b,m,m->state,b->delegate_name[m->state],m->states[m->state])&&b->source->tick_actual_state(b->source->ctx,m,dt);}
+static bool tick_menu(void*u,MarvelProductMenuContext*m,float dt){MarvelProductMenuContextBinding*b=u;return live(b,m)&&m->tree==b->presenter->tree&&marvel_product_menu_presenter_tick(b->presenter,dt);}
+bool marvel_product_menu_context_binding_prepare(MarvelProductMenuContextBinding*b,const MarvelProductMenuContextBindingOps*o,MarvelProductMenuContext*m,MarvelProductGlobalServices*g,MarvelProductBootRenderRegistration*r,MarvelProductMenuPresenterOwner*p,MarvelProductMenuControlRuntime*c){
+ if(!b||b->prepared||!o||!m||!g||!r||!p||!c||!o->owns_actual_context||!o->owns_ctor||!o->owns_init||!o->read_noneditor_no_scene||!o->base_init||!o->base_reset||!o->read_actual_button_controller||!o->layout_actual_active_buttons||!o->owns_actual_state_delegate||!o->tick_actual_state||!o->owns_actual_language_notice)return false;
+ *b=(MarvelProductMenuContextBinding){.source=o,.menu=m,.globals=g,.render=r,.presenter=p,.controls=c,.prepared=true};
+ b->ops=(MarvelProductMenuContextOps){.ctx=b,.owns_actual_context=own,.owns_actual_constructor=ctor,.owns_actual_init=init,.read_actual_noneditor_no_scene=scene,.shared_menu_native=shared,.owns_shared_menu_native=shared_owns,.context_base_init=base_init,.context_base_reset=base_reset,.read_button_renderer_controller=button,.source_set_player_active_menu=active_player,.source_button_layout=layout,.source_register_state=state,.source_owns_state=state_owns,.reset_control_subtype=reset,.source_regain_focus_reset_menu_actions=focus,.owns_actual_language_notice=notice,.source_language_control=language,.source_tick_actual_state=tick_state,.source_tick_actual_menu=tick_menu,.source_owns_logical_keyboard_idle=keyboard};
+ return true;
+}
+bool marvel_product_menu_context_binding_finish(MarvelProductMenuContextBinding*b){
+ return live(b,b->menu)&&b->menu->initialized&&b->menu->tree==b->presenter->tree&&b->controls->tree==b->menu->tree&&marvel_product_menu_presenter_finish(b->presenter);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_context_binding.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MENU_CONTEXT_BINDING_H
+#define MARVEL_PRODUCT_MENU_CONTEXT_BINDING_H
+#include "marvel_product_menu_control_runtime.h"
+#include "marvel_product_boot_render_registration.h"
+/* Same actual source MenuContext and original native source presenter.
+ * Root keeps real native context registry and source derived FSM owners. */
+typedef struct MarvelProductMenuContextBindingOps{
+ void *ctx;
+ bool (*owns_actual_context)(void*,const MarvelProductMenuContext*);
+ bool (*owns_ctor)(void*,const MarvelProductMenuContext*);
+ bool (*owns_init)(void*,const MarvelProductMenuContext*);
+ bool (*read_noneditor_no_scene)(void*,bool*);
+ bool (*base_init)(void*,const MarvelProductMenuContext*);
+ bool (*base_reset)(void*,const MarvelProductMenuContext*);
+ bool (*read_actual_button_controller)(void*,uint64_t*);
+ bool (*layout_actual_active_buttons)(void*,MarvelProductMenuContext*);
+ bool (*owns_actual_state_delegate)(void*,const MarvelProductMenuContext*,unsigned,const char*);
+ bool (*tick_actual_state)(void*,MarvelProductMenuContext*,float);
+ bool (*owns_actual_language_notice)(void*,const MarvelProductMenuContext*);
+ bool (*activate_actual_player_menu)(void*,const MarvelSourcePlayer*);
+ bool (*owns_logical_keyboard_idle)(void*,uint64_t);
+} MarvelProductMenuContextBindingOps;
+typedef struct MarvelProductMenuContextBinding{
+ const MarvelProductMenuContextBindingOps *source;
+ MarvelProductMenuContext *menu;
+ MarvelProductGlobalServices *globals;
+ MarvelProductBootRenderRegistration *render;
+ MarvelProductMenuPresenterOwner *presenter;
+ MarvelProductMenuControlRuntime *controls;
+ MarvelProductMenuContextOps ops;
+ uint64_t delegates[13];
+ const char *delegate_name[13];
+ bool prepared,failed;
+} MarvelProductMenuContextBinding;
+bool marvel_product_menu_context_binding_prepare(MarvelProductMenuContextBinding*,const MarvelProductMenuContextBindingOps*,MarvelProductMenuContext*,MarvelProductGlobalServices*,MarvelProductBootRenderRegistration*,MarvelProductMenuPresenterOwner*,MarvelProductMenuControlRuntime*);
+bool marvel_product_menu_context_binding_finish(MarvelProductMenuContextBinding*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_control_runtime.c BYTE 0 =====
+#include "marvel_product_menu_control_runtime.h"
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#define T(x) "ParisSerializer." #x "ReadWriter"
+static bool type(const MarvelNativeMenuControl*n,const char*t){return n&&n->source&&marvel_cooked_string_equals(n->source->base.reader_name,t);}
+static bool fail(MarvelProductMenuControlRuntime*r){if(r)r->failed=true;return false;}
+static const MarvelFrontendField*field(const MarvelNativeMenuControl*n,const char*k,MarvelFrontendFieldKind kind){
+ const MarvelFrontendField*f=marvel_cooked_frontend_field(n->typed,n->ordinal,k);return f&&f->kind==kind?f:NULL;
+}
+static uint32_t rgba(const MarvelFrontendField*f){return (uint32_t)f->value.color.rgba[0]|(uint32_t)f->value.color.rgba[1]<<8|(uint32_t)f->value.color.rgba[2]<<16|(uint32_t)f->value.color.rgba[3]<<24;}
+static MarvelProductMenuControlRuntimeRow*row(MarvelProductMenuControlRuntime*r,const MarvelNativeMenuControl*n){
+ return r&&r->prepared&&!r->failed&&r->tree&&n&&n->live&&n->ordinal<r->capacity&&n->ordinal<r->tree->count&&n==r->tree->node+n->ordinal?r->row+n->ordinal:NULL;
+}
+bool marvel_product_menu_controls_prepare(MarvelProductMenuControlRuntime*r,MarvelProductGlobalServices*g,MarvelProductMenuPresenterOwner*p,MarvelProductMenuTextureContent*textures,MarvelProductMenuDefaultController*d,const MarvelProductMenuDialogOps*dlg,const MarvelProductMenuSelectionOps*sel,MarvelNativeMenuTree*t,size_t capacity){
+ if(!r||r->prepared||!g||!p||!textures||!d||!dlg||!sel||!t||t->live||!capacity||capacity>MARVEL_NATIVE_MENU_NODES)return false;
+ MarvelProductMenuControlRuntimeRow*q=calloc(capacity,sizeof*q);if(!q)return false;
+ *r=(MarvelProductMenuControlRuntime){.globals=g,.presenter=p,.textures=textures,.default_controller=d,.dialog_ops=dlg,.selection_ops=sel,.tree=t,.row=q,.capacity=capacity,.prepared=true};return true;
+}
+static bool basic(const MarvelNativeMenuControl*n){
+ return type(n,T(GroupControl))||type(n,T(AnimatedObjectControl))||type(n,T(ColoredBoxControl))||type(n,T(MenuTextControl))||type(n,T(FloatTextControl))||type(n,T(ButtonControl))||type(n,T(TextEditControl));
+}
+bool marvel_product_menu_controls_construct(void*u,MarvelNativeMenuTree*t,const MarvelNativeMenuControl*n){
+ MarvelProductMenuControlRuntime*r=u;MarvelProductMenuControlRuntimeRow*q=row(r,n);
+ if(!q||t!=r->tree||!t->constructing_source||t->live||t->source_constructed!=n->ordinal||q->constructed)return fail(r);
+ q->node=n;q->tint=0xffffffff;q->max_lines=INT32_MAX;q->button_cache_empty=true;
+ if(type(n,T(DialogControl))){
+  q->dialog=calloc(1,sizeof*q->dialog);if(!q->dialog||!marvel_product_menu_dialog_construct(q->dialog,r->dialog_ops,r->default_controller,r->globals,t,n))return fail(r);
+ }else if(type(n,T(GameSelectionMenuControl))){
+  q->selection=calloc(1,sizeof*q->selection);if(!q->selection||!marvel_product_menu_selection_construct(q->selection,r->selection_ops,r->globals,t,n))return fail(r);
+ }else if(type(n,T(NinePatchControl))){
+  /* Original TexturePath setter during original cooked LoadContent,
+   * source Serializing false, loads actual raw exact source texture. */
+  const MarvelFrontendField *tex=field(n,"TexturePath",MARVEL_FRONTEND_STRING),*size=field(n,"Size",MARVEL_FRONTEND_I32),*left=field(n,"MarginLeft",MARVEL_FRONTEND_U32),*right=field(n,"MarginRight",MARVEL_FRONTEND_U32),*top=field(n,"MarginTop",MARVEL_FRONTEND_U32),*bottom=field(n,"MarginBottom",MARVEL_FRONTEND_U32),*stretch=field(n,"StretchMiddle",MARVEL_FRONTEND_FLAG);
+  if(!tex||!tex->value.text.size||!size||size->count!=4||!left||!right||!top||!bottom||!stretch||!(r->texture_route?r->texture_route(r->texture_route_ctx,tex->value.text,&q->nine,&q->nine_owner):marvel_product_menu_texture_load(r->textures,tex->value.text,&q->nine))||!q->nine)return fail(r);
+  if(!q->nine_owner)q->nine_owner=r->textures;
+  q->nine_source=(MarvelNinePatchSource){.left=left->value.u,.right=right->value.u,.top=top->value.u,.bottom=bottom->value.u,.stretch_middle=stretch->value.flag};
+  memcpy(q->nine_source.size,size->value.i,sizeof q->nine_source.size);
+ }else if(!basic(n))return fail(r); /* unsupported source virtual class */
+ q->constructed=true;return true;
+}
+bool marvel_product_menu_controls_init_base(void*u,const MarvelNativeMenuControl*n){
+ MarvelProductMenuControlRuntime*r=u;MarvelProductMenuControlRuntimeRow*q=row(r,n);
+ if(!q||!q->constructed||q->initialized||!r->tree->live||r->tree->source_initialized)return fail(r);
+ /* Original MenuObject nonpooled GameObject2d.Init/ParisObject.Init:
+  * actual source initialized/focus, original nonpool AddMessageLinks
+  * has no ID18 link. Source tree holds the actual typed position. */
+ q->initialized=q->has_focus=true;q->active=n->source->base.starts_active;return true;
+}
+bool marvel_product_menu_controls_owns_base(void*u,const MarvelNativeMenuControl*n){MarvelProductMenuControlRuntimeRow*q=row(u,n);return q&&q->node==n&&q->constructed&&q->initialized;}
+bool marvel_product_menu_controls_init_subtype(void*u,const MarvelNativeMenuControl*n){
+ MarvelProductMenuControlRuntime*r=u;MarvelProductMenuControlRuntimeRow*q=row(r,n);
+ if(!q||!q->initialized||q->derived||!r->tree->live||r->tree->source_initialized)return fail(r);
+ if(q->dialog&&!marvel_product_menu_dialog_init(q->dialog,r->dialog_ops,r->default_controller,n))return fail(r);
+ if(q->selection&&!marvel_product_menu_selection_init(q->selection))return fail(r);
+ q->derived=true;return true;
+}
+bool marvel_product_menu_controls_owns_subtype(void*u,const MarvelNativeMenuControl*n){
+ MarvelProductMenuControlRuntimeRow*q=row(u,n);
+ return q&&q->derived&&(!q->dialog||q->dialog->initialized)&&(!q->selection||marvel_product_menu_selection_owns(q->selection,false))&&(!q->nine||q->nine->live);
+}
+bool marvel_product_menu_controls_reset(void*u,const MarvelNativeMenuControl*n){
+ MarvelProductMenuControlRuntime*r=u;MarvelProductMenuControlRuntimeRow*q=row(r,n);
+ if(!q||!q->derived||!r->tree->source_initialized)return fail(r);
+ q->has_focus=true;q->active=n->source->base.starts_active;
+ if(q->dialog&&!marvel_product_menu_dialog_reset(q->dialog))return fail(r);
+ if(q->selection&&!marvel_product_menu_selection_reset(q->selection))return fail(r);
+ if(type(n,T(MenuTextControl)))q->max_lines=INT32_MAX;
+ if(type(n,T(ColoredBoxControl)))q->box_overridden=false;
+ if(type(n,T(NinePatchControl)))q->tint=0xffffffff;
+ if(type(n,T(FloatTextControl))){
+  const MarvelFrontendField*fmt=field(n,"FormatString",MARVEL_FRONTEND_STRING),*loc=field(n,"FormatLocID",MARVEL_FRONTEND_STRING);
+  if(!fmt||!loc||fmt->value.text.size||loc->value.text.size)return fail(r); /* actual boot VersionNumber source default {0} */
+ }
+ if(type(n,T(TextEditControl))){
+  const MarvelFrontendField*min=field(n,"MinCharacters",MARVEL_FRONTEND_I32);
+  if(!min||min->value.i[0]<0||min->value.i[0]>=(int)sizeof q->text)return fail(r);
+  /* Original TextEdit.Reset uses actual static source array[0]='A'. */
+  memset(q->text,'A',(size_t)min->value.i[0]);q->text[min->value.i[0]]=0;q->raw_text=true;
+ }
+ ++q->resets;return true;
+}
+bool marvel_product_menu_controls_tick(void*u,const MarvelNativeMenuControl*n,float dt){
+ MarvelProductMenuControlRuntime*r=u;MarvelProductMenuControlRuntimeRow*q=row(r,n);if(!q||!q->derived||!q->resets||!isfinite(dt)||dt<0)return fail(r);
+ if(q->selection)return marvel_product_menu_selection_tick(q->selection,dt);
+ if(q->dialog){
+  const MarvelFrontendField*i=field(n,"IsInteractive",MARVEL_FRONTEND_FLAG),*a=field(n,"AutoAdvanceTimer",MARVEL_FRONTEND_F32);
+  if(!i||!a||a->value.f[0]!=0)return fail(r);
+  /* Original DialogControl.Tick #14727: interactive source Count
+   * getter, conditional first Controller getter, then re-read the
+   * actual first Controller and compare InputType/DualStick/ButtonType.
+   * Source ResetText follows the actual initial keyboard fallback;
+   * do not silently keep the earlier DefaultController text plan. */
+  if(i->value.flag){
+   if(!marvel_product_global_services_player_singleton(r->globals))return fail(r);
+   const MarvelSourcePlayerManager*p=&r->globals->data->players;
+   if(p->count){
+    if(!marvel_product_global_services_player_singleton(r->globals)||!p->rows[0].live)return fail(r);
+    if(p->rows[0].controller){
+     uint64_t actual=p->rows[0].controller;int32_t type=0,family=0;bool dual=false;
+     if(!marvel_product_global_services_player_singleton(r->globals)||p->rows[0].controller!=actual||
+        !r->dialog_ops->read_actual_button_family(r->dialog_ops->ctx,actual,&type,&family,&dual))return fail(r);
+     if(q->dialog->controller_type!=type||q->dialog->button_family!=family||q->dialog->dual_stick!=dual){
+      if(q->raw_text||q->dialog->tick_reset_live)return fail(r); /* no unowned runtime override fallback */
+      q->dialog->tick_reset_live=true;bool reset=marvel_product_menu_dialog_reset(q->dialog);q->dialog->tick_reset_live=false;
+      if(!reset||q->dialog->actual_controller!=actual||q->dialog->controller_type!=type||q->dialog->button_family!=family||q->dialog->dual_stick!=dual)return fail(r);
+     }
+     /* Actual Popup fully disclosed ClearOnDone=false Dialog.Tick
+      * #18175 returns immediately on IsPlaying false. */
+     if(!(q->dialog->popup_runtime&&q->dialog->done&&!q->dialog->clear_on_done&&q->dialog->plan.ready)&&
+        (!r->dialog_ops->owns_logical_keyboard_no_input||p->count!=1||!r->dialog_ops->owns_logical_keyboard_no_input(r->dialog_ops->ctx,actual)))return fail(r);
+    }
+   }
+  }
+  /* Actual source Dialog.Tick in settled, non-auto-advancing block
+   * with real logical keyboard no-key backend. */
+  return q->dialog->done||q->dialog->wait_for_next||!q->dialog->played;
+ }
+ /* Verified original concrete class inventory: these source subclasses
+  * inherit MenuObject.Tick, already performed by native presenter. */
+ return true;
+}
+bool marvel_product_menu_controls_ninepatch(void*u,const MarvelNativeMenuControl*n,float x,float y,float depth){
+ MarvelProductMenuControlRuntime*r=u;MarvelProductMenuControlRuntimeRow*q=row(r,n);
+ if(!q||!q->derived||!q->nine||!q->nine->live)return false;
+ MarvelNinePatchSource source=q->nine_source;source.x=x;source.y=y;
+ return q->nine_owner&&marvel_native_ninepatch_draw(&q->nine_owner->textures,&q->nine_owner->raw.content,q->nine,&source,depth,q->tint);
+}
+bool marvel_product_menu_controls_box(void*u,const MarvelNativeMenuControl*n,uint32_t*fill,uint32_t*outline){
+ MarvelProductMenuControlRuntimeRow*q=row(u,n);if(!q||!fill||!outline||!q->derived||!type(n,T(ColoredBoxControl)))return false;
+ const MarvelFrontendField*a=field(n,"Color",MARVEL_FRONTEND_RGBA),*b=field(n,"OutlineColor",MARVEL_FRONTEND_RGBA);
+ if(!a||!b)return false;*fill=q->box_overridden?q->box_override:rgba(a);*outline=rgba(b);return true;
+}
+bool marvel_product_menu_controls_text_state(void*u,const MarvelNativeMenuControl*n,MarvelNativeFrontendTextState*out){
+ MarvelProductMenuControlRuntimeRow*q=row(u,n);if(!q||!q->derived||!out)return false;
+ *out=(MarvelNativeFrontendTextState){0};if(q->dialog&&!marvel_product_menu_dialog_read_state(q->dialog,out))return false;
+ if(q->raw_text){out->has_text=true;out->raw_text=(MarvelCookedBytes){(const uint8_t*)q->text,strlen(q->text)};}
+ if(q->color_override){out->has_color=true;out->color=q->text_color;}if(q->outline_override){out->has_outline=true;out->outline=q->text_outline;}
+ return true;
+}
+bool marvel_product_menu_controls_language(MarvelProductMenuControlRuntime*r,const MarvelNativeMenuControl*n,bool dialog){
+ MarvelProductMenuControlRuntimeRow*q=row(r,n);if(!q||!q->derived)return false;
+ if(dialog)return q->dialog&&marvel_product_menu_dialog_reset(q->dialog);
+ if(!type(n,T(ButtonControl)))return false;q->button_cache_empty=true;return true;
+}
+bool marvel_product_menu_controls_set_text(MarvelProductMenuControlRuntime*r,const MarvelNativeMenuControl*n,const char*s){
+ MarvelProductMenuControlRuntimeRow*q=row(r,n);if(!q||!q->derived||!s||strlen(s)>=sizeof q->text||q->dialog)return false;
+ strcpy(q->text,s);q->raw_text=true;return true;
+}
+bool marvel_product_menu_controls_set_box(MarvelProductMenuControlRuntime*r,const MarvelNativeMenuControl*n,uint32_t color){
+ MarvelProductMenuControlRuntimeRow*q=row(r,n);if(!q||!q->derived||!type(n,T(ColoredBoxControl)))return false;
+ q->box_overridden=true;q->box_override=color;return true;
+}
+bool marvel_product_menu_controls_set_colors(MarvelProductMenuControlRuntime*r,const MarvelNativeMenuControl*n,uint32_t color,uint32_t outline){
+ MarvelProductMenuControlRuntimeRow*q=row(r,n);if(!q||!q->derived||!type(n,T(MenuTextControl)))return false;
+ q->color_override=q->outline_override=true;q->text_color=color;q->text_outline=outline;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_control_runtime.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MENU_CONTROL_RUNTIME_H
+#define MARVEL_PRODUCT_MENU_CONTROL_RUNTIME_H
+#include "marvel_product_menu_dialog_owner.h"
+#include "marvel_product_menu_selection_owner.h"
+#include "marvel_product_menu_presenter_owner.h"
+#include "marvel_native_ninepatch.h"
+typedef struct MarvelProductMenuControlRuntimeRow{
+ const MarvelNativeMenuControl *node;
+ const MarvelNativeControllerTexture *nine;
+ MarvelProductMenuTextureContent *nine_owner;
+ MarvelNinePatchSource nine_source;
+ MarvelProductMenuDialogOwner *dialog;
+ MarvelProductMenuSelectionOwner *selection;
+ char text[192];
+ uint32_t box_override,text_color,text_outline,tint;
+ unsigned max_lines,resets;
+ bool constructed,initialized,derived,has_focus,active,box_overridden,raw_text,color_override,outline_override,button_cache_empty;
+} MarvelProductMenuControlRuntimeRow;
+typedef struct MarvelProductMenuControlRuntime{
+ MarvelProductGlobalServices *globals;
+ MarvelProductMenuPresenterOwner *presenter;
+ MarvelProductMenuTextureContent *textures;
+ void *texture_route_ctx;
+ bool (*texture_route)(void*,MarvelCookedBytes,const MarvelNativeControllerTexture**,MarvelProductMenuTextureContent**);
+ MarvelProductMenuDefaultController *default_controller;
+ const MarvelProductMenuDialogOps *dialog_ops;
+ const MarvelProductMenuSelectionOps *selection_ops;
+ MarvelNativeMenuTree *tree;
+ MarvelProductMenuControlRuntimeRow *row;
+ size_t capacity;
+ bool prepared,failed;
+} MarvelProductMenuControlRuntime;
+bool marvel_product_menu_controls_prepare(MarvelProductMenuControlRuntime*,MarvelProductGlobalServices*,MarvelProductMenuPresenterOwner*,MarvelProductMenuTextureContent*,MarvelProductMenuDefaultController*,const MarvelProductMenuDialogOps*,const MarvelProductMenuSelectionOps*,MarvelNativeMenuTree*,size_t);
+bool marvel_product_menu_controls_construct(void*,MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_controls_init_base(void*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_controls_owns_base(void*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_controls_init_subtype(void*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_controls_owns_subtype(void*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_controls_reset(void*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_controls_tick(void*,const MarvelNativeMenuControl*,float);
+bool marvel_product_menu_controls_ninepatch(void*,const MarvelNativeMenuControl*,float,float,float);
+bool marvel_product_menu_controls_box(void*,const MarvelNativeMenuControl*,uint32_t*,uint32_t*);
+bool marvel_product_menu_controls_text_state(void*,const MarvelNativeMenuControl*,MarvelNativeFrontendTextState*);
+bool marvel_product_menu_controls_language(MarvelProductMenuControlRuntime*,const MarvelNativeMenuControl*,bool dialog);
+bool marvel_product_menu_controls_set_text(MarvelProductMenuControlRuntime*,const MarvelNativeMenuControl*,const char*);
+bool marvel_product_menu_controls_set_box(MarvelProductMenuControlRuntime*,const MarvelNativeMenuControl*,uint32_t);
+bool marvel_product_menu_controls_set_colors(MarvelProductMenuControlRuntime*,const MarvelNativeMenuControl*,uint32_t,uint32_t);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_dialog_owner.c BYTE 0 =====
+#include "marvel_product_menu_dialog_owner.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+static const char*const refs[15]={"MenuMove","MenuMoveSecondary","MenuAccept","MenuCancel","MenuMoveUp","MenuMoveDown","MenuMOveLeft","MenuMoveRight","MenuPause","MenuStart","MenuBack","MenuActionX","MenuActionY","MenuActionLB","MenuActionRB"};
+static unsigned fold(unsigned c){return c>='A'&&c<='Z'?c+32:c;}
+static bool equal_name(MarvelCookedBytes b,const char*s){size_t n=strlen(s);if(n!=b.size)return false;for(size_t i=0;i<n;++i)if(fold(b.data[i])!=fold((unsigned char)s[i]))return false;return true;}
+static uint64_t target(const MarvelSourceInputRegistry*r,unsigned i){
+ if(i<2){for(size_t j=0;j<r->menu.direction_count;++j)if(equal_name(r->menu.directions[j].name,refs[i]))return r->direction_identity[j];return 0;}
+ for(size_t j=0;j<r->record_count;++j)if(equal_name(r->record[j].action->name,refs[i]))return r->record[j].identity;return 0;
+}
+bool marvel_product_menu_default_get(MarvelProductMenuDefaultController*p,MarvelProductGlobalServices*g,uint64_t*out){
+ if(!p||!g||!g->constructed||g->failed||!out||!marvel_source_input_owns_menu(&g->data->input,&g->data->input.menu))return false;
+ MarvelSourceInputRegistry*r=&g->data->input;
+ if(!p->created){
+  /* Original MenuController.get_DefaultController lazy singleton ctor then
+   * virtual Reset creates exact 15 typed wrappers. Default InputType CLR0,
+   * active set Menu, TestControllerDisconnection=true. */
+  if(p->identity||!marvel_product_global_services_identity_begin(g))return false;
+  bool ok=*g->serial<=UINT64_MAX-16;
+  if(ok){p->globals=g;p->identity=++*g->serial;for(unsigned i=0;i<15;++i){p->wrappers[i]=++*g->serial;p->target[i]=target(r,i);}p->test_disconnection=p->created=true;}
+  if(!marvel_product_global_services_identity_end(g)||!ok)return false;
+ }
+ if(p->globals!=g||!p->identity||!p->test_disconnection)return false;
+ for(unsigned i=0;i<15;++i)if(!p->wrappers[i]||p->target[i]!=target(r,i))return false;
+ *out=p->identity;return true;
+}
+static bool fail(MarvelProductMenuDialogOwner*p){if(p)p->failed=true;return false;}
+static bool live(const MarvelProductMenuDialogOwner*p){return p&&p->initialized&&!p->failed&&p->ops&&p->node&&p->node->live&&p->ops->owns_actual_control(p->ops->ctx,p->node)&&p->controller&&p->controller->globals;}
+static const MarvelFrontendField*field(const MarvelNativeMenuControl*n,const char*k){return marvel_cooked_frontend_field(n->typed,n->ordinal,k);}
+static bool typed(const MarvelNativeMenuControl*n,const char*k,MarvelFrontendFieldKind kind,const MarvelFrontendField**out){const MarvelFrontendField*f=field(n,k);if(!f||f->kind!=kind)return false;*out=f;return true;}
+bool marvel_product_menu_dialog_ctor_getters(MarvelProductMenuDefaultController*d,MarvelProductGlobalServices*g,const MarvelProductMenuDialogOps*o,const MarvelNativeMenuTree*t,const MarvelNativeMenuControl*n){
+ if(!d||!g||!o||!o->owns_actual_constructor||!t||!t->constructing_source||t->live||!n||n->ordinal!=t->source_constructed||n!=t->node+n->ordinal||
+ !marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter")||!o->owns_actual_constructor(o->ctx,t,n))return false;
+ /* Source DialogControl ctor sets BoxSize(208,48), invokes ResetText
+  * BEFORE source typed serialized property setters and GameMenu.Init.
+  * At this exact source occurrence LocID/override empty, original
+  * DefaultController and PlayerManager getters are still reached; no
+  * legal consent or selected participant occurs. */
+ uint64_t ctl=0;return marvel_product_menu_default_get(d,g,&ctl)&&ctl&&marvel_product_global_services_player_singleton(g);
+}
+bool marvel_product_menu_dialog_init(MarvelProductMenuDialogOwner*p,const MarvelProductMenuDialogOps*o,MarvelProductMenuDefaultController*d,const MarvelNativeMenuControl*n){
+ if(!p||p->initialized||!p->source_constructed||p->constructor_reset_visits!=7||p->ops!=o||p->controller!=d||p->node!=n||!o||!d||!d->globals||!n||!marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter")||
+ !o->owns_actual_control||!o->owns_actual_init||!o->owns_actual_reset_text||!o->read_actual_button_family||!o->set_actual_button_render_controller||!o->read_actual_font_count||!o->read_actual_localized||!o->read_actual_font||!o->read_actual_text_sound_looped||!o->update_actual_parent_size||!o->owns_actual_init(o->ctx,n))return false;
+ const MarvelFrontendField *box,*off,*line,*sound,*arrow;
+ if(!typed(n,"BoxSize",MARVEL_FRONTEND_F32,&box)||box->count!=2||!typed(n,"TextOffset",MARVEL_FRONTEND_F32,&off)||off->count!=2||
+ !typed(n,"LineOffset",MARVEL_FRONTEND_F32,&line)||line->count!=2||!typed(n,"TextSound",MARVEL_FRONTEND_SOUND,&sound)||
+ !typed(n,"MoreArrowPath",MARVEL_FRONTEND_STRING,&arrow)||arrow->value.text.size)return false;
+ float w=box->value.f[0]-2.f*off->value.f[0],h=box->value.f[1]-2.f*off->value.f[1],dy=line->value.f[1];
+ if(!isfinite(w)||!isfinite(h)||!isfinite(dy)||dy<=0||(double)h/dy>(double)INT_MAX||(double)h/dy<(double)INT_MIN)return false;
+ int lines=(int)(h/dy);if(lines<1)lines=1;
+ bool looped=false;if(!o->read_actual_text_sound_looped(o->ctx,sound->value.text,&looped))return false;
+ /* Original Dialog.Init priority1, empty more-arrow aligned screen,
+  * actual UpdateTextWidth and early current source AudioManager IsLooped. */
+ p->text_width=w;p->lines_per_box=(float)lines;p->looped_sound=looped;p->initialized=true;return true;
+}
+static bool raw(MarvelProductMenuDialogOwner*p,MarvelCookedBytes over,MarvelCookedBytes loc,MarvelCookedBytes*out){
+ if(over.size){*out=over;return true;}
+ if(!loc.size){*out=(MarvelCookedBytes){0};return true;}
+ if(p->ops->read_actual_localized(p->ops->ctx,loc,out))return true;
+ /* Before original Loc.Init the actual retained list is empty; LocID
+  * GetStringIndex returns -1, GetString emits literal invalid prefix.
+  * No fallback after actual original Loc Init or while tables populated. */
+ MarvelProductFrontendContentOwner*f=p->globals->frontend;
+ if(!f||f->loc.loaded||f->loc_ready||f->loc.initialized)return false;
+ static const char prefix[]="INVALID STRING: ";size_t k=loc.size;if(!loc.data||k>1000)return false;
+ p->text=malloc(sizeof prefix-1+k+1);if(!p->text)return false;memcpy(p->text,prefix,sizeof prefix-1);memcpy(p->text+sizeof prefix-1,loc.data,k);p->text[sizeof prefix-1+k]=0;
+ *out=(MarvelCookedBytes){(const uint8_t*)p->text,sizeof prefix-1+k};return true;
+}
+bool marvel_product_menu_dialog_set_clear_on_done(MarvelProductMenuDialogOwner*p,bool b){if(!live(p))return false;p->clear_on_done=b;return true;}
+static bool reset_text(MarvelProductMenuDialogOwner*p,MarvelCookedBytes over,MarvelCookedBytes loc,MarvelCookedBytes font,unsigned mode,bool resize,bool ctor){
+ if(!p||!p->ops||(!ctor&&(!live(p)||!p->ops->owns_actual_reset_text(p->ops->ctx,p->node))))return fail(p);
+ MarvelProductGlobalServices*g=p->globals;uint64_t ctl=0;
+ if(!marvel_product_menu_default_get(p->controller,g,&ctl)||!marvel_product_global_services_player_singleton(g))return fail(p);
+ MarvelSourcePlayerManager*m=&g->data->players;
+ if(m->count){if(!marvel_product_global_services_player_singleton(g)||!m->rows[0].live)return fail(p);if(m->rows[0].controller)ctl=m->rows[0].controller;}
+ /* Original DialogControl only stores player controller type/button/dual
+  * fields when actual first Player controller exists. DefaultController
+  * still supplies actual Dialog.Play parse/controller. */
+ if(m->count&&m->rows[0].controller&&!p->ops->read_actual_button_family(p->ops->ctx,ctl,&p->controller_type,&p->button_family,&p->dual_stick))return fail(p);p->actual_controller=ctl;
+ /* Actual Popup.PreparePopup sets ClearOnDone=false in Popup.Init.
+  * DialogControl.set_BoxSize -> ResetText -> Dialog.Stop #18172 must
+  * keep the existing directly played dialog lines when source LocID
+  * and OverrideString are empty. This is not a new source Play. */
+ if(p->popup_runtime&&!p->clear_on_done&&!over.size&&!loc.size){p->done=true;return true;}
+ free(p->text);p->text=NULL;p->text_size=0;MarvelCookedBytes text={0};if(!raw(p,over,loc,&text))return fail(p);
+ if(text.size&&!p->text){p->text=malloc(text.size+1);if(!p->text)return fail(p);memcpy(p->text,text.data,text.size);p->text[text.size]=0;}p->text_size=text.size;
+ size_t font_count=0;if(!p->ops->read_actual_font_count(p->ops->ctx,&font_count))return fail(p);
+ if(p->plan.ready)marvel_native_dialog_ordinary_release(&p->plan);
+ p->played=text.size!=0;p->done=!p->played;p->wait_for_next=false;p->early_empty=false;
+ p->current_block=p->current_letter=p->current_line=0;
+ if(p->played){
+  if(!font_count){
+   /* Exact source ParseText returns BEFORE clear/measurement/controller
+    * assignment when FontCount==0. Initial actual list empty; source
+    * GoToEndOfBlock sets currentLine=-1 and waitForNext=true. */
+   p->current_line=-1;p->wait_for_next=true;p->early_empty=true;
+  }else{
+   MarvelNativePagedFont*f=p->ops->read_actual_font(p->ops->ctx,font);
+   if(!f||!p->ops->set_actual_button_render_controller(p->ops->ctx,ctl)||
+      !marvel_native_dialog_ordinary_parse(&p->plan,f,(MarvelCookedBytes){(const uint8_t*)p->text,p->text_size},p->text_width,mode))return fail(p);
+   size_t n=p->plan.count,limit=(size_t)p->lines_per_box,line=n<limit?n:limit;
+   p->current_line=(int32_t)line-1;
+   if(n&&n<=limit&&!p->clear_on_done){p->current_letter=(int32_t)p->plan.lines[n-1].code_units;p->done=true;}
+   else p->wait_for_next=true;
+  }
+ }
+ if(resize&&!ctor&&!p->ops->update_actual_parent_size(p->ops->ctx,p->node,&p->plan,p->early_empty))return fail(p);
+ return true;
+}
+bool marvel_product_menu_dialog_reset(MarvelProductMenuDialogOwner*p){
+ const MarvelFrontendField *over,*loc,*font,*mode,*resize;
+ if(!live(p)||!typed(p->node,"OverrideString",MARVEL_FRONTEND_STRING,&over)||!typed(p->node,"Text",MARVEL_FRONTEND_STRING,&loc)||
+ !typed(p->node,"TextFont",MARVEL_FRONTEND_FONT,&font)||!typed(p->node,"Case",MARVEL_FRONTEND_I32,&mode)||
+ !typed(p->node,"ResizeParentBoxVertical",MARVEL_FRONTEND_FLAG,&resize))return fail(p);
+ return reset_text(p,over->value.text,loc->value.text,font->value.text,(unsigned)mode->value.i[0],resize->value.flag,false);
+}
+static bool geometry(MarvelProductMenuDialogOwner*p,float w,float h,float ox,float oy,float dy){
+ w-=2.f*ox;h-=2.f*oy;if(!isfinite(w)||w<=0||!isfinite(h)||!isfinite(dy)||dy<=0||(double)h/dy>(double)INT_MAX||(double)h/dy<(double)INT_MIN)return false;
+ int lines=(int)(h/dy);p->text_width=w;p->lines_per_box=(float)(lines<1?1:lines);return true;
+}
+bool marvel_product_menu_dialog_construct(MarvelProductMenuDialogOwner*p,const MarvelProductMenuDialogOps*o,MarvelProductMenuDefaultController*d,MarvelProductGlobalServices*g,const MarvelNativeMenuTree*t,const MarvelNativeMenuControl*n){
+ if(!p||p->source_constructed||!o||!o->owns_actual_constructor||!o->read_actual_font_count||!o->read_actual_localized||!o->read_actual_font||!o->set_actual_button_render_controller||!d||!g||!t||!t->constructing_source||t->live||!n||n->ordinal!=t->source_constructed||n!=t->node+n->ordinal||
+ !marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter")||!o->owns_actual_constructor(o->ctx,t,n))return false;
+ const MarvelFrontendField *box,*line,*textoff,*over,*loc,*font,*mode;
+ if(!typed(n,"BoxSize",MARVEL_FRONTEND_F32,&box)||box->count!=2||!typed(n,"LineOffset",MARVEL_FRONTEND_F32,&line)||line->count!=2||
+ !typed(n,"TextOffset",MARVEL_FRONTEND_F32,&textoff)||textoff->count!=2||!typed(n,"OverrideString",MARVEL_FRONTEND_STRING,&over)||
+ !typed(n,"Text",MARVEL_FRONTEND_STRING,&loc)||!typed(n,"TextFont",MARVEL_FRONTEND_FONT,&font)||!typed(n,"Case",MARVEL_FRONTEND_I32,&mode))return false;
+ *p=(MarvelProductMenuDialogOwner){.ops=o,.controller=d,.globals=g,.node=n,.controller_type=11,.clear_on_done=true};
+ MarvelCookedBytes e={0};
+ /* Original DialogControl ctor BoxSize, then typed serialized property
+  * order BoxSize, LineOffset, OverrideString, Text, TextFont, TextOffset.
+  * Each calls ResetText synchronously on its actual partially populated
+  * source state. Source parent not yet attached during these constructors. */
+ if(!geometry(p,208,48,0,0,16)||!reset_text(p,e,e,e,0,false,true))return fail(p);++p->constructor_reset_visits;
+ if(!geometry(p,box->value.f[0],box->value.f[1],0,0,16)||!reset_text(p,e,e,e,0,false,true))return fail(p);++p->constructor_reset_visits;
+ if(!geometry(p,box->value.f[0],box->value.f[1],0,0,line->value.f[1])||!reset_text(p,e,e,e,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
+ if(!reset_text(p,over->value.text,e,e,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
+ if(!reset_text(p,over->value.text,loc->value.text,e,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
+ if(!reset_text(p,over->value.text,loc->value.text,font->value.text,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
+ if(!geometry(p,box->value.f[0],box->value.f[1],textoff->value.f[0],textoff->value.f[1],line->value.f[1])||
+ !reset_text(p,over->value.text,loc->value.text,font->value.text,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
+ p->source_constructed=true;return true;
+}
+bool marvel_product_menu_dialog_popup_box(MarvelProductMenuDialogOwner*p,float w,float h){
+ const MarvelFrontendField *off,*line,*center,*loc,*over;
+ if(!live(p)||p->clear_on_done||!p->ops->owns_actual_reset_text(p->ops->ctx,p->node)||
+    !typed(p->node,"TextOffset",MARVEL_FRONTEND_F32,&off)||off->count!=2||
+    !typed(p->node,"LineOffset",MARVEL_FRONTEND_F32,&line)||line->count!=2||
+    !typed(p->node,"CenterText",MARVEL_FRONTEND_FLAG,&center)||
+    !typed(p->node,"Text",MARVEL_FRONTEND_STRING,&loc)||loc->value.text.size||
+    !typed(p->node,"OverrideString",MARVEL_FRONTEND_STRING,&over)||over->value.text.size||
+    !geometry(p,w,h,off->value.f[0],off->value.f[1],line->value.f[1]))return false;
+ if(!p->popup_runtime)p->popup_center=center->value.flag;
+ p->popup_runtime=true;p->popup_box[0]=w;p->popup_box[1]=h;
+ /* Source DialogControl.set_BoxSize #14663 -> actual ResetText;
+  * owner scope verifies real Popup and actual control. */
+ return marvel_product_menu_dialog_reset(p);
+}
+bool marvel_product_menu_dialog_popup_play(MarvelProductMenuDialogOwner*p,MarvelCookedBytes text,bool center){
+ const MarvelFrontendField *font,*mode,*box,*off,*line;
+ if(!live(p)||p->clear_on_done||!text.data||!text.size||
+    !p->ops->owns_actual_reset_text(p->ops->ctx,p->node)||
+    !typed(p->node,"TextFont",MARVEL_FRONTEND_FONT,&font)||!typed(p->node,"Case",MARVEL_FRONTEND_I32,&mode)||
+    !typed(p->node,"BoxSize",MARVEL_FRONTEND_F32,&box)||!typed(p->node,"TextOffset",MARVEL_FRONTEND_F32,&off)||
+    !typed(p->node,"LineOffset",MARVEL_FRONTEND_F32,&line))return false;
+ if(!p->popup_runtime){
+  if(!geometry(p,box->value.f[0],box->value.f[1],off->value.f[0],off->value.f[1],line->value.f[1]))return false;
+  p->popup_box[0]=box->value.f[0];p->popup_box[1]=box->value.f[1];p->popup_runtime=true;
+ }
+ /* Source Popup.PreparePopup direct Dlg.Play(text,null)->ParseText and
+  * GoToEndOfBlock. Caller executes original null ButtonRender setter
+  * on exact actual source popup dialog scope. LocID/override unchanged. */
+ MarvelNativePagedFont*f=p->ops->read_actual_font(p->ops->ctx,font->value.text);
+ if(!f)return false;MarvelNativeDialogOrdinary plan={0};
+ if(!marvel_native_dialog_ordinary_parse(&plan,f,text,p->text_width,(unsigned)mode->value.i[0])||
+    !plan.count||plan.count>(size_t)p->lines_per_box){marvel_native_dialog_ordinary_release(&plan);return false;}
+ char*copy=malloc(text.size+1);if(!copy){marvel_native_dialog_ordinary_release(&plan);return false;}
+ memcpy(copy,text.data,text.size);copy[text.size]=0;free(p->text);marvel_native_dialog_ordinary_release(&p->plan);
+ p->text=copy;p->text_size=text.size;p->plan=plan;p->popup_center=center;p->played=true;p->done=true;
+ p->current_block=0;p->current_line=(int32_t)plan.count-1;p->current_letter=(int32_t)plan.lines[plan.count-1].code_units;
+ p->wait_for_next=false;p->early_empty=false;return true;
+}
+bool marvel_product_menu_dialog_read_state(const MarvelProductMenuDialogOwner*p,MarvelNativeFrontendTextState*out){
+ if(!out||!live(p))return false;
+ /* Native ordinary source display only once actual parsed full block exists.
+  * A real early empty parse produces no rendered text, not a fabricated line. */
+ *out=(MarvelNativeFrontendTextState){.has_text=true,.raw_text={(const uint8_t*)p->text,p->early_empty?0:p->text_size},.dialog_fully_disclosed=p->done||!p->played||p->early_empty||(p->wait_for_next&&p->plan.ready&&p->plan.count<=(size_t)p->lines_per_box)};
+ if(p->popup_runtime){out->has_box=out->has_dialog_center=true;out->box_width=p->popup_box[0];out->box_height=p->popup_box[1];out->dialog_center=p->popup_center;}return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_dialog_owner.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MENU_DIALOG_OWNER_H
+#define MARVEL_PRODUCT_MENU_DIALOG_OWNER_H
+#include "marvel_product_menu_context.h"
+#include "marvel_native_dialog_ordinary.h"
+#include "marvel_native_frontend_text.h"
+/* The normal source DefaultController is lazy and independent of players;
+ * real physical controller state is not created by this display object. */
+typedef struct MarvelProductMenuDefaultController {
+ MarvelProductGlobalServices *globals;
+ uint64_t identity,wrappers[15],target[15];
+ bool created,test_disconnection;
+} MarvelProductMenuDefaultController;
+typedef struct MarvelProductMenuDialogOps {
+ void *ctx;
+ bool (*owns_actual_control)(void*,const MarvelNativeMenuControl*);
+ bool (*owns_actual_constructor)(void*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+ bool (*owns_actual_init)(void*,const MarvelNativeMenuControl*);
+ bool (*owns_actual_reset_text)(void*,const MarvelNativeMenuControl*);
+ bool (*read_actual_button_family)(void*,uint64_t,int32_t*,int32_t*,bool*);
+ bool (*set_actual_button_render_controller)(void*,uint64_t);
+ bool (*read_actual_font_count)(void*,size_t*);
+ bool (*read_actual_localized)(void*,MarvelCookedBytes,MarvelCookedBytes*);
+ MarvelNativePagedFont *(*read_actual_font)(void*,MarvelCookedBytes);
+ bool (*read_actual_text_sound_looped)(void*,MarvelCookedBytes,bool*);
+ bool (*update_actual_parent_size)(void*,const MarvelNativeMenuControl*,const MarvelNativeDialogOrdinary*,bool early_empty);
+ bool (*owns_logical_keyboard_no_input)(void*,uint64_t);
+} MarvelProductMenuDialogOps;
+typedef struct MarvelProductMenuDialogOwner {
+ const MarvelProductMenuDialogOps *ops;
+ MarvelProductMenuDefaultController *controller;
+ MarvelProductGlobalServices *globals;
+ const MarvelNativeMenuControl *node;
+ MarvelNativeDialogOrdinary plan;
+ char *text;
+ size_t text_size;
+ uint64_t actual_controller;
+ int32_t controller_type,button_family,current_line,current_letter,current_block;
+ float text_width,lines_per_box,popup_box[2];
+ bool popup_runtime,popup_center;
+ unsigned constructor_reset_visits;
+ bool tick_reset_live; /* exact source DialogControl.Tick ResetText branch */
+ bool source_constructed,dual_stick,looped_sound,initialized,played,done,wait_for_next,early_empty,clear_on_done,failed;
+} MarvelProductMenuDialogOwner;
+bool marvel_product_menu_default_get(MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,uint64_t*);
+bool marvel_product_menu_dialog_ctor_getters(MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,const MarvelProductMenuDialogOps*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_dialog_construct(MarvelProductMenuDialogOwner*,const MarvelProductMenuDialogOps*,MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_dialog_init(MarvelProductMenuDialogOwner*,const MarvelProductMenuDialogOps*,MarvelProductMenuDefaultController*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_dialog_set_clear_on_done(MarvelProductMenuDialogOwner*,bool);
+bool marvel_product_menu_dialog_reset(MarvelProductMenuDialogOwner*);
+bool marvel_product_menu_dialog_popup_box(MarvelProductMenuDialogOwner*,float,float);
+bool marvel_product_menu_dialog_popup_play(MarvelProductMenuDialogOwner*,MarvelCookedBytes,bool);
+bool marvel_product_menu_dialog_read_state(const MarvelProductMenuDialogOwner*,MarvelNativeFrontendTextState*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_menu_selection_owner.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MENU_SELECTION_OWNER_H
+#define MARVEL_PRODUCT_MENU_SELECTION_OWNER_H
+#include "marvel_product_frontend_content_owner.h"
+#include "marvel_product_menu_context.h"
+/* Original SelectionMenuControl owns independent cursor/off-cursor/up/down
+ * animators. Source Selection is visual selection only, not user acceptance. */
+typedef struct MarvelProductSelectionAnimator {
+ MarvelCookedBytes path,id;
+ MarvelFrontendAnimLease lease;
+ Animator animator;
+ bool align_screen,initialized;
+} MarvelProductSelectionAnimator;
+typedef struct MarvelProductMenuSelectionOps {
+ void *ctx;
+ bool (*owns_constructor)(void*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+ bool (*owns_control_visit)(void*,const MarvelNativeMenuControl*,bool reset);
+ const AnimMarvelMessageOps *(*animator_messages)(void*,const MarvelNativeMenuControl*,const MarvelFrontendAnimLease*,const Animator*);
+ /* The real mutable Items list is owned by MainMenu/MultiDash/Popup.
+  * ResetSelection's positioning uses these actual current items. */
+ bool (*reset_actual_selection)(void*,const MarvelNativeMenuControl*,int32_t *actual_selection,int32_t *actual_base_position);
+} MarvelProductMenuSelectionOps;
+typedef struct MarvelProductMenuSelectionOwner {
+ const MarvelProductMenuSelectionOps *ops;
+ MarvelProductFrontendContentOwner *content;
+ const MarvelNativeMenuTree *tree;
+ const MarvelNativeMenuControl *control,*cursor_child;
+ MarvelProductSelectionAnimator anim[4];
+ float cursor_child_offset[2],cursor_icon_to_ninepatch[2];
+ float arrow_up[2],arrow_down[2],cursor_position[2];
+ bool cursor_position_set;
+ uint64_t cursor_child_id;
+ int32_t selected,base_position;
+ bool cursor_ninepatch,constructed,initialized,reset,changed,scroll_visible,failed;
+} MarvelProductMenuSelectionOwner;
+bool marvel_product_menu_selection_construct(MarvelProductMenuSelectionOwner*,const MarvelProductMenuSelectionOps*,MarvelProductGlobalServices*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_selection_init(MarvelProductMenuSelectionOwner*);
+bool marvel_product_menu_selection_reset(MarvelProductMenuSelectionOwner*);
+bool marvel_product_menu_selection_owns(const MarvelProductMenuSelectionOwner*,bool reset);
+bool marvel_product_menu_selection_tick(MarvelProductMenuSelectionOwner*,float);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_multidash_owner.c BYTE 0 =====
+#include "marvel_product_multidash_owner.h"
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#define T(n) "ParisSerializer." #n "ReadWriter"
+static bool fail(MarvelProductMultiDashOwner*d){if(d)d->failed=true;return false;}
+static bool live(const MarvelProductMultiDashOwner*d){return d&&d->prepared&&!d->failed&&d->tree&&d->tree->live&&!d->tree->failed&&d->network&&d->ops&&d->ops->owns_actual_context(d->ops->ctx,d->context,d->tree);}
+static MarvelNativeMenuControl*named(MarvelProductMultiDashOwner*d,const char*n,const char*type){
+ MarvelNativeMenuControl*r=0;for(size_t i=0;i<d->tree->count;i++)if(marvel_cooked_string_equals(d->tree->node[i].source->base.name,n)){
+   if(r||!marvel_cooked_string_equals(d->tree->node[i].source->base.reader_name,type))return 0;r=d->tree->node+i;}return r;
+}
+static bool hide(MarvelProductMultiDashOwner*d,const char*n,const char*t){MarvelNativeMenuControl*r=named(d,n,t);if(!r)return false;r->visible=false;return true;}
+static MarvelProductDashItem*add(MarvelProductMultiDashOwner*d,MarvelNativeMenuControl*c,const char*loc,unsigned ordinal,bool notification){
+ if(!c||!loc||d->count>=16||*d->serial==UINT64_MAX)return 0;MarvelProductDashItem*r=d->items+d->count;
+ *r=(MarvelProductDashItem){.id=++*d->serial,.control=c->id,.loc=loc,.source_index=ordinal,.notification=notification};
+ if(notification&&d->ops->construct_notification){
+  d->notification_ctor_live=r;r->has_notification=true;
+  bool ok=d->ops->construct_notification(d->ops->ctx,d,r,&r->notification_receipt)&&r->notification_receipt&&
+    d->ops->owns_notification(d->ops->ctx,d,r,r->notification_receipt);
+  d->notification_ctor_live=NULL;if(!ok)return NULL;
+ }
+ ++d->count;return r;
+}
+static bool status(MarvelProductMultiDashOwner*d){
+ bool connected;if(!live(d)||!marvel_product_local_network_connected(d->network,&connected)||connected||d->network->current_state!=0||d->network->invites)return fail(d);
+ /* Actual source not Connected, not Creating, not Joining. Exact Offline
+  * LocID and uppercase Case=2, clears OverrideString; invite count0 hides. */
+ if(!d->ops->set_button_status(d->ops->ctx,d->online->id,2,d->online_status[0],""))return fail(d);
+ d->invite_icon->visible=false;return true;
+}
+bool marvel_product_multidash_init(MarvelProductMultiDashOwner*d,const MarvelProductMultiDashOwnerOps*o,MarvelProductLocalNetwork*n,uint64_t context,MarvelNativeMenuTree*t,uint64_t*serial){
+ if(!d||d->prepared||d->failed||!o||!n||!context||!t||!t->live||!t->typed||!serial||!marvel_cooked_string_equals(t->typed->key,"Menu\\Project\\MultiplayerDash")||
+    (!!o->construct_notification!=!!o->owns_notification)||!o->owns_actual_context||!o->owns_base_menu_init||!o->setup_button_style||!o->read_actual_network_settings||!o->set_override||!o->set_button_status||
+    !o->menu_context_reset||!o->read_actual_edit_value||!o->set_actual_edit_value||!o->read_actual_frame_rect||!o->set_actual_position||
+    !o->set_active_buttons_none||!o->clear_menu_focus||!o->read_freeze_context||!o->menu_context_tick_closed||!o->read_actual_popup_visible||
+    !o->owns_original_dlc_focus||!o->owns_actual_derived_visit)return false;
+ *d=(MarvelProductMultiDashOwner){.ops=o,.network=n,.context=context,.tree=t,.serial=serial,.prepared=true};
+ if(!live(d)||!o->owns_base_menu_init(o->ctx,context,t)||!o->setup_button_style(o->ctx,context))return fail(d);
+ /* Original GameLobbySelectionItem.PreloadAssets checked literal ret.
+  * Real MenuContext already added exact 13 source state delegates. */
+ d->source_state_delegates=13;
+ d->dash=named(d,"Dash",T(AnimatedObjectControl));d->fade=named(d,"GrayFade",T(AnimatedObjectControl));d->online=named(d,"OnlineState",T(ButtonControl));d->invite_icon=named(d,"InviteNotif",T(AnimatedObjectControl));
+ d->players=named(d,"PlayerList",T(GameSelectionMenuControl));d->main=named(d,"MainMenu",T(GameSelectionMenuControl));d->lobby=named(d,"LobbyMode",T(GameSelectionMenuControl));d->share=named(d,"GameShareMode",T(GameSelectionMenuControl));
+ d->input=named(d,"LobbyCodeInput",T(TextEditControl));
+ if(!d->dash||!d->fade||!d->online||!d->invite_icon||!d->players||!d->main||!d->lobby||!d->share||!d->input||
+    !hide(d,"ButtonRefresh",T(ButtonControl))||!hide(d,"MainMenuToolTip",T(GroupControl))||!named(d,"MainMenuTip",T(DialogControl))||!hide(d,"GameShareMode",T(GameSelectionMenuControl)))return fail(d);
+ if(!add(d,d->share,"mnuGameShareLocal",0,false)||!add(d,d->share,"mnuGameShareOnline",1,false))return fail(d);
+ if(!named(d,"GameList",T(GameSelectionMenuControl))||!hide(d,"Searching",T(AnimatedObjectControl))||!named(d,"NoGamesFound",T(MenuTextControl))||
+    !hide(d,"FriendsList",T(GameSelectionMenuControl))||!named(d,"NoFriends",T(MenuTextControl))||!named(d,"StatusMessage",T(MenuTextControl))||
+    !named(d,"InviteList",T(GameSelectionMenuControl))||!hide(d,"NoInvites",T(MenuTextControl)))return fail(d);
+ for(unsigned i=0;i<5;i++){char name[16];snprintf(name,sizeof name,"Code%u",i);MarvelNativeMenuControl*c=named(d,name,T(MenuTextControl));if(!c||!o->set_override(o->ctx,c->id,"-"))return fail(d);}
+ if(!hide(d,"LobbyCodeInput",T(TextEditControl))||!hide(d,"LobbyCodeInputGroup",T(GroupControl))||
+    !named(d,"LobbyCodeArrows",T(AnimatedObjectControl))||!hide(d,"LobbyCode",T(MenuTextControl))||!hide(d,"LoginMode",T(GameSelectionMenuControl))||
+    !named(d,"LoginModeDesc",T(DialogControl)))return fail(d);
+ const char*report[]={"mnuNetworkReportReasonCheating","mnuNetworkReportReasonExploiting","mnuNetworkReportReasonOffensiveProfile","mnuNetworkReportReasonScamming","mnuNetworkReportReasonSpamming","mnuNetworkReportReasonOther"};
+ for(unsigned i=0;i<6;i++)d->report_reason[d->report_count++]=report[i];
+ bool supported,crossplay,lobbycode,platform;char lobby_start;
+ if(!o->read_actual_network_settings(o->ctx,&supported,&crossplay,&lobbycode,&platform,&lobby_start)||!supported||!platform||lobby_start!='A')return fail(d);
+ /* Original source platform supports crossplay and NetworkManagerBase
+  * IsSupported return true even when actual Epic backend unavailable.
+  * These are menu properties, not connectivity or auth. */
+ const char*main[]={"mnuOnlineModeCreateLobby","mnuInvites","mnuOnlineModeJoinFriends","mnuOnlineModeJoinWithLobbyCode","mnuOnlineModeQuickJoin","","mnuOnlineModeLinkEpicAccount","mnuOnlineModeLoginOut"};
+ for(unsigned i=0;i<8;i++){MarvelProductDashItem*r=add(d,d->main,main[i],i,i==1);if(!r)return fail(d);if(i==5){r->option=true;r->choice[0]="mnuCrossPlayOn";r->choice[1]="mnuCrossPlayOff";r->value=!crossplay;r->callback=1;}}
+ const char*mode[]={"mnuOnlineModePublic","mnuOnlineModeFriends","mnuOnlineModePrivate"};
+ for(unsigned i=0;i<3;i++)if(!add(d,d->lobby,mode[i],i,false))return fail(d);
+ MarvelProductDashItem*c=add(d,d->lobby,"",3,false);if(!c)return fail(d);
+ c->option=true;c->choice[0]="mnuLobbyCodeOn";c->choice[1]="mnuLobbyCodeOff";c->value=!lobbycode;c->callback=2;
+ d->dash->visible=d->fade->visible=false;
+ const char*states[]={"mnuNetStateOffline","mnuNetStateOnline","mnuNetStateJoining","mnuNetStateCreatingGame"};
+ for(unsigned i=0;i<4;i++)d->online_status[d->status_count++]=states[i];
+ MarvelProductDashItem*invite=add(d,d->players,"mnuInvite",0,false),*disconnect=add(d,d->players,"mnuDisconnect",1,false);
+ if(!invite||!disconnect)return fail(d);invite->select_callback=disconnect->select_callback=true;invite->callback=3;disconnect->callback=4;
+ d->disabled=!supported;d->initialized=true;return d->count==16;
+}
+bool marvel_product_multidash_reset(MarvelProductMultiDashOwner*d,float h){
+ if(!live(d)||!d->initialized||d->reset||!isfinite(h)||h<=9||!d->ops->menu_context_reset(d->ops->ctx,d->context,d->tree))return fail(d);
+ const char*value=0;bool supported,crossplay,lobbycodes,plat;char start;int32_t width=0;
+ if(!d->ops->read_actual_edit_value(d->ops->ctx,d->input->id,&value)||!value||strcmp(value,"AAAAA")||
+    !d->ops->read_actual_network_settings(d->ops->ctx,&supported,&crossplay,&lobbycodes,&plat,&start)||start!='A'||
+    !d->ops->read_actual_frame_rect(d->ops->ctx,d->dash->id,&width)||width<=0)return fail(d);
+ /* Original TextEdit.Reset min5 actual source alphanumeric[0]='A';
+  * source MultiDash.Reset removes first and inserts platform range start. */
+ memcpy(d->lobby_value,value,5);d->lobby_value[0]=start;d->lobby_value[5]=0;
+ if(!d->ops->set_actual_edit_value(d->ops->ctx,d->input->id,d->lobby_value)||
+    !d->ops->set_actual_position(d->ops->ctx,d->dash->id,-(float)width,0,0)||!status(d)||
+    !d->ops->set_actual_position(d->ops->ctx,d->online->id,d->online->x,h-9,d->online->z))return fail(d);
+ d->dash->x=-(float)width;d->dash->y=d->dash->z=0;d->online->y=h-9;
+ d->state=0; /* source FSM.SetState(0) then StateHidden entry */
+ if(d->need_save_settings||!d->ops->set_active_buttons_none(d->ops->ctx,d->context)||!d->ops->clear_menu_focus(d->ops->ctx,d->context))return fail(d);
+ d->dash->visible=d->fade->visible=false;d->visible=false;d->reset=true;return true;
+}
+static bool notification_live(const MarvelProductMultiDashOwner*d){
+ if(!d||!d->ops||d->notification_ctor_live)return false;
+ if(!d->ops->owns_notification)return true; /* older scoped source owner */
+ size_t n=0;for(size_t j=0;j<d->count;j++){const MarvelProductDashItem*i=d->items+j;if(!i->notification)continue;
+  if(!i->notification_receipt||!d->ops->owns_notification(d->ops->ctx,d,i,i->notification_receipt))return false;++n;
+ }return n==1;
+}
+bool marvel_product_multidash_owns(const MarvelProductMultiDashOwner*d){return live(d)&&notification_live(d)&&d->initialized&&d->reset&&d->count==16&&d->report_count==6&&d->status_count==4&&d->source_state_delegates==13&&!d->disabled;}
+bool marvel_product_multidash_disable_game_creation(MarvelProductMultiDashOwner*d,bool value){if(!marvel_product_multidash_owns(d))return fail(d);d->disable_game_creation=value;return true;}
+bool marvel_product_multidash_tick_closed(MarvelProductMultiDashOwner*d,uint64_t visit,float dt){
+ bool freeze,closed=false,popup;
+ if(!marvel_product_multidash_owns(d)||!visit||visit<=d->last_visit||!isfinite(dt)||dt<0||
+    !d->ops->owns_actual_derived_visit(d->ops->ctx,visit,dt)||!d->ops->read_freeze_context(d->ops->ctx,&freeze))return fail(d);
+ d->last_visit=visit;if(freeze)return true;
+ if(d->visible||d->state!=0||!d->ops->menu_context_tick_closed(d->ops->ctx,d->context,dt,&closed)||!closed||!status(d)||
+    !d->ops->read_actual_popup_visible(d->ops->ctx,&popup))return fail(d);
+ d->popup_was_visible=popup;return true;
+}
+bool marvel_product_multidash_render_closed(MarvelProductMultiDashOwner*d){
+ /* Source returns before DLCManager.GetSingleton/HasFocus if hidden. */
+ return marvel_product_multidash_owns(d)&&!d->visible&&d->state==0;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_product_multidash_owner.h BYTE 0 =====
+#ifndef MARVEL_PRODUCT_MULTIDASH_OWNER_H
+#define MARVEL_PRODUCT_MULTIDASH_OWNER_H
+#include "marvel_stage01_native_menu_owner.h"
+#include "marvel_product_local_network.h"
+typedef struct MarvelProductDashItem {
+ uint64_t id,control;
+ const char *loc,*choice[2];
+ unsigned source_index,value,callback;
+ float position[2]; /* actual original SelectionItem.Position2D after RefreshPositioning */
+ bool notification,option,select_callback;
+ uint64_t notification_receipt;
+ bool has_notification;
+} MarvelProductDashItem;
+struct MarvelProductMultiDashOwner;
+typedef struct MarvelProductMultiDashOwnerOps {
+ void *ctx;
+ bool (*owns_actual_context)(void*,uint64_t,const MarvelNativeMenuTree*);
+ bool (*owns_base_menu_init)(void*,uint64_t,const MarvelNativeMenuTree*);
+ bool (*setup_button_style)(void*,uint64_t);
+ bool (*read_actual_network_settings)(void*,bool *supported,bool *crossplay,bool *lobby_codes,bool *platform_crossplay,char *lobby_start);
+ bool (*set_override)(void*,uint64_t,const char*);
+ bool (*set_button_status)(void*,uint64_t,unsigned source_case,const char *loc,const char *override);
+ bool (*menu_context_reset)(void*,uint64_t,MarvelNativeMenuTree*);
+ bool (*read_actual_edit_value)(void*,uint64_t,const char**);
+ bool (*set_actual_edit_value)(void*,uint64_t,const char*);
+ bool (*read_actual_frame_rect)(void*,uint64_t,int32_t *width);
+ bool (*set_actual_position)(void*,uint64_t,float,float,float);
+ bool (*set_active_buttons_none)(void*,uint64_t);
+ bool (*clear_menu_focus)(void*,uint64_t);
+ /* Actual full reached source MenuContext.Tick/Reset now registered
+  * with source FSM state0 and real native UI/input; no fake user edge. */
+ bool (*read_freeze_context)(void*,bool*);
+ bool (*menu_context_tick_closed)(void*,uint64_t,float,bool *still_closed);
+ bool (*read_actual_popup_visible)(void*,bool*);
+ bool (*owns_original_dlc_focus)(void*,bool*);
+ bool (*owns_actual_derived_visit)(void*,uint64_t,float);
+ bool (*construct_notification)(void*,struct MarvelProductMultiDashOwner*,MarvelProductDashItem*,uint64_t*);
+ bool (*owns_notification)(void*,const struct MarvelProductMultiDashOwner*,const MarvelProductDashItem*,uint64_t);
+} MarvelProductMultiDashOwnerOps;
+typedef struct MarvelProductMultiDashOwner {
+ const MarvelProductMultiDashOwnerOps *ops;
+ MarvelProductLocalNetwork *network;
+ MarvelNativeMenuTree *tree;
+ uint64_t context,*serial;
+ MarvelNativeMenuControl *dash,*fade,*online,*invite_icon,*input,*main,*share,*lobby,*players;
+ MarvelProductDashItem items[16];
+ const char *report_reason[6],*online_status[4];
+ size_t count,report_count,status_count;
+ unsigned state,source_state_delegates;
+ uint64_t last_visit;
+ char lobby_value[6];
+ const char *source_online_cache,*source_last_lobby_code;
+ unsigned source_language_tail_visits;
+ bool prepared,failed,initialized,reset,visible,disabled,disable_game_creation,need_save_settings,popup_was_visible;
+ MarvelProductDashItem *notification_ctor_live;
+} MarvelProductMultiDashOwner;
+bool marvel_product_multidash_init(MarvelProd

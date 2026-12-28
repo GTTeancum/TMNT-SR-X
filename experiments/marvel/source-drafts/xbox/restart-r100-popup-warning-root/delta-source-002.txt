@@ -1,0 +1,2683 @@
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_audio_init_owner.c BYTE 14462 =====
+c bool current_music_row(MarvelOriginalAudioInitOwner*o,unsigned count,int32_t index,const MarvelOriginalAudioSourceInstance**out)
+{
+    if(!out||!o||count>MARVEL_ORIGINAL_MUSIC_EVENTS||index<0||(unsigned)index>=count)return false;
+    size_t ordinal=o->descriptions->identities->music_rows[index];
+    if(ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire))return false;
+    const MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;
+    if(!x->initialized||!x->is_music||x->category_index!=index||x->ordinal!=ordinal||x->callback_mask)return false;
+    *out=x;return true;
+}
+bool marvel_original_audio_init_popup_pause_zero(MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioEvent*e)
+{
+ static const uint8_t pause_guid[16]={0xfc,0x57,0x44,0xba,0x7e,0x99,0xa9,0x42,0x87,0x5c,0xd7,0x14,0x58,0xe2,0x9d,0x60};
+ if(!source(o)||!e||e->kind||e->bank!=2||e->handle<=0||
+    (!eq(e->name,KEY("SFX/UI/CursorMove_Vertical"))&&!eq(e->name,KEY("SFX/UI/Confirm"))&&!eq(e->name,KEY("SFX/UI/Exit")))||
+    !atomic_load_explicit(&o->manager_ready,memory_order_acquire)||
+    !atomic_load_explicit(&o->source_initialized,memory_order_acquire)||o->global_count!=8)return false;
+ int32_t index=-1;const MarvelOriginalAudioSourceInstance*x=NULL;
+ MarvelOriginalAudioSourceDescription d;MarvelOriginalAudioSourceParameter p,g;
+ if(!marvel_original_audio_init_find_current_sfx_bytes(o,e->name,&index)||index<0||
+    !marvel_original_audio_init_current_sfx(o,index,&x)||!x||!x->game_sound_instance||!x->parse_info_complete||
+    x->native_handle!=e->handle||!eq(x->source_name,e->name)||x->is_loop||x->is_vo||x->is_music||x->duration!=0.f||
+    !marvel_original_audio_description_source_sfx(o->descriptions,index,&d)||
+    d.identity.opaque_handle!=e->handle||memcmp(d.identity.guid,e->guid,16)||d.identity.raw_flags!=0x1c41||
+    !d.properties.oneshot||d.properties.stream||d.properties.is3d||d.timeline_ticks||d.length_ms||d.parameter_slot<0||
+    x->parameter_slot!=d.parameter_slot||
+    !marvel_original_audio_description_source_event_parameter(o->descriptions,&d,0,&p)||
+    !marvel_original_audio_description_source_global(o->descriptions,KEY("Pause"),&g)||
+    !eq(p.name,g.name)||memcmp(p.guid,pause_guid,16)||memcmp(g.guid,pause_guid,16)||
+    p.id[0]!=g.id[0]||p.id[1]!=g.id[1]||p.source_flags!=1||p.type||p.bank_mask!=5||
+    p.minimum!=0.f||p.maximum!=1.f||p.default_value!=0.f||p.source_values[4]!=3.f)return false;
+ unsigned count=0;
+ for(size_t i=0;i<o->global_count;i++){
+    const MarvelOriginalAudioSourceGlobal*r=o->globals+i;
+    if(!eq(r->source.name,g.name))continue;
+    if(memcmp(r->source.guid,g.guid,16)||r->source.id[0]!=g.id[0]||r->source.id[1]!=g.id[1]||
+       r->source.source_flags!=g.source_flags||r->source.type!=g.type||r->source.bank_mask!=g.bank_mask||
+       r->source.default_value!=0.f||r->source.source_values[4]!=3.f||r->value!=0.f)return false;
+    ++count;
+ }
+ return count==1;
+}
+bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
+{
+    return source(o)&&current_music_row(o,atomic_load_explicit(&o->published_music,memory_order_acquire),index,out);
+}
+bool marvel_original_audio_init_find_current_music(MarvelOriginalAudioInitOwner*o,MarvelCookedBytes name,int32_t*out)
+{
+    if(!out||!source(o)||!name.data||!name.size||name.size>=128||memchr(name.data,0,name.size))return false;
+    *out=-1;bool mus=name.size>=3&&!memcmp(name.data,"MUS",3);
+    /* Source #20356 reads current _musicEvents only. Original starts each
+     * suffix match, so an ambiguous current prefix must fail closed in the
+     * native scalar single-song route rather than invent one choice. */
+    unsigned count=atomic_load_explicit(&o->published_music,memory_order_acquire);
+    for(unsigned i=0;i<count;i++){
+        const MarvelOriginalAudioSourceInstance*x;
+        if(!current_music_row(o,count,(int32_t)i,&x))return false;
+        if(x->source_name.size<name.size+(mus?0u:1u)||memcmp(x->source_name.data+x->source_name.size-name.size,name.data,name.size))continue;
+        if(!mus&&x->source_name.data[x->source_name.size-name.size-1]!='/')continue;
+        if(*out>=0)return false;*out=(int32_t)i;
+    }
+    return source(o);
+}
+bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*o)
+{return marvel_original_audio_init_endpoint_ready(o);}
+bool marvel_original_audio_init_read_play_settings(MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceInstance*x,float*chance,float*cooldown)
+{
+    if(!source(o)||!x||!chance||!cooldown||x->ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire)||
+       x!=o->instances+x->ordinal||!x->initialized)return false;
+    uint32_t a=atomic_load_explicit(&x->chance_bits,memory_order_acquire),b=atomic_load_explicit(&x->cooldown_bits,memory_order_acquire);
+    memcpy(chance,&a,4);memcpy(cooldown,&b,4);return isfinite(*chance)&&isfinite(*cooldown);
+}
+bool marvel_original_audio_init_sfx(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
+{return marvel_original_audio_init_owns(o)&&marvel_original_audio_init_current_sfx(o,index,out);}
+bool marvel_original_audio_init_is_playing(MarvelOriginalAudioInitOwner*o,int32_t index,bool*out)
+{
+    const MarvelOriginalAudioSourceInstance*x;uint32_t state;
+    if(!out||!marvel_original_audio_init_current_sfx(o,index,&x))return false;
+    if(!x->physical_requested){if(x->state!=MARVEL_SOURCE_AUDIO_STOPPED)return false;*out=false;return true;}
+    if(!o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||state>4)return false;
+    *out=state==MARVEL_SOURCE_AUDIO_PLAYING;return true;
+}
+bool marvel_original_audio_init_write_music_volume(MarvelOriginalAudioInitOwner*o,float value,bool initial)
+{
+    if(!source(o)||!atomic_load_explicit(&o->source_initialized,memory_order_acquire)||o->global_count!=8||
+       !isfinite(value)||(initial&&(!o->initializing||o->initial_volume_writes!=1)))return false;
+    return global_write(o,KEY("Vol_MUS"),value,initial);
+}
+bool marvel_original_audio_init_global(MarvelOriginalAudioInitOwner*o,MarvelCookedBytes name,float value)
+{return marvel_original_audio_init_owns(o)&&global_write(o,name,value,false);}
+
+bool marvel_original_audio_init_begin_actual_onplay(MarvelOriginalAudioInitOwner*o,size_t ordinal,int32_t h)
+{
+    if(!marvel_original_audio_init_endpoint_ready(o)||ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire)||h<=0)return false;
+    MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;MarvelOriginalAudioSourceDescription d;uint32_t state;
+    if(!x->initialized||x->paused_on_start||x->onplay_pending||x->ordinal!=ordinal||x->native_handle!=h||
+       !marvel_original_audio_description_source_event(o->descriptions,ordinal,&d)||d.identity.opaque_handle!=h||
+       !o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||(state!=MARVEL_SOURCE_AUDIO_PLAYING&&state!=3u))return false;
+    float chance,cooldown;
+    if(!marvel_original_audio_init_read_play_settings(o,x,&chance,&cooldown))return false;
+    x->physical_requested=true;x->state=state;x->cooldown_timer=cooldown;x->onplay_pending=true;return true;
+}
+bool marvel_original_audio_init_finish_actual_onplay(MarvelOriginalAudioInitOwner*o,size_t ordinal)
+{
+    if(!source(o)||ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire))return false;
+    MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;
+    if(!x->onplay_pending||!x->physical_requested)return false;
+    x->play_called_this_update=true;x->onplay_pending=false;return true;
+}
+bool marvel_original_audio_init_mark_actual_playback(MarvelOriginalAudioInitOwner*o,size_t ordinal,int32_t h)
+{
+    return marvel_original_audio_init_begin_actual_onplay(o,ordinal,h)&&marvel_original_audio_init_finish_actual_onplay(o,ordinal);
+}
+
+bool marvel_original_audio_init_read_manager(void*u,bool*initialized,bool*active)
+{
+    MarvelOriginalAudioInitOwner*o=u;
+    if(!initialized||!active||!source(o))return false;
+    *initialized=atomic_load_explicit(&o->source_initialized,memory_order_acquire)!=0;
+    *active=atomic_load_explicit(&o->game_active,memory_order_acquire)!=0;
+    return true;
+}
+bool marvel_original_audio_init_write_game_active(void*u,bool active)
+{
+    MarvelOriginalAudioInitOwner*o=u;if(!source(o))return false;
+    atomic_store_explicit(&o->game_active,active,memory_order_release);return true;
+}
+bool marvel_original_audio_init_note_loop_play(MarvelOriginalAudioInitOwner*o,size_t ordinal)
+{
+    if(!source(o)||ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire))return false;
+    MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;uint32_t state;
+    if(!x->is_loop||!x->physical_requested||!o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||state!=MARVEL_SOURCE_AUDIO_PLAYING)return false;
+    x->play_called_this_update=true;return true;
+}
+bool marvel_original_audio_init_tick_instances(MarvelOriginalAudioInitOwner*o,float dt,bool frame_changed,void*ctx,bool(*stop)(void*,const MarvelOriginalAudioSourceInstance*))
+{
+    if(!source(o)||!isfinite(dt)||dt<0||!stop)return false;
+    unsigned count=atomic_load_explicit(&o->published_events,memory_order_acquire);
+    for(unsigned j=0;j<count;j++){
+        MarvelOriginalAudioSourceInstance*x=o->instances+j;
+        if(!x->initialized||x->ordinal!=j||!isfinite(x->cooldown_timer))return false;
+        if(x->cooldown_timer>0)x->cooldown_timer-=dt;
+        if(frame_changed){
+            if(x->is_loop&&!x->is_music&&!x->play_called_this_update&&x->physical_requested){
+                uint32_t state;if(!o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||state>4)return false;
+                if(state==MARVEL_SOURCE_AUDIO_PLAYING&&!stop(ctx,x))return false;
+            }
+            x->play_called_this_update=false;
+        }
+    }
+    return true;
+}
+
+bool marvel_original_audio_init_read_frontend_playback(void*u,const MarvelOriginalAudioInitOwner*owner,const MarvelOriginalAudioSourceInstance*x,uint32_t*out)
+{
+    MarvelOriginalAudioInitOwner*o=u;
+    if(o!=owner||!x||!out||!marvel_original_audio_init_endpoint_ready(o)||
+       x->ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire)||x!=o->instances+x->ordinal||x->native_handle<=0)return false;
+    MarvelOriginalFrontendAudio*a=o->frontend;
+    if(x->is_music){
+        MarvelOriginalScopedMusic*items[]={&a->music,&a->music_alt};
+        for(unsigned i=0;i<2;i++){
+            MarvelOriginalScopedMusic*s=items[i];
+            if(!s->active||!eq(s->event.name,x->source_name))continue;
+            MarvelOriginalScopedMusicRecord r;
+            if(!marvel_original_scoped_music_query(s,&r))return false;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+            if((s->source_release_pending||s->source_release_scheduled)&&!r.source_release_completed){*out=4;return true;}
+#endif
+            *out=r.actual_native_playing?0:2;return true;
+        }
+    }else{
+        for(unsigned i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){
+            MarvelOriginalFrontendSoundSlot*s=a->sounds+i;
+            if(s->handle!=x->native_handle)continue;
+            if(s->simple){
+                MarvelOriginalScopedSfxRecord r;
+                if(!s->simple->active||!eq(s->simple->event.name,x->source_name)||!marvel_original_scoped_sfx_tick(s->simple,&r))return false;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+                if((s->simple->logo_release_pending||s->simple->logo_release_scheduled)&&!r.source_release_completed){*out=4;return true;}
+#endif
+                *out=r.playing?0:2;return true;
+            }
+            if(s->layer){
+                MarvelOriginalLayeredRecord r;
+                if(!s->layer->active||!marvel_original_layered_tick(s->layer,&r))return false;
+                *out=r.playing?0:2;return true;
+            }
+            return false;
+        }
+    }
+    /* Current actual shared frontend endpoint has retired that physical
+     * source event. Other encounter owners must provide their own
+     * state reader; this function never qualifies those voices. */
+    if(!x->physical_requested)return false;*out=2;return true;
+}
+bool marvel_original_audio_init_mark_frontend_event(MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioEvent*e)
+{
+    if(!e||!marvel_original_audio_init_endpoint_ready(o)||!o->frontend->pending_live||
+       !eq(o->frontend->pending,e->name)||e->handle<=0)return false;
+    unsigned count=atomic_load_explicit(&o->published_events,memory_order_acquire);
+    for(unsigned i=0;i<count;i++){
+        const MarvelOriginalAudioSourceInstance*x=o->instances+i;
+        if(x->native_handle==e->handle&&eq(x->source_name,e->name))
+            return marvel_original_audio_init_mark_actual_playback(o,i,e->handle);
+    }
+    return false;
+}
+
+static bool contains(MarvelCookedBytes b,const char*n,size_t size)
+{
+    if(!b.data||!size||size>b.size)return false;
+    for(size_t i=0;i<=b.size-size;i++)if(!memcmp(b.data+i,n,size))return true;
+    return false;
+}
+bool marvel_original_audio_context_sound_properties_tick(MarvelOriginalAudioContextSoundProperties*p,uint64_t visit)
+{
+    bool initialized,active;
+    if(!p||!p->audio||!p->owns_actual_visit||!visit||visit<=p->actual_visit||
+       !p->owns_actual_visit(p->ctx,p->audio,visit)||!marvel_original_audio_init_read_manager(p->audio,&initialized,&active))return false;
+    p->actual_visit=visit;
+    if(!initialized||p->initialized_sound_properties)return true;
+    MarvelOriginalAudioInitOwner*o=p->audio;
+    unsigned count=atomic_load_explicit(&o->published_sfx,memory_order_acquire);
+    if(count!=2746||p->inspected||p->writes)return false;
+    for(unsigned i=0;i<count;i++){
+        /* read_manager above authenticated the actual source manager and
+         * full published source list for InitializeSoundProperties. Still
+         * visit and validate every one of the 2746 actual rows here. */
+        const MarvelOriginalAudioSourceInstance*x;if(!current_sfx_row(o,count,(int32_t)i,&x))return false;
+        if(contains(x->source_name,"VOBubble",8)){
+            /* Source AudioManager.SetSFXPausedOnStart writes the actual
+             * existing instance property, no event creation or playback. */
+            o->instances[x->ordinal].paused_on_start=true;p->writes++;
+        }
+        p->inspected++;
+    }
+    if(!source(o))return false;
+    p->initialized_sound_properties=true;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_audio_init_owner.h BYTE 0 =====
+#ifndef MARVEL_ORIGINAL_AUDIO_INIT_OWNER_H
+#define MARVEL_ORIGINAL_AUDIO_INIT_OWNER_H
+#include "marvel_original_audio_description_source.h"
+#include "marvel_original_frontend_audio_owner.h"
+#include "cooked_boot_settings.h"
+#include <stdatomic.h>
+typedef enum {MARVEL_SOURCE_AUDIO_PLAYING=0,MARVEL_SOURCE_AUDIO_STOPPED=2} MarvelSourceAudioPlaybackState;
+typedef struct {
+    MarvelCookedBytes source_name,source_character_name,source_bubble_loc;
+    bool game_sound_instance,parse_info_complete;
+    uint32_t ordinal;
+    int32_t category_index,native_handle;
+    uint32_t callback_mask; /* original nonmusic callback2080 */
+    float duration,chance,cooldown,parameter_value;
+    atomic_uint chance_bits,cooldown_bits; /* audio worker settings publication */
+    int32_t parameter_slot;
+    uint32_t state; /* actual native logical source instance state */
+    float cooldown_timer;
+    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested,play_called_this_update,paused_on_start,onplay_pending;
+} MarvelOriginalAudioSourceInstance;
+typedef struct {
+    MarvelOriginalAudioSourceParameter source;
+    float value;
+} MarvelOriginalAudioSourceGlobal;
+typedef struct MarvelOriginalAudioInitOwner MarvelOriginalAudioInitOwner;
+typedef struct {
+    void *ctx;
+    /* Actual Engine/ContextManager singleton and original worker Init
+     * occurrence; no diagnostic caller can publish a normal source bit. */
+    /* Optional preallocated native source resource storage before actual
+     * original lazy AudioManager singleton ctor. Source calls still
+     * require owns_actual_source_manager after true ctor/type selection. */
+    bool (*owns_prepared_storage)(void*,const MarvelOriginalAudioInitOwner*,uint64_t,MarvelCookedBytes);
+    bool (*owns_actual_source_manager)(void*,const MarvelOriginalAudioInitOwner*,uint64_t,MarvelCookedBytes);
+    bool (*owns_actual_init_visit)(void*,const MarvelOriginalAudioInitOwner*);
+    /* Actual backend creation (native frontend scalar endpoint preparation),
+     * not permission to fabricate FMOD handles or mark silent ready. */
+    /* Original Audio/SoundsSettings LoadContent after bank source Init. */
+    bool (*load_actual_sound_settings)(void*,const MarvelOriginalAudioInitOwner*,MarvelCookedBytes);
+    bool (*prepare_actual_endpoint)(void*,MarvelOriginalAudioInitOwner*,MarvelOriginalFrontendAudio*);
+    bool (*owns_actual_endpoint)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalFrontendAudio*);
+    /* Actual original setter occurrence. If a source physical event
+     * uses an unimplemented parameter graph, callback must reject. */
+    bool (*owns_actual_global_write)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceParameter*,float,bool initial_volume);
+    /* Actual reached physical playback state, never derived from
+     * static duration or future event plan. */
+    /* Product GameContextManager.Init selects GameSoundEventInstance
+     * before AudioManager.Init. Actual derived ParseInfo runs after
+     * original base event Init and before category append. Optional
+     * only for explicit isolated base service diagnostic. */
+    bool (*init_actual_game_sound_instance)(void*,const MarvelOriginalAudioInitOwner*,MarvelOriginalAudioSourceInstance*);
+    /* Actual original UpdateMusicVolume between Master and SFX volume
+     * writes; product callback must read the current logical song under
+     * shared source physical lock. Optional only isolated no-song fixture. */
+    bool (*update_actual_initial_music_volume)(void*,const MarvelOriginalAudioInitOwner*);
+    bool (*read_actual_playback_state)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
+} MarvelOriginalAudioInitOps;
+struct MarvelOriginalAudioInitOwner {
+    const MarvelOriginalAudioDescriptionSource *descriptions;
+    MarvelOriginalFrontendAudio *frontend;
+    const MarvelOriginalAudioInitOps *ops;
+    MarvelCookedBytes engine_source;
+    MarvelCookedBootEngineSettings engine;
+    uint64_t generation;
+    MarvelOriginalAudioSourceInstance *instances;
+    size_t capacity,created,sfx,music,callbacks,settings_rows,settings_writes,parameter_rows,bank_visits,game_instances,bubble_instances;
+    MarvelOriginalAudioSourceGlobal globals[8];
+    size_t global_count,initial_volume_writes,music_volume_writes;
+    MarvelOriginalAudioVolumes volumes;
+    /* Audio.Init runs the actual source worker while initial Logo may
+     * read the currently appended SFX prefix. Publish only completed
+     * individual native logical source instances, not whole-catalog
+     * presence, and keep the shared physical endpoint distinct. */
+    atomic_uint published_events,published_sfx,published_music,endpoint_ready,source_initialized,manager_ready,failed_ready,game_active;
+    atomic_uint diagnostic_phase; /* read-only actual worker reached boundary; no source readiness semantics */
+    bool prepared,initializing,initialized,failed;
+};
+/* Source AudioManagerBase ctor. Caller allocates stable actual native
+ * event instance storage, original voice/DSP backend separate. */
+bool marvel_original_audio_init_prepare(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioDescriptionSource*,
+    MarvelOriginalFrontendAudio*,MarvelCookedBytes engine_source,MarvelOriginalAudioSourceInstance*,size_t,const MarvelOriginalAudioInitOps*);
+bool marvel_original_audio_init_worker(void*);
+bool marvel_original_audio_init_owns(void*);
+bool marvel_original_audio_init_read_volumes(void*,MarvelOriginalAudioVolumes*);
+bool marvel_original_audio_init_sfx(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
+/* Source SoundID.GetIndex lookup of the genuine currently appended
+ * list. -1 means current source prefix genuinely lacks name, including
+ * before any Audio.Init source bank row. No fake global audio wait. */
+bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*,const char*,int32_t*);
+bool marvel_original_audio_init_find_current_sfx_bytes(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,int32_t*);
+/* Original PlayMusic source current appended list, exact unique suffix. */
+bool marvel_original_audio_init_find_current_music(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,int32_t*);
+bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
+bool marvel_original_audio_init_current_sfx(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
+/* Exact three future original Popup cues share the original Pause global
+ * parameter. Read the same actual source manager backing at default0;
+ * no native DSP, slew, inferred event duration or mutation. */
+bool marvel_original_audio_init_popup_pause_zero(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioEvent*);
+
+bool marvel_original_audio_init_endpoint_ready(MarvelOriginalAudioInitOwner*);
+bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*);
+bool marvel_original_audio_init_read_play_settings(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,float*,float*);
+bool marvel_original_audio_init_owns_prepared(MarvelOriginalAudioInitOwner*);
+bool marvel_original_audio_init_is_playing(MarvelOriginalAudioInitOwner*,int32_t,bool*);
+/* Actual source playback occurrence after a real native event start.
+ * Must be called by source Play/OnPlay owner, not a metadata preflight. */
+bool marvel_original_audio_init_begin_actual_onplay(MarvelOriginalAudioInitOwner*,size_t,int32_t);
+bool marvel_original_audio_init_finish_actual_onplay(MarvelOriginalAudioInitOwner*,size_t);
+bool marvel_original_audio_init_mark_actual_playback(MarvelOriginalAudioInitOwner*,size_t source_ordinal,int32_t native_handle);
+/* Original AudioManagerBase.Tick before the manager is initialized may
+ * visit the currently published source list. Stop callback must perform
+ * actual source allowfadeout, not clear the carrier. Main thread only. */
+bool marvel_original_audio_init_read_manager(void*,bool*,bool*);
+bool marvel_original_audio_init_write_game_active(void*,bool);
+bool marvel_original_audio_init_tick_instances(MarvelOriginalAudioInitOwner*,float,bool,void*,bool(*)(void*,const MarvelOriginalAudioSourceInstance*));
+bool marvel_original_audio_init_note_loop_play(MarvelOriginalAudioInitOwner*,size_t);
+/* Direct same-endpoint native state reader for the source playback
+ * callback. It uses physical voice/queue state, not source duration.
+ * Scope caller must own actual event/Message25/OnPlay occurrence. */
+bool marvel_original_audio_init_read_frontend_playback(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
+bool marvel_original_audio_init_mark_frontend_event(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioEvent*);
+/* Derived original GameContextManager.InitializeSoundProperties after
+ * base Tick and actual MultiDash Tick. Exact String.Contains ordinal
+ * VOBubble, same existing SFX instances, no invented physical playback. */
+typedef struct {
+    MarvelOriginalAudioInitOwner *audio;
+    void *ctx;
+    bool (*owns_actual_visit)(void*,const MarvelOriginalAudioInitOwner*,uint64_t);
+    uint64_t actual_visit;size_t inspected,writes;
+    bool initialized_sound_properties;
+} MarvelOriginalAudioContextSoundProperties;
+bool marvel_original_audio_context_sound_properties_tick(MarvelOriginalAudioContextSoundProperties*,uint64_t);
+bool marvel_original_audio_init_write_music_volume(MarvelOriginalAudioInitOwner*,float,bool initial);
+bool marvel_original_audio_init_global(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,float);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_audio_outer_tick.c BYTE 0 =====
+#include "marvel_original_audio_outer_tick.h"
+#include <math.h>
+#include <string.h>
+volatile unsigned marvel_audio_outer_diagnostic_phase;
+static bool fail(MarvelOriginalAudioOuterTick*t){if(t)t->failed=true;return false;}
+static bool live(MarvelOriginalAudioOuterTick*t)
+{return t&&t->prepared&&!t->failed&&t->frontend&&((t->manager&&marvel_original_audio_init_owns_prepared(t->manager)&&t->manager->frontend==t->frontend)||(!t->manager&&t->frontend->catalog&&t->frontend->catalog->accepted&&
+    marvel_original_frontend_audio_shared_endpoint(t->frontend,t->frontend->catalog->generation)&&
+    (!t->scoped_events||(t->scoped_events->catalog==t->frontend->catalog&&t->scoped_events->prepared&&!t->scoped_events->failed))));}
+bool marvel_original_audio_outer_prepare(MarvelOriginalAudioOuterTick*t,MarvelOriginalFrontendAudio*a,MarvelOriginalEncounterAudioRuntime*events,
+    const MarvelOriginalAudioOuterOps*ops)
+{
+    bool init=false,active=false;
+    if(!t||t->prepared||!a||!ops||!ops->owns_outer_visit||!ops->read_actual_manager||
+       !ops->write_original_game_active||!ops->set_original_root_bus_volume||!ops->owns_studio_update||
+       !ops->read_actual_manager(ops->ctx,&init,&active)||!init||!active)return false;
+    /* Actual AudioManagerBase ctor sets _gameActive=true. This fresh
+     * composition is only before first true source AudioManager.Tick. */
+    *t=(MarvelOriginalAudioOuterTick){.frontend=a,.scoped_events=events,.ops=ops,.prepared=true};
+    return live(t)||fail(t);
+}
+bool marvel_original_audio_outer_prepare_product(MarvelOriginalAudioOuterTick*t,MarvelOriginalAudioInitOwner*m,const MarvelOriginalAudioOuterOps*ops)
+{
+    bool initialized,active;
+    if(!t||t->prepared||!m||!ops||!ops->owns_outer_visit||!ops->attempt_original_root_bus||
+       !ops->stop_actual_unreplayed_loop||!ops->owns_studio_update||
+       !marvel_original_audio_init_read_manager(m,&initialized,&active)||!active)return false;
+    *t=(MarvelOriginalAudioOuterTick){.frontend=m->frontend,.manager=m,.ops=ops,.prepared=true};
+    return live(t)||fail(t);
+}
+bool marvel_original_audio_outer_reached_logo_release(void*u,uint64_t context,uint64_t clock)
+{
+    MarvelOriginalAudioOuterTick*t=u;
+    return live(t)&&t->updating&&t->studio_update_inflight&&t->outer&&context&&context==t->release_context&&clock==t->release_clock&&
+        t->ops->owns_studio_update(t->ops->ctx,t->outer);
+}
+bool marvel_original_audio_outer_reached_music_release(void*u,uint64_t context,uint64_t clock)
+{return marvel_original_audio_outer_reached_logo_release(u,context,clock);}
+bool marvel_original_audio_outer_tick(void*u,uint64_t outer,float dt,bool active,bool frame_changed)
+{
+    marvel_audio_outer_diagnostic_phase=1;
+    MarvelOriginalAudioOuterTick*t=u;bool initialized,old,new_active;
+    if(!live(t)||t->updating||!outer||outer<=t->outer||!isfinite(dt)||dt<0||dt>.05f||
+       !t->ops->owns_outer_visit(t->ops->ctx,outer,dt,active,frame_changed)||
+       !(t->manager?marvel_original_audio_init_read_manager(t->manager,&initialized,&old):t->ops->read_actual_manager(t->ops->ctx,&initialized,&old))||(!t->manager&&!initialized))return fail(t);
+    marvel_audio_outer_diagnostic_phase=2;
+    t->updating=true;t->outer=outer;
+    /* Actual base AudioManager.Tick sets _gameActive before all
+     * SoundEventInstance.Tick(dt,FrameChanged). The source volumes
+     * provider must observe that same actual backing, never a guess. */
+    if(t->manager){
+        if(!marvel_original_audio_init_write_game_active(t->manager,active)||
+           (marvel_audio_outer_diagnostic_phase=3,!marvel_original_audio_init_tick_instances(t->manager,dt,frame_changed,t->ops->ctx,t->ops->stop_actual_unreplayed_loop)))return fail(t);
+        marvel_audio_outer_diagnostic_phase=4;
+        bool ready=marvel_original_audio_init_endpoint_ready(t->manager);
+        marvel_audio_outer_diagnostic_phase=5;
+        if(ready&&!marvel_original_frontend_audio_tick(t->frontend,&t->last))return fail(t);
+        marvel_audio_outer_diagnostic_phase=6;
+        if(!t->ops->attempt_original_root_bus(t->ops->ctx,ready,old!=active,active?1.f:0.f))return fail(t);
+        /* Original StudioSystem.update is not reached before the source
+         * InternalInitialize sets _initialized. Native buffer servicing
+         * above keeps a real early Logo voice alive, but is not a source
+         * Studio update or a synthetic fadeout completion. */
+        marvel_audio_outer_diagnostic_phase=7;
+        if(!marvel_original_audio_init_read_manager(t->manager,&initialized,&new_active)||new_active!=active)return fail(t);
+        if(!initialized){marvel_audio_outer_diagnostic_phase=100;t->updating=false;return true;}
+        /* Real Audio.Init worker publishes its physical endpoint before
+         * source Initialized. It can complete between this outer Tick's
+         * earlier root-bus/voice servicing snapshot and the later source
+         * Initialized read. Re-read the real published endpoint ownership,
+         * not the stale earlier observation. Earlier root-bus attempt
+         * remains exactly once; no duplicated scalar tick or fake worker
+         * readiness. A truly absent endpoint still fails closed. */
+        if(!ready&&!marvel_original_audio_init_endpoint_ready(t->manager))return fail(t);
+    }else{
+    if(!t->ops->write_original_game_active(t->ops->ctx,active)||
+       !t->ops->read_actual_manager(t->ops->ctx,&initialized,&new_active)||!initialized||new_active!=active)return fail(t);
+    MarvelOriginalAudioVolumes v;
+    if(!t->frontend->ops->read_actual_source_volumes(t->frontend->ops->ctx,&v)||v.game_active!=active||
+       !marvel_original_frontend_audio_tick(t->frontend,&t->last)||
+       (t->scoped_events&&!marvel_original_encounter_audio_tick(t->scoped_events,dt,frame_changed)))return fail(t);
+    if(old!=active&&!t->ops->set_original_root_bus_volume(t->ops->ctx,active?1.f:0.f))return fail(t);
+    }
+    marvel_audio_outer_diagnostic_phase=8;
+    if(!t->ops->owns_studio_update(t->ops->ctx,outer)||t->studio_updates==UINT64_MAX)return fail(t);
+    t->studio_update_inflight=true;++t->studio_updates;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    marvel_audio_outer_diagnostic_phase=9;
+    bool pending=false;
+    if(!marvel_original_frontend_audio_pending_logo_context(t->frontend,&t->release_context,&pending))return fail(t);
+    if(pending){
+        TmnxAudioStats actual;tmnxAudioSnapshot(&actual);t->release_clock=actual.frames;
+        marvel_audio_outer_diagnostic_phase=10;
+        if(!marvel_original_frontend_audio_logo_release_update(t->frontend,t->release_context,t->release_clock))return fail(t);
+    }
+    marvel_audio_outer_diagnostic_phase=11;
+    if(!marvel_original_frontend_audio_pending_music_context(t->frontend,&t->release_context,&pending))return fail(t);
+    if(pending){
+        TmnxAudioStats actual;tmnxAudioSnapshot(&actual);t->release_clock=actual.frames;
+        marvel_audio_outer_diagnostic_phase=12;
+        if(!marvel_original_frontend_audio_music_release_update(t->frontend,t->release_context,t->release_clock))return fail(t);
+    }
+#endif
+    t->release_context=t->release_clock=0;t->studio_update_inflight=false;t->updating=false;marvel_audio_outer_diagnostic_phase=100;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_audio_scoped_music.c BYTE 0 =====
+#include "marvel_original_audio_scoped_music.h"
+#include <math.h>
+#include <string.h>
+static bool owner(void*ctx,uint64_t gen,int ch)
+{
+    MarvelOriginalScopedMusic*s=ctx;
+    return s&&s->catalog&&s->catalog->accepted&&s->catalog->generation==gen&&ch==s->channel&&
+        s->ops&&(s->shared_backend?(s->ops->owns_shared_native_audio&&s->ops->owns_shared_native_audio(s->ops->ctx,gen,ch)):
+        (s->ops->owns_exclusive_native_audio&&s->ops->owns_exclusive_native_audio(s->ops->ctx,gen)));
+}
+static bool exact_file(void*ctx,const MarvelOriginalPcmProof*p,FILE*f)
+{
+    MarvelOriginalScopedMusic*s=ctx;
+    return s&&p==&s->variant.pcm&&f&&owner(ctx,p->source_generation,s->channel);
+}
+static MarvelOriginalPcmFileLease* borrow_file(void*u,const MarvelOriginalPcmProof*p)
+{
+    MarvelOriginalScopedMusic*s=u;return s&&p==&s->variant.pcm&&owner(s,p->source_generation,s->channel)&&s->ops->borrow_actual_music_file?
+        s->ops->borrow_actual_music_file(s->ops->ctx,p):NULL;
+}
+static bool owns_file(void*u,const MarvelOriginalPcmFileLease*l,const MarvelOriginalPcmProof*p)
+{
+    MarvelOriginalScopedMusic*s=u;return s&&p==&s->variant.pcm&&owner(s,p->source_generation,s->channel)&&s->ops->owns_actual_music_file&&
+        s->ops->owns_actual_music_file(s->ops->ctx,l,p);
+}
+static bool volume(MarvelOriginalScopedMusic*s)
+{
+    MarvelOriginalAudioVolumes current;
+    return s&&owner(s,s->catalog->generation,s->channel)&&s->ops->read_actual_source_volumes&&
+        s->ops->read_actual_source_volumes(s->ops->ctx,&current)&&
+        marvel_original_audio_scalar_project(s->scalar,&s->event,&s->plan,&current,&s->projection)&&
+        s->projection.scalar_only;
+}
+static void stage(const MarvelOriginalScopedMusicOps*o,uint32_t v){if(o&&o->diagnostic_stage)*o->diagnostic_stage=v;}
+bool marvel_original_scoped_music_resolve_name(const MarvelOriginalAudioCatalog*c,MarvelCookedBytes name,int32_t*out)
+{
+    if(!c||!c->accepted||!out||!name.data||!name.size||name.size>=128||memchr(name.data,0,name.size))return false;
+    *out=-1;bool mus=name.size>=3&&!memcmp(name.data,"MUS",3);
+    for(size_t i=0;i<c->event_count;i++){
+        MarvelOriginalAudioEvent e;if(!marvel_original_audio_event_by_handle(c,(int32_t)i+1,&e))return false;
+        if(!(e.kind&1)||e.name.size<name.size+(mus?0u:1u)||memcmp(e.name.data+e.name.size-name.size,name.data,name.size))continue;
+        if(!mus&&e.name.data[e.name.size-name.size-1]!='/')continue;
+        if(*out>=0)return false;*out=e.handle;
+    }
+    return true;
+}
+bool marvel_original_scoped_music_same_request(const MarvelOriginalScopedMusic*s,MarvelCookedBytes name)
+{return s&&s->active&&name.data&&strlen(s->requested_name)==name.size&&!memcmp(s->requested_name,name.data,name.size);}
+static bool start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*scalar,
+    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool boundary,bool loop,bool resume,bool paused,int channel,bool title)
+{
+    stage(ops,1);if(paused&&!boundary)return false;
+    if(!s||!c||!c->accepted||!scalar||!scalar->accepted||scalar->catalog!=c||!ops||
+       (!!ops->owns_exclusive_native_audio==!!ops->owns_shared_native_audio)||channel<2||channel>=24||
+       (!!ops->borrow_actual_music_file!=!!ops->owns_actual_music_file)||
+       (!!ops->before_original_music_start!=!!ops->after_original_music_start)||
+       (ops->owns_shared_native_audio?!ops->owns_shared_native_audio(ops->ctx,c->generation,channel):(channel!=2||!ops->owns_exclusive_native_audio(ops->ctx,c->generation)))||
+       !ops->read_actual_source_volumes||(boundary&&!loop)||!name.data||!name.size||name.size>=sizeof s->requested_name||
+       (!boundary&&(!ops->observed_original_play_music||!ops->observed_original_play_music(ops->ctx,name,loop,resume))))return false;
+    stage(ops,2);int32_t handle;
+    if(!marvel_original_scoped_music_resolve_name(c,name,&handle)||handle<0)return false;stage(ops,3);
+    if(s->active){
+        if(!boundary&&resume&&!s->diagnostic_boundary&&s->catalog==c&&s->event.handle==handle&&marvel_original_scoped_music_same_request(s,name)&&s->ops==ops&&
+            owner(s,c->generation,s->channel)&&s->channel==channel)return true;
+        if(!marvel_original_scoped_music_close(s))return false;
+    }
+    MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;
+    if(!marvel_original_audio_event_by_handle(c,handle,&e)||!(e.kind&1)||
+       !marvel_original_audio_read_plan(c,&e,&p)||p.loop_kind!=2||p.selection||p.variants!=1||p.automation)return false;stage(ops,4);
+    memset(s,0,sizeof *s);s->channel=channel;s->catalog=c;s->scalar=scalar;s->ops=ops;s->event=e;s->plan=p;s->diagnostic_boundary=boundary;s->diagnostic_paused=paused;s->shared_backend=ops->owns_shared_native_audio!=NULL;
+    if(!marvel_original_audio_read_variant(c,&s->event,&s->plan,0,&s->variant))return false;stage(ops,5);
+    if(s->variant.pitch!=0||s->variant.volume_db!=0)return false;
+    if(title){
+      static const uint8_t guid[16]={0x6c,0x30,0xc4,0xc8,0x33,0xff,0xb2,0x44,0xb6,0x85,0x9e,0x2b,0x1e,0xd9,0x91,0xff};
+      if(boundary||paused||!loop||!resume||channel!=2||!s->shared_backend||!ops->borrow_actual_music_file||
+         !ops->before_original_music_start||!ops->after_original_music_start||
+         !marvel_cooked_string_equals(name,"MUS/Menus/MainMenu")||!marvel_cooked_string_equals(e.name,"MUS/Menus/MainMenu")||
+         memcmp(e.guid,guid,16)||p.source_flags!=0x1641u||p.loop_first!=67765u||p.timeline_end!=2236235u||
+         s->variant.first||s->variant.end!=2236235u)return false;
+    }
+    stage(ops,6);
+    if(!volume(s))return false;stage(ops,7);
+    uint32_t first=s->variant.first,event_end=s->variant.first+s->plan.timeline_end;
+    if(boundary){
+        if(event_end-s->plan.loop_first<=MARVEL_PCM_BLOCK_FRAMES||event_end-first<MARVEL_PCM_BLOCK_FRAMES)return false;
+        first=event_end-MARVEL_PCM_BLOCK_FRAMES;
+    }
+    stage(ops,8);if(!s->shared_backend&&ndspInit()!=0)return false;
+    s->pcm_ops=(MarvelOriginalPcmOps){.ctx=s,.verify_actual_file=exact_file,.owns_channel=owner,.diagnostic_stage=ops->pcm_diagnostic_stage,
+        .borrow_file_lease=ops->borrow_actual_music_file?borrow_file:NULL,.owns_file_lease=ops->owns_actual_music_file?owns_file:NULL};stage(ops,9);
+    tmnxAudioSnapshot(&s->before);
+    if(!boundary&&ops->before_original_music_start&&!ops->before_original_music_start(ops->ctx,&s->event,name)){
+        if(!s->shared_backend)ndspExit();return false;
+    }
+    if(!(title?marvel_original_pcm_open_title_loop(&s->stream,&s->variant.pcm,&s->pcm_ops,channel,s->projection.scalar_gain,s->projection.scalar_gain):(paused?marvel_original_pcm_open_timeline_paused:marvel_original_pcm_open_timeline)(
+       &s->stream,&s->variant.pcm,&s->pcm_ops,channel,first,s->variant.end,event_end,true,
+       s->plan.loop_first,48000.f,s->projection.scalar_gain,s->projection.scalar_gain))){
+        if(!s->shared_backend)ndspExit();return false;}
+    memcpy(s->requested_name,name.data,name.size);s->requested_name[name.size]=0;s->requested_loop=loop;
+    s->active=true;
+    if(!boundary&&ops->after_original_music_start&&!ops->after_original_music_start(ops->ctx,&s->event,name,s->plan.timeline_end)){
+        (void)marvel_original_scoped_music_close(s);return false;
+    }
+    stage(ops,10);return true;
+}
+bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool loop,bool resume)
+{return start(s,c,m,ops,name,false,loop,resume,false,2,false);}
+bool marvel_original_scoped_music_start_title(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool loop,bool resume,int channel)
+{return start(s,c,m,ops,name,false,loop,resume,false,channel,true);}
+bool marvel_original_scoped_music_start_channel(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool loop,bool resume,int channel)
+{return start(s,c,m,ops,name,false,loop,resume,false,channel,false);}
+bool marvel_original_scoped_music_boundary(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name)
+{return start(s,c,m,ops,name,true,true,false,false,2,false);}
+bool marvel_original_scoped_music_boundary_paused(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name)
+{return start(s,c,m,ops,name,true,true,false,true,2,false);}
+bool marvel_original_scoped_music_resume_diagnostic(MarvelOriginalScopedMusic*s)
+{
+    if(!s||!s->active||!s->diagnostic_boundary||!s->diagnostic_paused||!owner(s,s->catalog->generation,s->channel)||
+       s->stream.completed_source_frames||s->stream.completed_wraps)return false;
+    ndspChnSetPaused(s->channel,false);s->diagnostic_paused=false;return true;
+}
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_scoped_music_release_request(MarvelOriginalScopedMusic*s)
+{
+    if(!s||!s->active||s->diagnostic_boundary||s->diagnostic_paused||s->source_release_pending||s->source_release_scheduled||
+       !owner(s,s->catalog->generation,s->channel)||s->plan.source_flags!=0x1641u||s->plan.loop_kind!=2||s->plan.automation||
+       s->plan.selection||s->plan.variants!=1||s->variant.pitch||s->variant.volume_db||!s->stream.loop)return false;
+    uint64_t played;bool playing;
+    if(!tmnxAudioReadUnitPCMProgress(s->channel,&played,&playing)||!playing||played<1024u)return false;
+    s->source_release_pending=true;return true;
+}
+bool marvel_original_scoped_music_release_update(MarvelOriginalScopedMusic*s,uint64_t clock)
+{
+    if(!s||!s->source_release_pending||s->source_release_scheduled||!s->active||!owner(s,s->catalog->generation,s->channel)||
+       !tmnxAudioScheduleSourcePCMRelease(s->channel,clock,UINT64_MAX,&s->release))return false;
+    s->source_release_pending=false;s->source_release_scheduled=true;return true;
+}
+#endif
+bool marvel_original_scoped_music_update_volume(MarvelOriginalScopedMusic*s)
+{
+    if(!s||!s->active||s->diagnostic_paused||!s->shared_backend||!volume(s))return false;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    if(s->source_release_pending||s->source_release_scheduled)return false;
+#endif
+    float mix[12]={s->projection.scalar_gain,s->projection.scalar_gain};ndspChnSetMix(s->channel,mix);
+    return true;
+}
+bool marvel_original_scoped_music_tick(MarvelOriginalScopedMusic*s)
+{
+    if(!s||!s->active||s->diagnostic_paused||!volume(s))return false;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    if(s->source_release_scheduled){
+        if(!tmnxAudioReadSourcePCMRelease(s->channel,&s->release))return false;
+    }else
+#endif
+    if(!marvel_original_pcm_update(&s->stream))return false;
+    float mix[12]={s->projection.scalar_gain,s->projection.scalar_gain};ndspChnSetMix(s->channel,mix);
+    return true;
+}
+bool marvel_original_scoped_music_query(MarvelOriginalScopedMusic*s,MarvelOriginalScopedMusicRecord*out)
+{
+    if(!s||!s->active||!out||!owner(s,s->catalog->generation,s->channel))return false;
+    bool playing=false;uint64_t frames,wraps;uint32_t cursor;TmnxAudioStats actual;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    if(s->source_release_scheduled){
+        if(!tmnxAudioReadSourcePCMRelease(s->channel,&s->release))return false;
+        playing=s->release.playing;
+    }else
+#endif
+    if(!marvel_original_pcm_is_playing(&s->stream,&playing))return false;
+    if(
+       !marvel_original_pcm_progress(&s->stream,&frames,&wraps,&cursor))return false;
+    tmnxAudioSnapshot(&actual);
+    if(actual.frames<s->before.frames||actual.audible_frames<s->before.audible_frames||actual.callbacks<s->before.callbacks)return false;
+    *out=(MarvelOriginalScopedMusicRecord){.physical_frames=s->variant.pcm.frames,.source_loop_first=s->plan.loop_first,
+        .source_loop_end=s->stream.end,.completed_tail_frames=s->stream.completed_tail_frames,.completed_source_cursor=cursor,.completed_source_frames=frames,
+        .completed_wraps=wraps,.audible_frames=actual.audible_frames-s->before.audible_frames,
+        .output_frames=actual.frames-s->before.frames,.callbacks=actual.callbacks-s->before.callbacks,
+        .physical_opens=actual.physical_opens,.static_db=s->projection.static_db,.vca_db=s->projection.vca_db,
+        .actual_gain=s->projection.scalar_gain,.actual_source_occurrence=!s->diagnostic_boundary,
+        .actual_native_playing=playing,.diagnostic_boundary=s->diagnostic_boundary,.scalar_only=true,.shared_backend=s->shared_backend,.requested_loop=s->requested_loop};
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    if(s->source_release_scheduled){
+        out->source_release_scheduled=true;out->source_release_completed=s->release.released;
+        out->actual_release_output_frames=s->release.rendered_source_frames;
+    }
+#endif
+    memcpy(out->event_guid,s->event.guid,16);return true;
+}
+bool marvel_original_scoped_music_close(MarvelOriginalScopedMusic*s)
+{
+    if(!s)return false;
+    if(!s->active)return !marvel_original_pcm_source_live(&s->stream);
+    if(!owner(s,s->catalog->generation,s->channel))return false;
+    marvel_original_pcm_close(&s->stream);if(marvel_original_pcm_source_live(&s->stream))return false;
+    if(!s->shared_backend)ndspExit();s->active=false;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_audio_scoped_music.h BYTE 0 =====
+#ifndef MARVEL_ORIGINAL_AUDIO_SCOPED_MUSIC_H
+#define MARVEL_ORIGINAL_AUDIO_SCOPED_MUSIC_H
+#include "marvel_original_audio_scalar_mix.h"
+#include "ndsp_xbox.h"
+/* Native source event PCM/scalar evidence, NOT production FMOD engine
+ * parity. Explicitly separate from MarvelOriginalAudioManager route gate.
+ * Actual frontend context must have reached original PlayMusic, or a
+ * separately declared source-loop boundary diagnostic must be selected. */
+typedef struct {
+    void*ctx;
+    bool (*owns_exclusive_native_audio)(void*,uint64_t);
+    bool (*observed_original_play_music)(void*,MarvelCookedBytes,bool loop,bool resume);
+    bool (*read_actual_source_volumes)(void*,MarvelOriginalAudioVolumes*);
+    /* Actual shared initialized source native backend + channel2 lease.
+     * Mutually exclusive with isolated owns_exclusive_native_audio. Shared
+     * close never tears down live source SFX or the physical endpoint. */
+    bool (*owns_shared_native_audio)(void*,uint64_t,int channel);
+    volatile uint32_t *diagnostic_stage,*pcm_diagnostic_stage;
+    MarvelOriginalPcmFileLease* (*borrow_actual_music_file)(void*,const MarvelOriginalPcmProof*);
+    bool (*owns_actual_music_file)(void*,const MarvelOriginalPcmFileLease*,const MarvelOriginalPcmProof*);
+    /* Actual source ResetMusicMarker + Message25 before EventInstance.start,
+     * and source OnPlay/CurrentMusicName/UpdateMusicVolume afterwards. */
+    bool (*before_original_music_start)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes);
+    bool (*after_original_music_start)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes,uint32_t);
+} MarvelOriginalScopedMusicOps;
+typedef struct {
+    const MarvelOriginalAudioCatalog *catalog;
+    const MarvelOriginalAudioScalarMix *scalar;
+    const MarvelOriginalScopedMusicOps *ops;
+    MarvelOriginalAudioEvent event;
+    MarvelOriginalAudioPlan plan;
+    MarvelOriginalAudioVariant variant;
+    MarvelOriginalPcmOps pcm_ops;
+    MarvelOriginalPcmStream stream;
+    MarvelOriginalAudioScalarProjection projection;
+    TmnxAudioStats before;
+    char requested_name[128];
+    bool requested_loop; /* original _currentSongLoop, authored intrinsic timeline remains distinct */
+    int channel;
+    bool active,diagnostic_boundary,shared_backend,diagnostic_paused;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    bool source_release_pending,source_release_scheduled;
+    TmnxSourcePCMRelease release;
+#endif
+} MarvelOriginalScopedMusic;
+typedef struct {
+    uint8_t event_guid[16];
+    uint32_t physical_frames,source_loop_first,source_loop_end;
+    uint32_t completed_source_cursor;
+    uint64_t completed_source_frames,completed_wraps,completed_tail_frames,audible_frames,output_frames;
+    uint32_t callbacks,physical_opens;
+    float static_db,vca_db,actual_gain;
+    bool actual_source_occurrence,actual_native_playing,diagnostic_boundary,scalar_only,shared_backend,requested_loop;
+    bool source_release_scheduled,source_release_completed;
+    uint64_t actual_release_output_frames;
+    /* Audible/output counters aggregate shared mixer when shared_backend;
+     * exact music cursor/frames/wraps remain per-channel native receipts. */
+} MarvelOriginalScopedMusicRecord;
+/* Original AudioManager.PlayMusic matches event name EndsWith(source
+ * ID prefixed with slash unless it starts MUS); exact unique retained
+ * source match only. Opaque native handle not source list index. */
+bool marvel_original_scoped_music_resolve_name(const MarvelOriginalAudioCatalog*,MarvelCookedBytes,int32_t*);
+bool marvel_original_scoped_music_same_request(const MarvelOriginalScopedMusic*,MarvelCookedBytes);
+/* Exact actual source menu event occurrence; resume on same playing source
+ * event retains actual native stream, not restart or dummy music timer.
+ * This scoped diagnostic may render alongside title art but must not
+ * qualify the production original mixer/room or accept the source EULA. */
+bool marvel_original_scoped_music_start_title(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes,bool,bool,int);
+bool marvel_original_scoped_music_start_channel(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+    const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes,bool loop,bool resume,int actual_channel);
+bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+    const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,
+    MarvelCookedBytes exact_music,bool loop,bool resume);
+/* Separate explicitly authorized loop-boundary diagnostic; starts just
+ * before actual authored endpoint, proving real native wrap into marker.
+ * Never report it as normal original frontend event start. */
+bool marvel_original_scoped_music_boundary(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+    const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes exact_music);
+/* Guest diagnostic only: stage actual authored loop before expensive
+ * blocking source file integrity checks, then publish native voice. */
+bool marvel_original_scoped_music_boundary_paused(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+    const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes exact_music);
+bool marvel_original_scoped_music_resume_diagnostic(MarvelOriginalScopedMusic*);
+/* Exact reached original UpdateMusicVolume only, no fabricated mixer Tick. */
+bool marvel_original_scoped_music_update_volume(MarvelOriginalScopedMusic*);
+bool marvel_original_scoped_music_tick(MarvelOriginalScopedMusic*);
+bool marvel_original_scoped_music_query(MarvelOriginalScopedMusic*,MarvelOriginalScopedMusicRecord*);
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+/* Guarded finite source scalar release of an actual original looping
+ * WAIS event when original StopMusic has cleared its logical song. */
+bool marvel_original_scoped_music_release_request(MarvelOriginalScopedMusic*);
+bool marvel_original_scoped_music_release_update(MarvelOriginalScopedMusic*,uint64_t actual_source_update_clock);
+#endif
+bool marvel_original_scoped_music_close(MarvelOriginalScopedMusic*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_audio_scoped_sfx.c BYTE 0 =====
+#include "marvel_original_audio_scoped_sfx.h"
+#include <math.h>
+#include <string.h>
+static bool owns(void*u,uint64_t gen,int ch)
+{MarvelOriginalScopedSfx*s=u;return s&&s->claimed&&s->catalog&&s->catalog->accepted&&gen==s->catalog->generation&&ch==s->channel&&s->ops&&s->ops->owns_voice(s->ops->ctx,gen,ch);}
+static bool file(void*u,const MarvelOriginalPcmProof*p,FILE*f)
+{MarvelOriginalScopedSfx*s=u;return s&&p==&s->variant.pcm&&f&&owns(s,p->source_generation,s->channel);}
+static bool transform(void*u,const MarvelOriginalPcmProof*p,uint32_t first,uint8_t*pcm,uint32_t frames,unsigned channels)
+{
+    MarvelOriginalScopedSfx*s=u;
+    return s&&p==&s->variant.pcm&&owns(s,p->source_generation,s->channel)&&s->curve.accepted&&
+      marvel_original_voice_curve_transform(s->curves,&s->event,&s->plan,&s->variant,first,pcm,frames,channels);
+}
+static bool gain(MarvelOriginalScopedSfx*s,float*out)
+{
+    MarvelOriginalAudioVolumes v;MarvelOriginalAudioScalarProjection p;
+    if(!s->ops->read_actual_source_volumes(s->ops->ctx,&v)||!marvel_original_audio_scalar_project(s->scalar,&s->event,&s->plan,&v,&p)||!p.scalar_only)return false;
+    *out=p.scalar_gain*powf(10.f,s->variant.volume_db/20.f);return isfinite(*out)&&*out>=0&&*out<=8;
+}
+/* Original two actual Logo source events only. Keep genuine source Play
+ * observation, exact event identity/variant, gain, callbacks and claimed
+ * voice in the existing order. Finite full native PCM merely removes the
+ * outer renderer scheduling deadline from these two known source cues. */
+static unsigned full_logo_kind(MarvelCookedBytes n){
+    static const char tribute[]="LogoScreen/TributeLogoSFX",dotemu[]="LogoScreen/DotemuLogoSFX";
+    if(n.data&&n.size==sizeof tribute-1&&!memcmp(n.data,tribute,n.size))return 1;
+    if(n.data&&n.size==sizeof dotemu-1&&!memcmp(n.data,dotemu,n.size))return 2;
+    return 0;
+}
+static bool full_logo_plan(const MarvelOriginalScopedSfx*s,unsigned k){
+    if(!s||!k||s->event.bank||s->event.kind||s->player!=-1||s->plan.source_flags!=0x1c41u||
+       s->plan.variants!=1||s->plan.selection||s->plan.loop_kind||s->plan.automation||s->curve.accepted||s->variant.pitch!=0.f||
+       s->variant.pcm.sample_rate!=48000u||s->variant.pcm.channels!=2||s->variant.first||s->variant.end!=s->variant.pcm.frames||!s->variant.pcm.key)return false;
+    return k==1?(s->variant.end==158391u&&!strcmp(s->variant.pcm.key,"audio/Original/FSB/Master/00005.wav")):
+           k==2&&(s->variant.end==248000u&&!strcmp(s->variant.pcm.key,"audio/Original/FSB/Master/00001.wav"));
+}
+bool marvel_original_scoped_sfx_start(MarvelOriginalScopedSfx*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,const MarvelOriginalVoiceCurves*curves,
+    const MarvelOriginalScopedSfxOps*ops,MarvelCookedBytes name,int32_t player)
+{
+    if(!s||s->active||s->claimed||!c||!c->accepted||!m||!m->accepted||m->catalog!=c||!ops||!ops->observed_actual_play_sound||!ops->before_source_start||!ops->after_source_start||
+       !ops->read_actual_source_volumes||!ops->claim_voice||!ops->owns_voice||!ops->release_voice)return false;
+    int32_t handle;MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;
+    if(!marvel_original_audio_find_event(c,name,false,&handle)||handle<0||!marvel_original_audio_event_by_handle(c,handle,&e)||e.chance!=1||e.cooldown||
+       !marvel_original_audio_read_plan(c,&e,&p)||p.variants!=1||p.selection||p.loop_kind||p.automation>1||!ops->observed_actual_play_sound(ops->ctx,&e,player))return false;
+    memset(s,0,sizeof *s);s->catalog=c;s->scalar=m;s->curves=curves;s->ops=ops;s->event=e;s->plan=p;s->player=player;
+    if(!marvel_original_audio_read_variant(c,&e,&p,0,&s->variant)||(p.automation==1&&(!curves||!curves->accepted||curves->catalog!=c||
+       !marvel_original_voice_curve_bind(curves,&e,&p,&s->variant,&s->curve))))return false;
+    unsigned logo=full_logo_kind(s->event.name);
+    if(logo&&!full_logo_plan(s,logo))return false;
+    float g;if(!gain(s,&g)||!ops->before_source_start(ops->ctx,&e,player)||!ops->claim_voice(ops->ctx,c->generation,&s->channel))return false;
+    s->claimed=true;s->pcm_ops=(MarvelOriginalPcmOps){.ctx=s,.verify_actual_file=file,.owns_channel=owns,.transform_pcm=s->curve.accepted?transform:NULL};
+    if(!owns(s,c->generation,s->channel)||!(logo?
+       marvel_original_pcm_open_logo_finite(&s->stream,&s->variant.pcm,&s->pcm_ops,s->channel,g,g):
+       marvel_original_pcm_open(&s->stream,&s->variant.pcm,&s->pcm_ops,s->channel,s->variant.first,s->variant.end,false,0,
+       s->variant.pcm.sample_rate*powf(2.f,s->variant.pitch/12.f),g,g))){(void)marvel_original_scoped_sfx_close(s);return false;}
+    s->active=true;uint32_t duration=p.timeline_end?p.timeline_end:s->variant.end-s->variant.first;
+    if(!ops->after_source_start(ops->ctx,&e,player,duration)){s->failed=true;(void)marvel_original_scoped_sfx_close(s);return false;}return true;
+}
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_scoped_sfx_logo_release_request(MarvelOriginalScopedSfx*s,int32_t index)
+{
+    if(!s||!s->active||s->failed||!owns(s,s->catalog->generation,s->channel)||s->logo_release_pending||s->logo_release_scheduled||
+       s->event.bank!=0||s->event.kind||s->player!=-1||s->plan.source_flags!=0x1c41u||s->plan.variants!=1||
+       s->plan.selection||s->plan.loop_kind||s->plan.automation||s->curve.accepted||
+       s->variant.pitch!=0.f||s->variant.pcm.sample_rate!=48000u||s->variant.first!=0||
+       s->variant.end!=s->variant.pcm.frames)return false;
+    const char*name=index==2?"LogoScreen/DotemuLogoSFX":index==5?"LogoScreen/TributeLogoSFX":NULL;
+    if(!name||strlen(name)!=s->event.name.size||memcmp(s->event.name.data,name,s->event.name.size))return false;
+    uint64_t played;bool playing;
+    /* Only the independently proved original steady scalar group unity
+     * case, after any startup ramp. Early source skip stays guarded. */
+    if(!tmnxAudioReadUnitPCMProgress(s->channel,&played,&playing)||!playing||played<1024u)return false;
+    s->logo_release_pending=true;return true;
+}
+bool marvel_original_scoped_sfx_logo_release_update(MarvelOriginalScopedSfx*s,uint64_t clock)
+{
+    if(!s||!s->active||s->failed||!s->logo_release_pending||s->logo_release_scheduled||
+       !owns(s,s->catalog->generation,s->channel))return false;
+    uint64_t frames;bool playing;
+    if(!tmnxAudioReadUnitPCMProgress(s->channel,&frames,&playing))return false;
+    if(!playing){
+        if(frames!=s->variant.end-s->variant.first)return false;
+        s->logo_release_pending=false;return true; /* true native natural completion before source update */
+    }
+    if(!tmnxAudioScheduleSourcePCMRelease(s->channel,clock,s->variant.end-s->variant.first,&s->release))return false;
+    s->logo_release_pending=false;s->logo_release_scheduled=true;return true;
+}
+#endif
+volatile unsigned marvel_audio_sfx_diagnostic_phase,marvel_audio_sfx_diagnostic_handle,marvel_audio_sfx_diagnostic_release;
+bool marvel_original_scoped_sfx_tick(MarvelOriginalScopedSfx*s,MarvelOriginalScopedSfxRecord*out)
+{
+    marvel_audio_sfx_diagnostic_phase=1;marvel_audio_sfx_diagnostic_handle=s?(unsigned)s->event.handle:0;marvel_audio_sfx_diagnostic_release=0;
+    if(!s||!s->active||s->failed||!out)return false;
+    float g;bool playing;uint64_t frames,wraps;uint32_t cursor;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    marvel_audio_sfx_diagnostic_release=(unsigned)s->logo_release_pending|((unsigned)s->logo_release_scheduled<<1);
+    if(s->logo_release_scheduled){
+        marvel_audio_sfx_diagnostic_phase=20;
+        /* Native release output is authoritative; canceled unread
+         * buffers must never be reported as completed source reads. */
+        if(!owns(s,s->catalog->generation,s->channel)||!gain(s,&g)||
+           !tmnxAudioReadSourcePCMRelease(s->channel,&s->release))return s->failed=true,false;
+        frames=s->release.rendered_source_frames;playing=s->release.playing;
+        if(frames>s->variant.end-s->variant.first)return s->failed=true,false;
+        float mix[12]={g,g};ndspChnSetMix(s->channel,mix);
+        if(!playing&&!s->release.released&&frames!=s->variant.end-s->variant.first)return s->failed=true,false;
+        *out=(MarvelOriginalScopedSfxRecord){.opaque_event=s->event.handle,.physical_first=s->variant.first,.physical_end=s->variant.end,
+            .actual_cursor=s->variant.first+(uint32_t)frames,.source_duration_frames=s->plan.timeline_end?s->plan.timeline_end:s->variant.end-s->variant.first,
+            .completed_source_frames=frames,.playing=playing,.scalar_only=true,.source_release_scheduled=true,
+            .source_release_completed=s->release.released};
+        memcpy(out->event_guid,s->event.guid,16);marvel_audio_sfx_diagnostic_phase=100;return true;
+    }
+#endif
+    marvel_audio_sfx_diagnostic_phase=2;
+    if(!owns(s,s->catalog->generation,s->channel)||!gain(s,&g)||(marvel_audio_sfx_diagnostic_phase=3,!marvel_original_pcm_update(&s->stream))||(marvel_audio_sfx_diagnostic_phase=4,!marvel_original_pcm_is_playing(&s->stream,&playing))||
+       (marvel_audio_sfx_diagnostic_phase=5,!marvel_original_pcm_progress(&s->stream,&frames,&wraps,&cursor))||wraps)return s->failed=true,false;
+    float mix[12]={g,g};ndspChnSetMix(s->channel,mix);
+    if(!playing&&frames!=s->variant.end-s->variant.first){
+        marvel_audio_sfx_diagnostic_phase=6;
+        /* Last real callback may consume the final queued finite source
+         * block between the previous producer-DONE scan and IsPlaying.
+         * Reconcile only genuine already-exhausted production, re-read
+         * actual native DONE and cursor; an underrun or incomplete
+         * original waveform stays a failure, never fabricated EOF. */
+        if(!s->stream.exhausted||!marvel_original_pcm_update(&s->stream)||
+           !marvel_original_pcm_is_playing(&s->stream,&playing)||playing||
+           !marvel_original_pcm_progress(&s->stream,&frames,&wraps,&cursor)||wraps||
+           frames!=s->variant.end-s->variant.first||cursor!=s->variant.end)return s->failed=true,false;
+    }
+    *out=(MarvelOriginalScopedSfxRecord){.opaque_event=s->event.handle,.physical_first=s->variant.first,.physical_end=s->variant.end,.actual_cursor=cursor,
+       .source_duration_frames=s->plan.timeline_end?s->plan.timeline_end:s->variant.end-s->variant.first,.completed_source_frames=frames,.playing=playing,
+       .curve_applied=s->curve.accepted,.scalar_only=true};memcpy(out->event_guid,s->event.guid,16);marvel_audio_sfx_diagnostic_phase=100;return true;
+}
+bool marvel_original_scoped_sfx_close(MarvelOriginalScopedSfx*s)
+{
+    if(!s)return false;
+    if(s->claimed){if(!owns(s,s->catalog->generation,s->channel))return false;marvel_original_pcm_close(&s->stream);if(marvel_original_pcm_source_live(&s->stream))return false;s->ops->release_voice(s->ops->ctx,s->catalog->generation,s->channel);}
+    memset(s,0,sizeof *s);return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_boot_composition.c BYTE 0 =====
+#include "marvel_original_boot_composition.h"
+#include "render.h"
+#include "scene.h"
+#include "marvel_product_postboot_registry.h"
+#include <math.h>
+static bool fail(MarvelOriginalBootComposition*o){if(o)o->failed=true;return false;}
+static bool live(MarvelOriginalBootComposition*o)
+{return o&&o->prepared&&!o->failed&&o->boot&&o->renderer&&o->renderer->boot==o->boot&&
+    o->effects&&o->ops.owns_actual_manager(o->ops.ctx,o->boot,o->renderer);}
+bool marvel_original_boot_composition_prepare(MarvelOriginalBootComposition*o,MarvelStage01NativeBootRuntime*b,MarvelProductBootRenderer*r,
+    MarvelOriginalEffectOwner*effects,MarvelOriginalBootCompositionOps ops)
+{
+    if(!o||o->prepared||!b||!r||!effects||!ops.owns_actual_manager||!ops.owns_actual_display_toggle||!ops.owns_actual_filter_apply||
+       !ops.owns_actual_outer_render||!ops.read_actual_noneditor_no_custom_render||!ops.restore_actual_renderer_offset||
+       !ops.draw_original_continue||!ops.draw_original_multidash||!ops.draw_original_ui||!ops.draw_original_debug_tail)return false;
+    *o=(MarvelOriginalBootComposition){.boot=b,.renderer=r,.effects=effects,.ops=ops,.prepared=true};
+    /* Original ContextManager constructor DisplayShaderEnabled=true,
+     * CLR null PostShader/DisplayShader/Data independent of mode setting. */
+    SDL_AtomicSet(&o->display_enabled,1);return live(o)||fail(o);
+}
+bool marvel_original_boot_display_toggle(void*u,uint64_t id,bool enabled)
+{
+    MarvelOriginalBootComposition*o=u;
+    if(!live(o)||!id||!o->ops.owns_actual_display_toggle(o->ops.ctx,id,enabled))return false;
+    /* Actual original LogoScreen/VideoContext Init(false), Uninit(true).
+     * Source owner callback must prove that exact current lifecycle. */
+    SDL_AtomicSet(&o->display_enabled,enabled);return true;
+}
+bool marvel_original_boot_display_filter(MarvelOriginalBootComposition*o,unsigned mode)
+{
+    if(!live(o)||!o->ops.owns_actual_filter_apply(o->ops.ctx,mode))return false;
+    if(mode==1||mode==2){
+        const MarvelOriginalEffectEntry*x=o->effects->entries+8;
+        if(!marvel_original_effect_owns(o->effects,"Shaders\\CRTFilterEffect",x->identity))return false;
+        o->crt=x->identity; /* mode1 Warp false, mode2 Warp true */
+    }else{o->crt=0;}
+    o->display_filter=mode;o->filter_applied=true;return true;
+}
+bool marvel_original_boot_read_render_plan(void*u,uint64_t*id,bool*current,bool*post,bool*display,bool*custom_out)
+{
+    MarvelOriginalBootComposition*o=u;bool noneditor=false,custom=true;
+    if(!id||!current||!post||!display||!custom_out||!live(o)||o->planned||!o->renderer->outer_live||
+       !o->ops.owns_actual_outer_render(o->ops.ctx,o->renderer,o->renderer->outer_visit)||
+       !o->ops.read_actual_noneditor_no_custom_render(o->ops.ctx,o->boot,&noneditor,&custom)||!noneditor)return fail(o);
+    MarvelStage01NativeBootFadeSnapshot f;
+    if(!marvel_stage01_native_boot_runtime_read_fade(o->boot,&f)||f.state>FADER_FADING_IN)return fail(o);
+    if(o->boot->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        if(custom||!marvel_product_boot_renderer_read_postboot(o->renderer,&x))return fail(o);
+        *id=x.source.context;*post=false;*display=o->crt&&SDL_AtomicGet(&o->display_enabled);
+        *custom_out=false;o->custom=false;
+        /* Original #20067 compares _loadingThread to null even after
+         * thread stopped but before the actual DoneLoading clears it. */
+        *current=!x.source.worker&&x.source.actual_source_object&&f.state!=FADER_FADED_OUT;
+        if(*current&&!x.loaded)return fail(o);
+        o->loading_state=x.source.loading_state;o->context=*id;o->current=*current;
+        o->outer=o->renderer->outer_visit;o->planned=true;o->composed=false;++o->plans;return true;
+    }
+    o->loading_state=o->boot->manager.loading_state;
+    const MarvelStage01NativeBootContextInfo*c=o->boot->registry.current;
+    *id=c?c->id:0;
+    /* Original Render has no PostShader setter callers in Game.exe or
+     * ParisEngine.dll; ordinary initial source branch CLR null. Current
+     * context render iff no source loading thread, current != null and
+     * source FadeState != FadedOut. Native fade enum maps explicitly. */
+    *post=false;*display=!custom&&o->crt&&SDL_AtomicGet(&o->display_enabled);*custom_out=custom;o->custom=custom;
+    *current=!o->boot->manager.worker&&c&&f.state!=FADER_FADED_OUT;
+    if(*current&&(!c->loaded||c->retired||!c->registered||c->id!=o->boot->manager.current||
+       !marvel_stage01_native_boot_registry_owns_loaded(&o->boot->registry,c->kind,c->id,c->ticket)))return fail(o);
+    o->context=*id;o->current=*current;o->outer=o->renderer->outer_visit;o->planned=true;o->composed=false;o->plans++;return true;
+}
+bool marvel_original_boot_compose_post_shader(void*u,C3D_RenderTarget*post,C3D_RenderTarget*display,uint64_t id)
+{(void)u;(void)post;(void)display;(void)id;return false; /* ordinary exact source null PostShader */}
+static bool frame(MarvelOriginalBootComposition*o,C3D_RenderTarget*t,uint64_t id,bool open)
+{
+    bool a;const C3D_RenderTarget*current,*completed;
+    return live(o)&&o->planned&&o->context==id&&o->renderer->outer_live&&o->renderer->outer_visit==o->outer&&
+       t&&t==(o->custom?o->renderer->custom_output:o->renderer->display)&&
+       t->logicalW==(int)(o->custom?o->renderer->viewport_width:480)&&
+       t->logicalH==(int)(o->custom?o->renderer->viewport_height:270)&&
+       tmnxRenderOriginalFrameState(&a,&current,&completed)&&a==open&&(open?current==t:completed==t)&&
+       o->ops.owns_actual_outer_render(o->ops.ctx,o->renderer,o->outer);
+}
+bool marvel_original_boot_owns_identity_copy(void*u,uint64_t id)
+{
+    MarvelOriginalBootComposition*o=u;
+    return o&&!o->custom&&o->composed&&frame(o,o->renderer->display,id,false)&&(!o->crt||!SDL_AtomicGet(&o->display_enabled));
+}
+bool marvel_original_boot_finish_composition(void*u,C3D_RenderTarget*t,uint64_t id,bool post)
+{
+    MarvelOriginalBootComposition*o=u;
+    if(!frame(o,t,id,true)||post||o->composed||!o->ops.restore_actual_renderer_offset(o->ops.ctx,o->boot))return fail(o);
+    /* RenderOverDrapes original Context inherited literal ret for all
+     * actual Logo/Video/Main native contexts. Source Continue branch
+     * only loadingState2, before RenderBehindFade/ColorFadeFX/UI. */
+    if(o->boot->handed_off&&o->current&&
+       (!o->ops.draw_original_over_drapes||!o->ops.draw_original_over_drapes(o->ops.ctx,id)))return fail(o);
+    if(o->loading_state==2&&!o->ops.draw_original_continue(o->ops.ctx,id))return fail(o);
+    if(!o->ops.draw_original_multidash(o->ops.ctx,id))return fail(o);
+    MarvelStage01NativeBootFadeSnapshot f;
+    if(!marvel_stage01_native_boot_runtime_read_fade(o->boot,&f)||f.state>FADER_FADING_IN||!isfinite(f.intensity)||f.intensity<0||f.intensity>1)return fail(o);
+    if(f.state!=FADER_FADED_IN&&f.rgba[3]){
+        unsigned a=(unsigned)(f.intensity*((float)f.rgba[3]/255.f)*255.f);
+        uint32_t color=C2D_Color32((uint8_t)(f.rgba[0]*a/255),(uint8_t)(f.rgba[1]*a/255),(uint8_t)(f.rgba[2]*a/255),(uint8_t)a);
+        C2D_Prepare();C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_ALL);
+        C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA);
+        if(!C2D_DrawRectSolid(0,0,1,480,270,color))return fail(o);
+    }
+    o->fade_passes++;
+    if(!o->ops.draw_original_ui(o->ops.ctx,id))return fail(o);
+    o->ui_passes++;o->composed=true;return true;
+}
+bool marvel_original_boot_finish_display_debug(void*u,C3D_RenderTarget*t,uint64_t id,bool display)
+{
+    MarvelOriginalBootComposition*o=u;
+    if(!frame(o,t,id,false)||!o->composed||display!=(!o->custom&&o->crt&&SDL_AtomicGet(&o->display_enabled)))return fail(o);
+    /* Original display shader drawn to actual physical source viewport,
+     * not a 480x270 approximation. Until native physical CRT compositor
+     * is wired, preserve selected mode and fail rather than identity copy. */
+    if(display)return fail(o);
+    if(!o->ops.draw_original_debug_tail(o->ops.ctx,t,id,false))return fail(o);
+    o->debug_passes++;o->planned=false;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_boot_composition.h BYTE 0 =====
+#ifndef MARVEL_ORIGINAL_BOOT_COMPOSITION_H
+#define MARVEL_ORIGINAL_BOOT_COMPOSITION_H
+#include "marvel_original_effect_owner.h"
+#include "marvel_stage01_product_boot_renderer.h"
+/* Source ordinary noneditor Logo/Video/Main native ContextManager.Render.
+ * Keeps original source PostShader null (no setters reached in these
+ * assemblies), source DisplayShaderEnabled and actual ApplyDisplayFilter
+ * mode, exact current/fade/load owner. Nondefault CRT physical viewport
+ * effect requires actual separately owned native renderer path. */
+typedef struct {
+    void *ctx;
+    bool (*owns_actual_manager)(void*,const MarvelStage01NativeBootRuntime*,const MarvelProductBootRenderer*);
+    bool (*owns_actual_display_toggle)(void*,uint64_t,bool);
+    bool (*owns_actual_filter_apply)(void*,unsigned); /* same source Settings.ApplyDisplayFilter */
+    bool (*owns_actual_outer_render)(void*,const MarvelProductBootRenderer*,uint64_t);
+    bool (*read_actual_noneditor_no_custom_render)(void*,const MarvelStage01NativeBootRuntime*,bool*,bool*);
+    /* Actual source current Scene2d.Active absent during boot, native
+     * Renderer.Offset=Zero before source RenderOverDrapes. */
+    bool (*restore_actual_renderer_offset)(void*,const MarvelStage01NativeBootRuntime*);
+    bool (*draw_original_over_drapes)(void*,uint64_t); /* actual postboot virtual, before Continue */
+    bool (*draw_original_continue)(void*,uint64_t); /* source loading state2 only */
+    bool (*draw_original_multidash)(void*,uint64_t);
+    bool (*draw_original_ui)(void*,uint64_t); /* Popup/Cursor/Loading/Save/Network */
+    bool (*draw_original_debug_tail)(void*,C3D_RenderTarget*,uint64_t,bool);
+} MarvelOriginalBootCompositionOps;
+typedef struct {
+    MarvelStage01NativeBootRuntime *boot;MarvelProductBootRenderer *renderer;
+    MarvelOriginalEffectOwner *effects;
+    MarvelOriginalBootCompositionOps ops;
+    uint64_t context,outer,crt;
+    unsigned display_filter,loading_state;
+    SDL_atomic_t display_enabled;
+    bool prepared,failed,planned,current,composed,filter_applied,custom;
+    size_t plans,fade_passes,ui_passes,debug_passes;
+} MarvelOriginalBootComposition;
+bool marvel_original_boot_composition_prepare(MarvelOriginalBootComposition*,MarvelStage01NativeBootRuntime*,MarvelProductBootRenderer*,
+   MarvelOriginalEffectOwner*,MarvelOriginalBootCompositionOps);
+bool marvel_original_boot_display_toggle(void*,uint64_t,bool);
+bool marvel_original_boot_display_filter(MarvelOriginalBootComposition*,unsigned);
+bool marvel_original_boot_read_render_plan(void*,uint64_t*,bool*,bool*,bool*,bool*);
+bool marvel_original_boot_compose_post_shader(void*,C3D_RenderTarget*,C3D_RenderTarget*,uint64_t);
+bool marvel_original_boot_owns_identity_copy(void*,uint64_t);
+bool marvel_original_boot_finish_composition(void*,C3D_RenderTarget*,uint64_t,bool);
+bool marvel_original_boot_finish_display_debug(void*,C3D_RenderTarget*,uint64_t,bool);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_boot_composition_root.c BYTE 0 =====
+#include "marvel_original_boot_composition_root.h"
+#include "marvel_product_boot_overlays.h"
+#include "marvel_product_source_singletons.h"
+#include "marvel_product_debug_owner.h"
+#include "marvel_product_main_boot_owner.h"
+#include "marvel_product_character_worker_service.h"
+#include "marvel_product_postboot_root_binding.h"
+#include "render.h"
+#include <math.h>
+#include <string.h>
+static bool fail(MarvelOriginalBootCompositionRoot*r){if(r)r->failed=true;return false;}
+static bool root(const MarvelOriginalBootCompositionRoot*r){
+    uint64_t manager=0;bool load=false,save=false;
+    return r&&r->prepared&&!r->failed&&r->app&&r->app->prepared&&r->app->constructor_complete&&!r->app->failed&&
+        r->app->source&&r->app->globals&&r->app->globals->constructed&&!r->app->globals->failed&&
+        r->app->source->actual_global_provider==r->provider&&r->provider&&r->provider->render==r->render&&
+        r->provider->globals==r->app->globals&&r->generation==r->app->generation&&r->process&&
+        r->process->globals==r->app->globals&&r->process->boot==r->app->boot&&
+        marvel_product_process_context_read(r->process,&manager,&load,&save)&&manager==r->manager&&load&&save&&
+        r->app->source->owns_actual_application(r->app->source->ctx,r->generation);
+}
+static bool manager(void*u,const MarvelStage01NativeBootRuntime*b,const MarvelProductBootRenderer*renderer){
+    MarvelOriginalBootCompositionRoot*r=u;
+    return root(r)&&r->render->prepared&&!r->render->failed&&r->render->globals==r->app->globals&&
+        r->render->boot==b&&b==r->app->boot&&renderer==&r->render->renderer&&
+        renderer->boot==b&&renderer->services==r->app->globals&&renderer->generation==r->generation;
+}
+static bool ready(MarvelOriginalBootCompositionRoot*r){
+    return root(r)&&r->app->boot&&r->app->boot->prepared&&manager(r,r->app->boot,&r->render->renderer)&&r->filter_bound&&r->source_filter_visits==1;
+}
+static bool current_row(const MarvelOriginalBootCompositionRoot*r,uint64_t id,const MarvelStage01NativeBootContextInfo**out){
+    const MarvelStage01NativeBootRuntime*b=r->app->boot;
+    const MarvelStage01NativeBootContextInfo*c=b->registry.current;
+    if(!id||!c||c->id!=id||!c->registered||c->retired||c->kind==MARVEL_BOOT_MAIN)return false;
+    if(!marvel_stage01_native_boot_registry_owns_context((void*)&b->registry,c->kind,id))return false;
+    if(c->kind==MARVEL_BOOT_LOGO){
+       if(c->actual_source_object!=&b->session.logo||!b->session.logo.live||b->session.logo.context!=id)return false;
+    }else if(c->kind==MARVEL_BOOT_VIDEO){
+       if(c->actual_source_object!=&b->session.opening||!b->session.opening.live||b->session.opening.context!=id)return false;
+    }else return false;
+    *out=c;return true;
+}
+static bool toggle(void*u,uint64_t id,bool enabled){
+    MarvelOriginalBootCompositionRoot*r=u;const MarvelStage01NativeBootContextInfo*c=NULL;
+    if(!ready(r)||!r->outer->worker_render||!r->render->renderer.worker_live||
+       r->render->renderer.worker_thread!=SDL_ThreadID()||!current_row(r,id,&c))return false;
+    /* Original Logo/Video source .Init performs display false AFTER base
+     * Init; original Uninit calls base then true. Actual source registry
+     * row is the still-retained source subtype, not a different context. */
+    return enabled?c->loaded&&c->base_uninit==1:
+        !c->loaded&&c->base_init==1&&!c->base_uninit;
+}
+static bool source_filter(void*u,unsigned mode){
+    MarvelOriginalBootCompositionRoot*r=u;int filter=-1;
+    /* Actual initial original Settings.ApplyFilter was already reached by
+     * this process before StartInit. Supported fresh source filter0 only;
+     * do not set an unimplemented CRT physical renderer to identity. */
+    if(!root(r)||!r->process->initial_filter_applied||r->process->early_filter!=mode||
+       !marvel_product_process_initial_filter_owns(r->process)||!r->provider->platform||
+       !marvel_product_settings_display_filter(&r->provider->platform->settings,&filter)||mode!=0||filter!=0)return false;
+    if(r->filter_adopting)return !r->early_filter_adopted&&!r->source_filter_visits&&
+       !r->app->globals->step_live; /* adopt existing constructor state */
+    if(r->source_filter_visits||!marvel_product_global_services_step_current(r->app->globals,MARVEL_GLOBAL_APPLY_DISPLAY_FILTER))return false;
+    ++r->source_filter_visits;r->filter_bound=true;return true;
+
+}
+static bool outer(void*u,const MarvelProductBootRenderer*renderer,uint64_t visit){
+    MarvelOriginalBootCompositionRoot*r=u;
+    return ready(r)&&renderer==&r->render->renderer&&r->outer&&r->outer->prepared&&r->outer->app==r->app&&
+        r->outer->render==r->render&&r->outer->outer_live&&r->outer->outer==visit&&
+        renderer->outer_live&&renderer->outer_lock&&renderer->outer_visit==visit&&
+        marvel_product_native_outer_owns_frame(r->outer,visit,r->outer->elapsed);
+}
+/* Actual process-persistent CharacterManager CommonOwner; it is not a
+ * Stage surrogate. Only the exact worker/session/leaves from this global
+ * preload can prove Scene2d.Active has never been assigned. */
+static bool no_scene_common(const MarvelOriginalBootCompositionRoot*r,const MarvelProductCharacterWorkerService*c)
+{
+    return r&&r->app&&r->app->source&&r->app->globals&&r->app->globals->data&&
+       !r->app->globals->data->current_stage&&c&&c->prepared&&
+       c->precontext.prepared&&c->precontext.common==&c->common&&c->precontext.globals==r->app->globals&&
+       c->precontext.boot==r->app->boot&&c->precontext.generation==r->generation&&
+       c->precontext.context==r->app->boot->source_context_state&&c->runtime.common==&c->common&&
+       c->runtime.globals==r->app->globals&&c->runtime.renderer==&r->render->renderer&&c->runtime.session==&c->session&&
+       c->runtime.leaves==r->app->source->actual_preload_leaves&&c->runtime.leaves&&
+       c->runtime.leaves->characters==&c->session.setup&&c->runtime.completed&&!c->runtime.failed&&
+       c->common.prepared&&!c->common.failed&&!c->common.class_only&&c->common.source_generation==r->generation&&
+       !c->common.room&&!c->common.active&&!c->common.active_scene_stores;
+}
+static bool retained_main_only(const MarvelOriginalBootCompositionRoot*r,const MarvelProductPostbootRegistry*p,
+    const MarvelProductPostbootRegistrySnapshot*x,const MarvelProductCharacterWorkerService*c)
+{
+    const MarvelStage01ProductApplicationOwner*a=r?r->app:NULL;
+    const MarvelProductPostbootRootBinding*q=a&&a->source?a->source->postboot_ctx:NULL;
+    if(!a||!a->main_only||!a->postboot_bound||a->stage||a->stage_frame||a->story||a->story_ops||a->story_buffers||a->frontend||
+       !q||!q->prepared||!q->bound||q->failed||!q->main_only||q->app!=a||p!=&q->registry||!p->main_only||
+       p->loader!=&q->loader||!q->loader.main_only||q->loader.worker||q->loader.thread||q->loader.ticket||
+       p->count||p->current||p->main_retired||p->inflight||!x||!x->loaded||x->kind!=MARVEL_NY_NATIVE_MAIN_MENU||
+       x->source.kind!=MARVEL_BOOT_MAIN||x->source.generation!=r->generation||x->source.manager!=r->manager||
+       x->source.handed_off!=a->handed_off||x->source.worker||x->source.worker_alive||x->source.loading||
+       x->source.just_done||x->source.exiting||x->source.loading_state!=5||
+       !no_scene_common(r,c)||!c->common.pre_context||c->common.catalog||c->common.contexts)return false;
+    const MarvelProductMainBootOwner*m=q->main;
+    const MarvelStage01NativeBootRegistry*b=&a->boot->registry;
+    const MarvelStage01NativeBootContextInfo*i=b->current;
+    const MarvelFrontendFlow*f=a->source->actual_main_flow;
+    if(!m||!f||m->flow!=f||f->boot_main_owner!=m||m->registry!=b||!m->faded||
+       !i||i!=b->records+MARVEL_BOOT_MAIN||i->actual_source_object!=m||!i->registered||!i->loaded||i->retired||i->base_uninit||
+       x->source.actual_source_object!=m||x->source.context!=m->context||x->source.ticket!=m->ticket||
+       i->id!=m->context||i->ticket!=m->ticket||a->boot->manager.current!=m->context)return false;
+    if(a->handed_off)return a->boot->handed_off&&f->boot_main_handed_off&&x->source.postboot_bound&&
+       a->contexts&&a->contexts->live&&a->contexts->main_only&&a->contexts->current.kind==MARVEL_NY_NATIVE_MAIN_MENU&&
+       a->contexts->current.actual_context==m->context;
+    return !a->boot->handed_off&&!f->boot_main_handed_off&&a->contexts&&!a->contexts->live;
+}
+bool marvel_original_boot_composition_root_bind_postboot(MarvelOriginalBootCompositionRoot*r,
+ const MarvelProductPostbootRegistry*p,const MarvelOriginalPostbootCompositionOps*ops)
+{
+    if(!ready(r)||r->postboot||r->app->handed_off||!r->app->postboot_bound||
+       !p||p->app!=r->app||!ops||!ops->owns_actual_application||
+       !ops->owns_actual_application(ops->ctx,r->app)||
+       !ops->restore_actual_scene_camera_offset||!ops->draw_actual_multidash||!ops->draw_actual_ui)return false;
+    if(r->app->main_only){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        /* Other current, drapes override, and loadingState2 can only arise
+         * after an actual source transition, explicitly unsupported here. */
+        if(ops->draw_actual_current||ops->draw_actual_over_drapes||ops->draw_actual_continue||
+           !marvel_product_postboot_registry_read(p,&x)||!retained_main_only(r,p,&x,ops->main_only_characters))return false;
+    }else if(p->main_only||ops->main_only_characters||!ops->draw_actual_current||!ops->draw_actual_over_drapes||!ops->draw_actual_continue)return false;
+    if(!marvel_product_boot_renderer_bind_postboot(&r->render->renderer,p))return false;
+    r->postboot=ops;return true;
+}
+static bool postboot_read(MarvelOriginalBootCompositionRoot*r,MarvelProductPostbootRegistrySnapshot*out)
+{
+    return ready(r)&&r->postboot&&r->app->handed_off&&r->postboot->owns_actual_application(r->postboot->ctx,r->app)&&
+       marvel_product_boot_renderer_read_postboot(&r->render->renderer,out)&&out->source.manager==r->manager&&
+       (!r->app->main_only||retained_main_only(r,r->render->renderer.postboot_registry,out,r->postboot->main_only_characters));
+}
+bool marvel_original_boot_composition_root_draw_postboot(void*u,const MarvelStage01ProductApplicationOwner*a,uint64_t id)
+{
+    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot x={0};
+    if(!postboot_read(r,&x)||a!=r->app||!id||x.source.context!=id||x.source.worker||
+       !x.loaded||!x.source.actual_source_object||!marvel_product_boot_renderer_owns_current_draw(&r->render->renderer,id)||
+       !r->render->composition.planned||!r->render->composition.current||r->render->composition.context!=id)return false;
+    if(x.kind==MARVEL_NY_NATIVE_MAIN_MENU){
+        /* The actual Main object was retained from original Main.Reset.
+         * Its real original MenuContext.Render still owns the same tree. */
+        MarvelFrontendFlow*f=a->source->actual_main_flow;
+        if(!f||!f->boot_main_handed_off||f->boot_main_owner!=x.source.actual_source_object)return false;
+        MarvelProductMainBootOwner*m=f->boot_main_owner;
+        return m->flow==f&&m->context==id&&m->ticket==x.source.ticket&&
+           m->registry==&a->boot->registry&&marvel_product_main_boot_draw(m,id,m);
+    }
+    switch(x.kind){
+    case MARVEL_NY_NATIVE_MISSION_SELECT:
+    case MARVEL_NY_NATIVE_CHARACTER_SELECT:
+    case MARVEL_NY_NATIVE_ILLUSTRATION:
+    case MARVEL_NY_NATIVE_STAGE:
+        return !r->app->main_only&&r->postboot->draw_actual_current&&r->postboot->draw_actual_current(r->postboot->ctx,&x,&r->render->renderer);
+    default:return false;
+    }
+}
+/* Source #20079 Renderer.Start before KillCurrent #20096; loader
+ * keeps actual same renderer lock through old Uninit/Dispose/content
+ * Unload/Dispose. Snapshot the physical/logical fence once before Uninit;
+ * later source retirement visits must prove the unchanged actual fence,
+ * never call Draw or recompute a convenient identity. */
+static bool old_main_fence(MarvelOriginalBootCompositionRoot*r,const MarvelProductMainBootOwner*m,
+    MarvelProductPostbootRegistrySnapshot*x)
+{
+    if(!ready(r)||!r->postboot||!r->app->handed_off||!m||!postboot_read(r,x))return false;
+    MarvelProductBootRenderer*b=&r->render->renderer;const MarvelProductPostbootRegistry*p=b->postboot_registry;
+    const MarvelProductPostbootLoader*l=p?p->loader:NULL;
+    const MarvelStage01NativeBootRegistry*boot=&r->app->boot->registry;
+    const MarvelStage01NativeBootContextInfo*c=boot->current;
+    if(!p||!l||!p->prepared||p->main_retired||p->state!=r->app->boot->source_context_state||
+       p->app!=r->app||p->inflight<3||p->inflight>6||p->inflight_context!=m->context||
+       l->old.kind!=MARVEL_NY_NATIVE_MAIN_MENU||l->old.actual_context!=m->context||
+       !l->ticket||!l->worker||!marvel_product_postboot_loader_owns_worker(l,l->ticket,l->worker)||
+       x->kind!=MARVEL_NY_NATIVE_MAIN_MENU||!x->source.handed_off||!x->source.worker_alive||x->source.worker!=l->worker||
+       x->source.context!=m->context||x->source.ticket!=m->ticket||x->source.loading_state!=0||
+       (p->inflight<5?x->source.actual_source_object!=m:x->source.actual_source_object!=NULL)||
+       c!=boot->records+MARVEL_BOOT_MAIN||!c->registered||!c->loaded||c->retired||c->id!=m->context||
+       c->ticket!=m->ticket||c->actual_source_object!=m||m->registry!=boot||
+       (p->inflight>=4&&c->base_uninit!=1)||b->worker_live==false||b->worker_thread!=SDL_ThreadID()||
+       b->owner_thread==SDL_ThreadID()||b->outer_lock||b->in_frame||b->font_frame||
+       b->original_custom_pass||!b->display||!b->completed_frame||b->completed_context!=m->context||
+       b->last_rendered_current_context!=m->context||!b->last_rendered_current_frame||
+       b->last_rendered_current_frame>b->completed_frame)return false;
+    bool open=true;const C3D_RenderTarget*active=NULL,*completed=NULL;
+    return tmnxRenderOriginalFrameState(&open,&active,&completed)&&!open&&!active&&completed==b->display;
+}
+bool marvel_original_boot_composition_root_read_old_main_frame(void*u,const MarvelProductMainBootOwner*m,uint64_t*out)
+{
+    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot x={0};
+    if(!out||!r||r->retired_main_frame||!old_main_fence(r,m,&x)||
+       r->render->renderer.postboot_registry->inflight!=3||m->registry->current->base_uninit)return false;
+    MarvelProductBootRenderer*b=&r->render->renderer;const uint32_t*p=NULL;unsigned w=0,h=0;
+    if(!tmnxRenderCompletedOriginalTargetPixels(b->display,&p,&w,&h)||!p||w!=480||h!=270||
+       b->completed_pixels!=w*h)return false;
+    uint32_t hash=2166136261u;for(size_t i=0;i<(size_t)w*h;i++)
+        for(unsigned j=0;j<4;j++){hash^=(p[i]>>(8*j))&255u;hash*=16777619u;}
+    if(hash!=b->completed_checksum)return false;
+    r->retired_main_frame=b->completed_frame;r->retired_main_context=m->context;
+    r->retired_main_last_rendered=b->last_rendered_current_frame;r->retired_main_worker=x.source.worker;
+    r->retired_main_ticket=x.source.ticket;r->retired_main_checksum=hash;
+    r->retired_main_pixels=b->completed_pixels;r->retired_main_target=b->display;
+    *out=r->retired_main_frame;return true;
+}
+bool marvel_original_boot_composition_root_owns_old_main_frame(void*u,const MarvelProductMainBootOwner*m,uint64_t frame)
+{
+    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot x={0};
+    if(!frame||!r||r->retired_main_frame!=frame||!old_main_fence(r,m,&x))return false;
+    MarvelProductBootRenderer*b=&r->render->renderer;
+    /* No raster can mutate the native completed pixels while the actual
+     * worker still owns this same exclusive renderer and no frame is open. */
+    return r->retired_main_context==m->context&&r->retired_main_worker==x.source.worker&&
+       r->retired_main_ticket==x.source.ticket&&r->retired_main_last_rendered==b->last_rendered_current_frame&&
+       r->retired_main_target==b->display&&r->retired_main_pixels==b->completed_pixels&&
+       r->retired_main_checksum==b->completed_checksum&&frame==b->completed_frame;
+}
+/* Before the actual Main handoff, the original boot context owns no
+ * StageContext/Scene. The native AppOwner deliberately leaves its later
+ * postboot StageOwner unbound. Authenticate the real source ContextInfo
+ * snapshot and registry, rather than fabricate a StageOwner just so the
+ * source renderer can observe the original null scene. */
+static bool owns_no_stage_scene(const MarvelOriginalBootCompositionRoot*r){
+    if(!r||!r->app||!r->app->globals||!r->app->globals->data||
+       r->app->globals->data->current_stage)return false;
+    if(r->app->stage)return !r->app->stage->mounted;
+    /* An actual outer may have no fixed Context.Tick between explicit
+     * retained-Main capability registration and source handoff. Same
+     * genuine current Boot Main and H60 null Active proof still apply. */
+    if(r->app->main_only&&r->app->postboot_bound&&!r->app->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        const MarvelProductPostbootRegistry*p=r->render->renderer.postboot_registry;
+        return r->postboot&&p&&r->postboot->owns_actual_application(r->postboot->ctx,r->app)&&
+           marvel_product_postboot_registry_read(p,&x)&&retained_main_only(r,p,&x,r->postboot->main_only_characters);
+    }
+    if(r->app->postboot_bound||r->app->handed_off||!r->process||!r->app->boot||
+       r->process->source_context_state.boot!=r->app->boot||
+       r->process->source_context_state.globals!=r->app->globals)return false;
+    MarvelProductContextSnapshot source={0};
+    const MarvelStage01NativeBootRegistry*registry=&r->app->boot->registry;
+    if(!marvel_product_context_state_read(&r->process->source_context_state,&source)||
+       source.generation!=r->generation||source.manager!=r->manager||source.handed_off||
+       !registry->prepared||registry->failed||registry->generation!=r->generation||
+       registry->manager!=&r->app->boot->manager||registry->session!=&r->app->boot->session)return false;
+    const MarvelStage01NativeBootContextInfo*c=registry->current;
+    if(!source.context)return !source.actual_source_object&&!c;
+    return c&&c->id==source.context&&c->ticket==source.ticket&&c->kind==source.kind&&
+       c->actual_source_object==source.actual_source_object&&
+       marvel_stage01_native_boot_registry_owns_context((void*)registry,source.kind,source.context);
+}
+static bool ordinary(void*u,const MarvelStage01NativeBootRuntime*b,bool*noneditor,bool*custom){
+    MarvelOriginalBootCompositionRoot*r=u;bool editor=true;
+    if(!ready(r)||!noneditor||!custom||b!=r->app->boot||!r->provider->singletons||
+       !r->provider->singletons->prepared||r->provider->singletons->failed||
+       !r->provider->singletons->ops->read_actual_editor_mode(r->provider->singletons->ops->ctx,&editor)||editor||
+       r->process->post_shader||r->process->post_data||r->process->display_shader||r->process->display_data)return false;
+    if(r->app->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        if(!postboot_read(r,&x))return false;
+        *noneditor=true;*custom=false;
+        if(!x.source.context)return !x.source.actual_source_object;
+        /* All actual first Story-route contexts inherit Context.#19961.
+         * Source class/type is authenticated by the real registry, never
+         * treat old Logo HD or Video custom as retained Main semantics. */
+        switch(x.kind){
+        case MARVEL_NY_NATIVE_MAIN_MENU:case MARVEL_NY_NATIVE_MISSION_SELECT:
+        case MARVEL_NY_NATIVE_CHARACTER_SELECT:case MARVEL_NY_NATIVE_ILLUSTRATION:
+        case MARVEL_NY_NATIVE_STAGE:return x.source.worker||x.loaded;
+        default:return false;
+        }
+    }
+    if(!owns_no_stage_scene(r))return false;
+    /* #20004 delegates to actual current Context virtual getter.
+     * LogoScreen #1829 returns CurrentLogo.HD, Video #19855 true,
+     * inherited Context #19961 false. Current source object, not requested
+     * next context, owns this render visit. */
+    const MarvelStage01NativeBootContextInfo*c=b->registry.current;
+    *noneditor=true;*custom=false;
+    if(!c)return !b->manager.current||
+       (b->manager.worker&&b->manager.request_pending&&b->manager.next.source_context==b->manager.current);
+    if(!c->id||!c->registered||c->retired||
+       !marvel_stage01_native_boot_registry_owns_loaded((void*)&b->registry,c->kind,c->id,c->ticket))return false;
+    /* Actual original CurrentContextInfo already points to the newly
+     * loaded source row after Renderer.Stop, before the outer manager
+     * observes worker completion. The old current is also legitimate
+     * before the pending worker acquires its renderer ownership. This
+     * getter does not claim either row's Render while worker is active. */
+    bool committed=c->id==b->manager.current;
+    bool pending=b->manager.worker&&b->manager.request_pending&&c->worker==b->manager.worker&&
+       c->ticket==b->manager.next.ticket&&c->kind==b->manager.next.target;
+    if(!committed&&!pending)return false;
+    switch(c->kind){
+    case MARVEL_BOOT_LOGO:{
+      const MarvelSourceLogoOwner*l=&b->session.logo;
+      const MarvelStage01NativeLogoVisual*v=b->session.logo_visual;
+      if(c->actual_source_object!=l||!l->live||l->failed||l->context!=c->id||
+         l->logo>=3||!v||v->failed||v->context!=c->id||v->current!=&marvel_source_original_logos[l->logo])return false;
+      *custom=v->current->hd;
+      return true;
+    }
+    case MARVEL_BOOT_VIDEO:
+      if(c->actual_source_object!=&b->session.opening||!b->session.opening.live||
+         b->session.opening.failed||b->session.opening.context!=c->id)return false;
+      *custom=true;return true;
+    case MARVEL_BOOT_MAIN:return true;
+    default:return false;
+    }
+}
+static bool offset(void*u,const MarvelStage01NativeBootRuntime*b){
+    MarvelOriginalBootCompositionRoot*r=u;if(!r||!r->render)return false;const MarvelProductBootRenderer*renderer=&r->render->renderer;
+    if(!ready(r)||b!=r->app->boot||!outer(r,renderer,renderer->outer_visit)||
+       r->offset_visit>=renderer->outer_visit)return false;
+    /* Original no Active Scene/current camera during these boot contexts;
+     * Renderer.Offset = Vector2.Zero is still a reached source write.
+     * Native absolute-coordinate overlay draw consumes this same neutral
+     * source transform, which is stored and checked by subsequent leaves. */
+    /* Original ContextManager ctor explicitly initializes
+     * _delayHideSplash=10. Render decrements only after real current
+     * Context.Render, before Renderer.Offset=Zero. Actual HidePlatformSplash
+     * #20097 (0x4e81) is literal ret, no Game.exe override. */
+    if(r->render->composition.current&&r->process->delay_hide_splash){
+        if(renderer->cleared_context!=r->render->composition.context)return false;
+        --r->process->delay_hide_splash;++r->splash_counter_visits;
+        if(!r->process->delay_hide_splash)++r->splash_hide_visits;
+    }
+    if(r->app->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        if(!postboot_read(r,&x)||x.source.context!=r->render->composition.context||
+           !r->postboot->restore_actual_scene_camera_offset(r->postboot->ctx,&x,&r->render->renderer))return false;
+        /* Source provider reads actual Scene2d.Active/current camera even
+         * when null and executes reached ShakeOffset then unconditional
+         * Offset=Zero. Do not infer null from a menu context or StageData. */
+    }else if(!owns_no_stage_scene(r))return false;
+    r->source_renderer_offset[0]=r->source_renderer_offset[1]=0;
+    r->offset_visit=renderer->outer_visit;return true;
+}
+/* Concrete original Scene2d.Active null branch before first room.
+ * The exact same H60/precontext common singleton owns actual Active
+ * and all source Scene2d.Active stores. Do not call precontext worker
+ * only read_context on main or infer absence from menu type/StageData. */
+bool marvel_original_boot_composition_root_postboot_offset_no_scene(void*u,
+ const MarvelProductPostbootRegistrySnapshot*x,MarvelProductBootRenderer*b,const MarvelProductCharacterWorkerService*c)
+{
+    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot actual={0};
+    if(!r||!x||!c||!r->render||b!=&r->render->renderer||!postboot_read(r,&actual)||
+       actual.source.context!=x->source.context||actual.source.ticket!=x->source.ticket||
+       actual.source.actual_source_object!=x->source.actual_source_object||
+       !outer(r,b,b->outer_visit)||!b->in_frame||!r->render->composition.planned||
+       r->render->composition.context!=x->source.context||!no_scene_common(r,c))return false;
+    if(r->app->main_only){
+       if(c!=r->postboot->main_only_characters||!retained_main_only(r,b->postboot_registry,&actual,c))return false;
+    }else if(!r->app->stage||!r->app->stage->session||r->app->stage->session->common!=&c->common||
+       (!c->common.pre_context&&c->common.contexts!=r->app->contexts))return false;
+    /* Root offset() performs actual neutral source write following this
+     * genuine null Active read; no camera shake callback reached. */
+    return true;
+}
+static bool logical(MarvelOriginalBootCompositionRoot*r,uint64_t id){
+    if(!ready(r))return false;
+    if(r->app->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        if(!postboot_read(r,&x)||x.source.context!=id)return false;
+    }else if(!owns_no_stage_scene(r))return false;
+    const MarvelProductBootRenderer*b=&r->render->renderer;
+    bool open=false;const C3D_RenderTarget*target=NULL,*completed=NULL;
+    return outer(r,b,b->outer_visit)&&r->render->composition.planned&&r->render->composition.context==id&&
+       r->offset_visit==b->outer_visit&&r->source_renderer_offset[0]==0&&r->source_renderer_offset[1]==0&&
+       tmnxRenderOriginalFrameState(&open,&target,&completed)&&open&&target==b->context_target&&target==(b->original_custom_pass?b->custom_output:b->display);
+}
+static bool postboot_logical(MarvelOriginalBootCompositionRoot*r,uint64_t id,MarvelProductPostbootRegistrySnapshot*out){
+    return logical(r,id)&&postboot_read(r,out)&&out->source.context==id;
+}
+bool marvel_original_boot_composition_root_postboot_ui(void*u,const MarvelProductPostbootRegistrySnapshot*x,MarvelProductBootRenderer*b){
+    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot actual={0};
+    if(!r||!x||b!=&r->render->renderer||!postboot_logical(r,x->source.context,&actual)||!r->overlays||
+       r->overlays->globals!=r->provider||r->overlays->overlays!=r->provider->overlays)return false;
+    return marvel_product_boot_overlay_render_ui_postboot(r->overlays,b->postboot_registry,x,
+       r->overlays->actual_popup_native_root,r->overlays->actual_eula_popup);
+}
+bool marvel_original_boot_composition_root_postboot_multidash_closed(void*u,const MarvelProductPostbootRegistrySnapshot*x,MarvelProductBootRenderer*b){
+    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot actual={0};
+    return r&&x&&b==&r->render->renderer&&postboot_logical(r,x->source.context,&actual)&&
+       r->render->dash==r->provider->render->dash&&marvel_product_multidash_render_closed(r->render->dash);
+}
+static bool drapes(void*u,uint64_t id){
+    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot x={0};
+    if(!postboot_logical(r,id,&x)||!x.loaded||x.source.worker||!x.source.actual_source_object||
+       !r->render->composition.current)return false;
+    switch(x.kind){
+    /* Actual inherited Context.RenderOverDrapes #19980 literal ret. */
+    case MARVEL_NY_NATIVE_MAIN_MENU:case MARVEL_NY_NATIVE_MISSION_SELECT:case MARVEL_NY_NATIVE_CHARACTER_SELECT:return true;
+    case MARVEL_NY_NATIVE_ILLUSTRATION:case MARVEL_NY_NATIVE_STAGE:
+        return !r->app->main_only&&r->postboot->draw_actual_over_drapes&&r->postboot->draw_actual_over_drapes(r->postboot->ctx,&x,&r->render->renderer);
+    default:return false;
+    }
+}
+static bool cont(void*u,uint64_t id){
+    MarvelOriginalBootCompositionRoot*r=u;
+    if(r&&r->app&&r->app->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        return !r->app->main_only&&r->postboot&&r->postboot->draw_actual_continue&&postboot_logical(r,id,&x)&&x.source.loading_state==2&&
+           r->postboot->draw_actual_continue(r->postboot->ctx,&x,&r->render->renderer);
+    }
+    return logical(r,id)&&r->app->boot->manager.loading_state==2&&
+        r->source->draw_actual_continue(r->source->ctx,r->app->boot,r->offset_visit);
+}
+static bool dash(void*u,uint64_t id){
+    MarvelOriginalBootCompositionRoot*r=u;
+    if(r&&r->app&&r->app->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        return postboot_logical(r,id,&x)&&r->postboot->draw_actual_multidash(r->postboot->ctx,&x,&r->render->renderer);
+    }
+    return logical(r,id)&&r->render->dash==r->provider->render->dash&&
+        marvel_product_multidash_render_closed(r->render->dash);
+}
+bool marvel_original_boot_composition_root_owns_ui_render(void*u,uint64_t id){
+    MarvelOriginalBootCompositionRoot*r=u;
+    return logical(r,id)&&r->ui_visit!=r->offset_visit;
+}
+static bool ui(void*u,uint64_t id){
+    MarvelOriginalBootCompositionRoot*r=u;
+    if(!marvel_original_boot_composition_root_owns_ui_render(r,id)||!r->overlays||!r->overlays->prepared||r->overlays->failed||
+       r->overlays->manager!=&r->app->boot->manager||r->overlays->globals!=r->provider||
+       r->overlays->overlays!=r->provider->overlays)return false;
+    /* Direct actual Max source RenderUI owner: Popup virtual, Cursor,
+     * actual shouldRenderLoading branch, actual SaveHUD timer/presenter,
+     * actual disconnected network SlowPingCount setter. No duplicate
+     * simulated overlay state. */
+    if(r->app->handed_off){
+        MarvelProductPostbootRegistrySnapshot x={0};
+        if(!postboot_logical(r,id,&x)||!r->postboot->draw_actual_ui(r->postboot->ctx,&x,&r->render->renderer))return false;
+    }else if(!marvel_product_boot_overlay_render_ui(r->overlays,id))return false;
+    r->ui_visit=r->offset_visit;return true;
+}
+static bool debug(void*u,C3D_RenderTarget*t,uint64_t id,bool display){
+    MarvelOriginalBootCompositionRoot*r=u;if(!r||!r->render)return false;const MarvelProductBootRenderer*b=&r->render->renderer;
+    bool open=true;const C3D_RenderTarget*target=NULL,*completed=NULL;
+    if(!ready(r)||display||t!=(b->original_custom_pass?b->custom_output:b->display)||!outer(r,b,b->outer_visit)||
+       r->render->composition.context!=id||r->ui_visit!=b->outer_visit||r->debug_visit==b->outer_visit||
+       !tmnxRenderOriginalFrameState(&open,&target,&completed)||open||completed!=t||
+       !r->provider->debug||!r->provider->overlays)return false;
+    /* Actual source noneditor post-display order: debug level, save,
+     * network, DLC, cheat. Native ordinary hidden branches only, no
+     * fabricated draw into the logical target after source present. */
+    for(unsigned i=0;i<3;i++)if(!marvel_product_debug_closed(r->provider->debug,i))return false;
+    if(!r->overlays||r->overlays->overlays!=r->provider->overlays||!marvel_product_boot_overlay_render_dlc(r->overlays)||
+       !marvel_product_debug_closed(r->provider->debug,3))return false;
+    r->debug_visit=b->outer_visit;return true;
+}
+bool marvel_original_boot_composition_root_prepare(MarvelOriginalBootCompositionRoot*r,MarvelStage01ProductApplicationOwner*a,
+    MarvelProductBootRenderRegistration*render,MarvelProductNativeOuterFrame*outer_frame,MarvelProductProcessCtor*process,
+    MarvelProductBootOverlayRuntime*overlays,const MarvelOriginalBootCompositionRootSourceOps*source){
+    uint64_t id=0;bool load=false,save=false;
+    if(!r||r->prepared||!a||!a->constructor_complete||a->boot_prepared||!a->source||
+       !a->source->actual_global_provider||!render||render->prepared||!outer_frame||!process||
+       !marvel_product_process_context_read(process,&id,&load,&save)||!id||!load||!save||
+       !overlays||!source||!source->draw_actual_continue)return false;
+    *r=(MarvelOriginalBootCompositionRoot){.app=a,.render=render,.outer=outer_frame,.process=process,
+       .provider=a->source->actual_global_provider,.overlays=overlays,.source=source,.generation=a->generation,.manager=id,.prepared=true};
+    r->ops=(MarvelOriginalBootCompositionOps){.ctx=r,.owns_actual_manager=manager,.owns_actual_display_toggle=toggle,
+       .owns_actual_filter_apply=source_filter,.owns_actual_outer_render=outer,.read_actual_noneditor_no_custom_render=ordinary,
+       .restore_actual_renderer_offset=offset,.draw_original_over_drapes=drapes,.draw_original_continue=cont,.draw_original_multidash=dash,.draw_original_ui=ui,
+       .draw_original_debug_tail=debug};
+    return root(r)||fail(r);
+}
+bool marvel_original_boot_composition_root_adopt_initial_filter(MarvelOriginalBootCompositionRoot*r){
+    if(!root(r)||r->filter_bound||r->filter_adopting||r->early_filter_adopted||!r->render->prepared||
+       r->render->composition.ops.ctx!=r||r->app->globals->step_live)return false;
+    r->filter_adopting=true;
+    bool ok=marvel_original_boot_display_filter(&r->render->composition,r->process->early_filter);
+    r->filter_adopting=false;r->early_filter_adopted=ok;
+    return ok;
+
+}
+bool marvel_original_boot_composition_root_display_shader(void*u,uint64_t id,bool enable){
+    MarvelOriginalBootCompositionRoot*r=u;return ready(r)&&marvel_original_boot_display_toggle(&r->render->composition,id,enable);
+}
+static bool effect_frame(MarvelOriginalBootCompositionRoot*r,const MarvelProductBootRenderer*b){
+    bool open=false;const C3D_RenderTarget*t=NULL,*done=NULL;
+    return ready(r)&&outer(r,b,b->outer_visit)&&b->in_frame&&
+        tmnxRenderOriginalFrameState(&open,&t,&done)&&open&&(t==b->display||t==b->post||(b->original_custom_pass&&t==b->custom_output));
+}
+bool marvel_original_boot_composition_root_owns_shader(void*u,const MarvelProductBootRenderer*b,const char*k,uint64_t id,
+    const MarvelSourceShaderInvocation*inv,bool pixel){
+    MarvelOriginalBootCompositionRoot*r=u;
+    return effect_frame(r,b)&&r->effect_invocation==inv&&r->effect_key&&k&&!strcmp(r->effect_key,k)&&
+       r->effect_identity==id&&r->effect_pixel==pixel&&r->effect_outer==b->outer_visit&&r->effect_operands&&
+       r->effect_operand_ops&&r->effect_operand_ops->owns_apply(r->effect_operand_ops->ctx,&r->render->effects.effect,k,id,r->effect_operands,pixel);
+}
+bool marvel_original_boot_composition_root_effect(MarvelOriginalBootCompositionRoot*r,const char*k,uint64_t id,bool pixel,
+    const MarvelOriginalEffectSourceOperands*data,const MarvelOriginalEffectSourceOperandOps*source,
+    MarvelSourceShaderInvocation*inv,MarvelSourceShaderResult*out){
+    if(!r||!effect_frame(r,&r->render->renderer)||r->effect_invocation||!k||!id||!data||!source||!inv||!out||
+       !marvel_original_effect_bind_source_operands(&r->render->effects.effect,k,id,data,source,pixel,inv))return false;
+    r->effect_invocation=inv;r->effect_operands=data;r->effect_operand_ops=source;r->effect_key=k;
+    r->effect_identity=id;r->effect_outer=r->render->renderer.outer_visit;r->effect_pixel=pixel;
+    bool ok=marvel_original_effect_run(&r->render->effects.effect,k,id,pixel,inv,out);
+    r->effect_invocation=NULL;r->effect_operands=NULL;r->effect_operand_ops=NULL;r->effect_key=NULL;r->effect_identity=r->effect_outer=0;
+    if(ok)++r->effect_visits;
+    return ok||fail(r);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_boot_composition_root.h BYTE 0 =====
+#ifndef MARVEL_ORIGINAL_BOOT_COMPOSITION_ROOT_H
+#define MARVEL_ORIGINAL_BOOT_COMPOSITION_ROOT_H
+#include "marvel_product_native_outer_frame.h"
+#include "marvel_product_process_ctor.h"
+#include "marvel_original_effect_source_operands.h"
+#include "marvel_product_boot_overlay_runtime.h"
+#include "marvel_product_postboot_registry.h"
+/* Concrete root original ContextManager.Render routing, same application,
+ * platform renderer registration and native outer frame. Actual overlay
+ * source leaf state/providers are mandatory; no hidden synthetic screen. */
+typedef struct {
+    void *ctx;
+    /* Source loadingState2 only; not reached by ordinary boot path. */
+    bool (*draw_actual_continue)(void*,const MarvelStage01NativeBootRuntime*,uint64_t outer);
+} MarvelOriginalBootCompositionRootSourceOps;
+/* Actual later source subtype draw and overlay leaves. Main uses its
+ * retained concrete source object directly; other reached contexts must
+ * supply original source virtual methods (not a placeholder success). */
+struct MarvelProductCharacterWorkerService;
+typedef struct MarvelOriginalPostbootCompositionOps {
+    void *ctx;
+    bool (*owns_actual_application)(void*,const MarvelStage01ProductApplicationOwner*);
+    bool (*draw_actual_current)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+    bool (*restore_actual_scene_camera_offset)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+    bool (*draw_actual_over_drapes)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+    bool (*draw_actual_continue)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+    bool (*draw_actual_multidash)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+    bool (*draw_actual_ui)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+    /* Exact actual H60 singleton, mandatory ONLY for retained Main-only. */
+    const struct MarvelProductCharacterWorkerService *main_only_characters;
+} MarvelOriginalPostbootCompositionOps;
+typedef struct {
+    MarvelStage01ProductApplicationOwner *app;
+    MarvelProductBootRenderRegistration *render;
+    MarvelProductNativeOuterFrame *outer;
+    MarvelProductProcessCtor *process;
+    MarvelProductGlobalProvider *provider;
+    MarvelProductBootOverlayRuntime *overlays;
+    const MarvelOriginalBootCompositionRootSourceOps *source;
+    const MarvelOriginalPostbootCompositionOps *postboot;
+    MarvelOriginalBootCompositionOps ops;
+    uint64_t generation,manager;
+    uint64_t offset_visit,ui_visit,debug_visit,splash_counter_visits,splash_hide_visits,effect_visits,source_filter_visits;
+    float source_renderer_offset[2];
+    /* Actual postboot old Main resource fence: one native completed target
+     * under actual source loader Renderer.Start mutex, stable until dispose. */
+    uint64_t retired_main_frame,retired_main_context,retired_main_worker,retired_main_ticket;
+    uint64_t retired_main_last_rendered;
+    uint32_t retired_main_checksum,retired_main_pixels;
+    const C3D_RenderTarget *retired_main_target;
+    const MarvelOriginalEffectSourceOperands *effect_operands;
+    const MarvelOriginalEffectSourceOperandOps *effect_operand_ops;
+    const MarvelSourceShaderInvocation *effect_invocation;
+    const char *effect_key;
+    uint64_t effect_identity,effect_outer;
+    bool effect_pixel,prepared,failed,filter_bound,filter_adopting,early_filter_adopted;
+} MarvelOriginalBootCompositionRoot;
+/* Before true render_registration_prepare; ops pointer stays actual root. */
+bool marvel_original_boot_composition_root_prepare(MarvelOriginalBootCompositionRoot*,MarvelStage01ProductApplicationOwner*,
+    MarvelProductBootRenderRegistration*,MarvelProductNativeOuterFrame*,MarvelProductProcessCtor*,
+    MarvelProductBootOverlayRuntime*,const MarvelOriginalBootCompositionRootSourceOps*);
+/* After registration prepared, adopt actual early Settings.ApplyFilter
+ * already performed in original Paris constructor. Not a new source write. */
+bool marvel_original_boot_composition_root_bind_postboot(MarvelOriginalBootCompositionRoot*,const MarvelProductPostbootRegistry*,const MarvelOriginalPostbootCompositionOps*);
+bool marvel_original_boot_composition_root_draw_postboot(void*,const MarvelStage01ProductApplicationOwner*,uint64_t);
+struct MarvelProductMainBootOwner;
+bool marvel_original_boot_composition_root_read_old_main_frame(void*,const struct MarvelProductMainBootOwner*,uint64_t*);
+bool marvel_original_boot_composition_root_owns_old_main_frame(void*,const struct MarvelProductMainBootOwner*,uint64_t);
+/* Concrete actual retained root postboot UI and MultiDash hidden branch. */
+struct MarvelProductCharacterWorkerService;
+bool marvel_original_boot_composition_root_postboot_offset_no_scene(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*,const struct MarvelProductCharacterWorkerService*);
+bool marvel_original_boot_composition_root_postboot_ui(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+bool marvel_original_boot_composition_root_postboot_multidash_closed(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
+bool marvel_original_boot_composition_root_adopt_initial_filter(MarvelOriginalBootCompositionRoot*);
+bool marvel_original_boot_composition_root_owns_ui_render(void*,uint64_t);
+bool marvel_original_boot_composition_root_display_shader(void*,uint64_t,bool);
+bool marvel_original_boot_composition_root_owns_shader(void*,const MarvelProductBootRenderer*,const char*,uint64_t,const MarvelSourceShaderInvocation*,bool);
+/* The actual render leaf owns source geometry/parameter/sampler state. Bind
+ * real source constants to an actual source interpreter invocation only
+ * within same live native draw; never a preview or generic clip replay. */
+bool marvel_original_boot_composition_root_effect(MarvelOriginalBootCompositionRoot*,const char*,uint64_t,bool,
+    const MarvelOriginalEffectSourceOperands*,const MarvelOriginalEffectSourceOperandOps*,
+    MarvelSourceShaderInvocation*,MarvelSourceShaderResult*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_frontend_audio_owner.c BYTE 0 =====
+#include "marvel_original_frontend_audio_owner.h"
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&b.data&&a.size==b.size&&!memcmp(a.data,b.data,a.size);}
+static bool live(const MarvelOriginalFrontendAudio*a)
+{return a&&a->prepared&&!a->failed&&a->backend&&a->catalog&&a->catalog->accepted&&a->mix&&a->mix->accepted&&a->mix->catalog==a->catalog&&
+    a->layers&&a->layers->accepted&&a->layers->catalog==a->catalog&&a->curves&&a->curves->accepted&&a->curves->catalog==a->catalog&&a->ops&&
+    a->ops->owns_audio_session(a->ops->ctx,a->catalog->generation)&&a->ops->owns_menu_source(a->ops->ctx,a->menu_source,a->catalog->generation)&&
+    a->ops->owns_native_endpoint(a->ops->ctx,a->catalog->generation);}
+static bool fail(MarvelOriginalFrontendAudio*a){if(a)a->failed=true;return false;}
+static bool backend(void*u,uint64_t gen,int ch)
+{MarvelOriginalFrontendAudio*a=u;return a&&a->backend&&a->catalog&&a->catalog->accepted&&gen==a->catalog->generation&&ch>=2&&ch<24&&
+    (a->voice_mask&(1u<<ch))&&a->ops&&a->ops->owns_native_endpoint(a->ops->ctx,gen);}
+static bool claim(void*u,uint64_t gen,int*out)
+{
+    MarvelOriginalFrontendAudio*a=u;if(!live(a)||!out||gen!=a->catalog->generation)return false;
+    for(int i=3;i<24;i++)if(!(a->voice_mask&(1u<<i))){if(ndspChnIsPlaying(i))return false;a->voice_mask|=1u<<i;*out=i;return true;}return false;
+}
+static void release(void*u,uint64_t gen,int ch)
+{MarvelOriginalFrontendAudio*a=u;if(!backend(a,gen,ch)||ch==2||ndspChnIsPlaying(ch)){if(a)a->failed=true;return;}a->voice_mask&=~(1u<<ch);}
+static bool volumes(void*u,MarvelOriginalAudioVolumes*out)
+{MarvelOriginalFrontendAudio*a=u;return live(a)&&a->ops->read_actual_source_volumes(a->ops->ctx,out);}
+static bool observed_music(void*u,MarvelCookedBytes name,bool loop,bool resume)
+{MarvelOriginalFrontendAudio*a=u;return live(a)&&a->pending_live&&a->pending_music&&eq(name,a->pending)&&loop==a->pending_loop&&resume==a->pending_resume;}
+static bool before_music(void*u,const MarvelOriginalAudioEvent*e,MarvelCookedBytes name)
+{
+    MarvelOriginalFrontendAudio*a=u;
+    return live(a)&&a->pending_live&&a->pending_music&&eq(a->pending,name)&&e&&(e->kind&1)&&a->ops->before_source_music&&
+        a->ops->before_source_music(a->ops->ctx,e,name);
+}
+static bool after_music(void*u,const MarvelOriginalAudioEvent*e,MarvelCookedBytes name,uint32_t duration)
+{
+    MarvelOriginalFrontendAudio*a=u;
+    return live(a)&&a->pending_live&&a->pending_music&&eq(a->pending,name)&&e&&(e->kind&1)&&duration&&a->ops->after_source_music&&
+        a->ops->after_source_music(a->ops->ctx,e,name,duration);
+}
+static bool observed_layer(void*u,const MarvelOriginalAudioEvent*event)
+{MarvelOriginalFrontendAudio*a=u;return live(a)&&a->pending_live&&!a->pending_music&&event&&eq(event->name,a->pending);}
+static bool observed_sfx(void*u,const MarvelOriginalAudioEvent*event,int32_t player)
+{MarvelOriginalFrontendAudio*a=u;return observed_layer(u,event)&&player==a->pending_player;}
+static bool before(void*u,const MarvelOriginalAudioEvent*e,int32_t player)
+{MarvelOriginalFrontendAudio*a=u;return observed_sfx(u,e,player)&&a->ops->before_source_sound(a->ops->ctx,e,player);}
+static bool after(void*u,const MarvelOriginalAudioEvent*e,int32_t player,uint32_t duration)
+{MarvelOriginalFrontendAudio*a=u;return observed_sfx(u,e,player)&&a->ops->after_source_sound(a->ops->ctx,e,player,duration);}
+static bool choose(void*u,const MarvelOriginalLayerPlan*p,unsigned*out)
+{
+    MarvelOriginalFrontendAudio*a=u;
+    if(!live(a)||!p||!eq(p->event.name,a->menu.press_any_button_sound))return false;
+    return marvel_original_audio_smart_random_choose(&a->title_random,p,out);
+}
+static MarvelCookedBytes menu_name(const MarvelCookedBootMenuSettings*m,const char*setting,bool*music)
+{
+    *music=false;if(!setting)return (MarvelCookedBytes){0};
+    if(!strcmp(setting,"PressAnyButtonMusic")){*music=true;return m->press_any_button_music;}
+    if(!strcmp(setting,"MainMenuMusic")){*music=true;return m->main_menu_music;}
+    if(!strcmp(setting,"HeroAndMapSelectionMusic")){*music=true;return m->hero_and_map_music;}
+    if(!strcmp(setting,"PressAnyButtonSound"))return m->press_any_button_sound;
+    if(!strcmp(setting,"MenuConfirmSound"))return m->menu_confirm;
+    if(!strcmp(setting,"MenuMoveCursorSound"))return m->cursor_move;
+    if(!strcmp(setting,"MenuHorizontalMoveCursorSound"))return m->menu_horizontal_move;
+    if(!strcmp(setting,"CharacterSelectConfirmSound"))return m->character_confirm;
+    if(!strcmp(setting,"CharacterSelectMoveCursorSound"))return m->character_move;
+    if(!strcmp(setting,"PaletteChangeSound"))return m->palette_change;
+    if(!strcmp(setting,"MenuExitSound"))return m->menu_exit;
+    return (MarvelCookedBytes){0};
+}
+bool marvel_original_frontend_audio_setting_source(MarvelCookedBytes menu,const char*setting,bool*music,MarvelCookedBytes*out)
+{
+    MarvelCookedBootMenuSettings m;
+    if(!menu.data||!menu.size||!music||!out||!marvel_cooked_boot_menu_settings(menu,&m))return false;
+    *out=menu_name(&m,setting,music);return out->data&&out->size;
+}
+bool marvel_original_frontend_audio_setting(const MarvelOriginalFrontendAudio*a,const char*setting,bool*music,MarvelCookedBytes*out)
+{
+    if(!live(a)||!music||!out)return false;
+    *out=menu_name(&a->menu,setting,music);return out->data&&out->size;
+}
+static bool release_layer_samples(MarvelOriginalFrontendAudio*a)
+{
+    if(!a)return false;
+    for(size_t i=0;i<a->layer_sample_count;i++)marvel_original_pcm_resident_release(a->layer_samples+i);
+    a->layer_sample_count=a->layer_sample_bytes=0;return true;
+}
+static bool load_layer_samples(MarvelOriginalFrontendAudio*a)
+{
+    /* Actual MLY source owner enumerates 4 layered UI events and exact
+     * authored instruments/alternatives; no inferred missing sample.
+     * Deduplicate only same authenticated waveform key+full proof. */
+    const MarvelOriginalLayerCatalog*l=a->layers;
+    if(!l||!l->accepted||!l->catalog)return false;
+    size_t seen=0;
+    for(size_t k=0;k<l->count;k++){
+        MarvelOriginalLayerPlan p;if(!marvel_original_layer_plan_at(l,k,&p))goto fail;
+        ++seen;
+        for(size_t j=0;j<p.direct+p.alternatives;j++){
+            MarvelOriginalLayerRow row;if(!marvel_original_layer_read_row(l,&p,j,&row))goto fail;
+            bool found=false;
+            for(size_t z=0;z<a->layer_sample_count;z++){
+                MarvelOriginalPcmResident*r=a->layer_samples+z;
+                if(strcmp(r->key,row.key))continue;
+                if(found||!marvel_original_pcm_resident_matches(r,&row.pcm))goto fail;
+                found=true;
+            }
+            if(found)continue;
+            if(a->layer_sample_count>=MARVEL_FRONTEND_SOURCE_LAYER_SAMPLES||a->layer_sample_bytes>=MARVEL_FRONTEND_SOURCE_LAYER_BYTES||
+               !marvel_original_pcm_resident_load(a->layer_samples+a->layer_sample_count,&row.pcm,
+                   MARVEL_FRONTEND_SOURCE_LAYER_BYTES-a->layer_sample_bytes))goto fail;
+            a->layer_sample_count++;a->layer_sample_bytes+=row.pcm.extent;
+        }
+    }
+    if(seen!=l->count||!a->layer_sample_count)goto fail;
+    return true;
+fail:
+    release_layer_samples(a);return false;
+}
+static const MarvelOriginalPcmResident* borrow_layer_sample(void*u,const MarvelOriginalLayerPlan*p,const MarvelOriginalLayerRow*row)
+{
+    MarvelOriginalFrontendAudio*a=u;if(!live(a)||!p||!row)return NULL;
+    /* Actual resident immutable source sample retained by this AudioManager,
+     * same source manifest generation. Distinct event requests share bytes,
+     * but retain independent original choice/curve/voice instances. */
+    for(size_t i=0;i<a->layer_sample_count;i++)if(marvel_original_pcm_resident_matches(a->layer_samples+i,&row->pcm))return a->layer_samples+i;
+    return NULL;
+}
+static bool owns_layer_sample(void*u,const MarvelOriginalLayerPlan*p,const MarvelOriginalLayerRow*row,const MarvelOriginalPcmResident*r)
+{return r&&borrow_layer_sample(u,p,row)==r;}
+static bool release_music_files(MarvelOriginalFrontendAudio*a)
+{
+    if(!a)return false;
+    for(size_t i=0;i<a->music_file_count;i++)if(!marvel_original_pcm_file_lease_release(a->music_files+i))return false;
+    a->music_file_count=0;return true;
+}
+static bool load_music_files(MarvelOriginalFrontendAudio*a)
+{
+    const char*names[]={"MUS/Menus/MainMenu","MUS/Menus/HeroMapSelection","MUS/Menus/Cutscenes","MUS/Levels/01_NYC"};
+    for(size_t i=0;i<4;i++){
+        int32_t h;MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;MarvelOriginalAudioVariant v;
+        if(!marvel_original_audio_find_event(a->catalog,(MarvelCookedBytes){(const uint8_t*)names[i],strlen(names[i])},true,&h)||h<=0||
+           !marvel_original_audio_event_by_handle(a->catalog,h,&e)||!marvel_original_audio_read_plan(a->catalog,&e,&p)||
+           p.loop_kind!=2||p.variants!=1||p.selection||p.automation||!marvel_original_audio_read_variant(a->catalog,&e,&p,0,&v)||
+           !marvel_original_pcm_file_lease_load(a->music_files+a->music_file_count,&v.pcm))goto fail;
+        ++a->music_file_count;
+    }
+    return true;
+fail:
+    release_music_files(a);return false;
+}
+static MarvelOriginalPcmFileLease*borrow_music(void*u,const MarvelOriginalPcmProof*p)
+{
+    MarvelOriginalFrontendAudio*a=u;if(!live(a)||!p)return NULL;
+    MarvelOriginalPcmFileLease*found=NULL;
+    for(size_t i=0;i<a->music_file_count;i++)if(marvel_original_pcm_file_lease_matches(a->music_files+i,p)){
+        if(found)return NULL;found=a->music_files+i;}
+    return found;
+}
+static bool owns_music_file(void*u,const MarvelOriginalPcmFileLease*l,const MarvelOriginalPcmProof*p)
+{return l&&borrow_music(u,p)==l;}
+bool marvel_original_frontend_audio_prepare(MarvelOriginalFrontendAudio*a,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalLayerCatalog*l,const MarvelOriginalVoiceCurves*v,MarvelCookedBytes menu,const MarvelOriginalFrontendAudioOps*o)
+{
+    if(!a||a->prepared||!c||!c->accepted||!m||!m->accepted||m->catalog!=c||!l||!l->accepted||l->catalog!=c||!v||!v->accepted||v->catalog!=c||
+       !o||!o->owns_audio_session||!o->owns_menu_source||!o->owns_native_endpoint||!o->read_actual_source_volumes||!o->reached_menu_request||
+       (!!o->before_source_music!=!!o->after_source_music)||(o->reached_music_replacement&&(!o->before_source_music||!o->after_source_music))||
+       !o->reached_cinematic_request||!o->before_source_sound||!o->after_source_sound||!o->qualify_music_replacement||
+       !o->owns_audio_session(o->ctx,c->generation)||!o->owns_menu_source(o->ctx,menu,c->generation)||!o->owns_native_endpoint(o->ctx,c->generation))return false;
+    MarvelCookedBootMenuSettings settings;if(!marvel_cooked_boot_menu_settings(menu,&settings)||!settings.press_any_button_music.size||!settings.press_any_button_sound.size)return false;
+    memset(a,0,sizeof *a);a->catalog=c;a->mix=m;a->layers=l;a->curves=v;a->ops=o;a->menu_source=menu;a->menu=settings;
+    if(!marvel_original_audio_smart_random_prepare(&a->title_random,l,settings.press_any_button_sound)||!load_layer_samples(a))return false;
+    if(!load_music_files(a)){release_layer_samples(a);return false;}
+    int native_result;
+#ifdef TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT
+    native_result=o->exclusive_source_endpoint?tmnxAudioProductEndpointInit(a):ndspInit();
+#else
+    native_result=o->exclusive_source_endpoint?-1:ndspInit();
+#endif
+    if(native_result!=0){release_music_files(a);release_layer_samples(a);return false;}
+    a->backend=true;a->voice_mask=1u<<2;
+    a->music_ops=(MarvelOriginalScopedMusicOps){.ctx=a,.observed_original_play_music=observed_music,.read_actual_source_volumes=volumes,.owns_shared_native_audio=backend,
+        .borrow_actual_music_file=borrow_music,.owns_actual_music_file=owns_music_file,
+        .before_original_music_start=o->before_source_music?before_music:NULL,.after_original_music_start=o->after_source_music?after_music:NULL};
+    a->layer_ops=(MarvelOriginalLayerOps){.ctx=a,.observed_actual_source_play=observed_layer,.read_actual_source_volumes=volumes,.choose_actual_smart_random=choose,.claim_voice=claim,.owns_voice=backend,.release_voice=release,.borrow_source_sample=borrow_layer_sample,.owns_source_sample=owns_layer_sample};
+    a->sfx_ops=(MarvelOriginalScopedSfxOps){.ctx=a,.observed_actual_play_sound=observed_sfx,.before_source_start=before,.after_source_start=after,.read_actual_source_volumes=volumes,.claim_voice=claim,.owns_voice=backend,.release_voice=release};
+    a->prepared=true;return live(a)||fail(a);
+}
+static bool pending(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool music,bool loop,bool resume,int32_t player)
+{
+    if(!live(a)||a->pending_live||!name.data||!name.size)return false;
+    a->pending=name;a->pending_music=music;a->pending_loop=loop;a->pending_resume=resume;a->pending_player=player;a->pending_live=true;return true;
+}
+static bool music_close(MarvelOriginalFrontendAudio*a,MarvelOriginalScopedMusic*s)
+{
+    if(!s)return true;int channel=s->channel;
+    if(!s->active||!marvel_original_scoped_music_close(s))return false;
+    if(channel>2)release(a,a->catalog->generation,channel);
+    return !a->failed;
+}
+static bool music_play(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool loop,bool resume,bool title)
+{
+    if(!a||!a->pending_live||!a->pending_music)return false;
+    MarvelOriginalScopedMusic*old=a->current_music;
+    if(old&&resume&&marvel_original_scoped_music_same_request(old,name))
+        return marvel_original_scoped_music_start_channel(old,a->catalog,a->mix,&a->music_ops,name,loop,resume,old->channel);
+    if(!a->ops->before_source_music||!a->ops->after_source_music)return false; /* actual source occurrence mandatory */
+    /* Source PlayMusic stops old logical current song before new start.
+     * Preserve native physical old release queue at its original address,
+     * and allocate second stable voice only while old release remains. */
+    if(old){
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+        uint64_t context=0;
+        if(a->retiring_music||!old->active||!a->ops->qualify_music_replacement(a->ops->ctx,&old->event,name,.2f)||
+           !a->ops->reached_music_replacement||!a->ops->reached_music_release_update||
+           !a->ops->reached_music_replacement(a->ops->ctx,&old->event,&old->plan,name,.2f,&context)||!context||
+           !marvel_original_scoped_music_release_request(old))return false;
+        a->retiring_music=old;a->current_music=NULL;a->music_stop_context=context;
+#else
+        return false;
+#endif
+    }
+    MarvelOriginalScopedMusic*next=!a->music.active?&a->music:(!a->music_alt.active?&a->music_alt:NULL);
+    if(!next||next==a->retiring_music)return false;
+    int channel=2;
+    if(a->retiring_music&&a->retiring_music->channel==2&&!claim(a,a->catalog->generation,&channel))return false;
+    if(!(title?marvel_original_scoped_music_start_title:marvel_original_scoped_music_start_channel)(next,a->catalog,a->mix,&a->music_ops,name,loop,resume,channel)){
+        if(channel>2&&!ndspChnIsPlaying(channel)&&!marvel_original_pcm_source_live(&next->stream))release(a,a->catalog->generation,channel);
+        return false;
+    }
+    a->current_music=next;return true;
+}
+static bool retire_slot(MarvelOriginalFrontendSoundSlot*x)
+{
+    if(x->layer){if(!marvel_original_layered_close(x->layer))return false;free(x->layer);}
+    if(x->simple){if(!marvel_original_scoped_sfx_close(x->simple))return false;free(x->simple);}
+    memset(x,0,sizeof *x);return true;
+}
+static MarvelOriginalFrontendSoundSlot* slot(MarvelOriginalFrontendAudio*a,int32_t h)
+{
+    MarvelOriginalFrontendSoundSlot*empty=NULL;
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){MarvelOriginalFrontendSoundSlot*x=a->sounds+i;
+      if(x->handle==h)return x;if(!empty&&!x->handle&&!x->layer&&!x->simple)empty=x;}
+    return empty;
+}
+static bool sound_play(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,int32_t player)
+{
+    int32_t h;if(!a||!a->pending_live||a->pending_music||!marvel_original_audio_find_event(a->catalog,name,false,&h)||h<=0)return false;
+    MarvelOriginalFrontendSoundSlot*x=slot(a,h);if(!x||!retire_slot(x))return false;
+    MarvelOriginalLayerPlan plan;
+    if(marvel_original_layer_find(a->layers,name,&plan)){
+      x->layer=calloc(1,sizeof *x->layer);if(!x->layer)return false;x->handle=h;
+      if(!before(a,&plan.event,player)||!marvel_original_layered_start(x->layer,a->layers,a->mix,&a->layer_ops,name)||
+         !after(a,&plan.event,player,plan.timeline_end))return false;
+      x->playing=true;return true;
+    }
+    x->simple=calloc(1,sizeof *x->simple);if(!x->simple)return false;x->handle=h;
+    if(!marvel_original_scoped_sfx_start(x->simple,a->catalog,a->mix,a->curves,&a->sfx_ops,name,player))return false;
+    x->playing=true;return true;
+}
+bool marvel_original_frontend_audio_menu_music(void*u,const char*s)
+{
+    MarvelOriginalFrontendAudio*a=u;bool music;if(!live(a)||(a->title_producer_attached&&!a->title_producer_lock_live))return false;MarvelCookedBytes n=menu_name(&a->menu,s,&music);
+    if(!music||!n.size||!a->ops->reached_menu_request(a->ops->ctx,s,true,n)||!pending(a,n,true,true,true,-1))return fail(a);
+    bool ok=music_play(a,n,true,true,!strcmp(s,"PressAnyButtonMusic"));a->pending_live=false;return ok||fail(a);
+}
+bool marvel_original_frontend_audio_menu_sound(void*u,const char*s)
+{
+    MarvelOriginalFrontendAudio*a=u;bool music;if(!live(a)||(a->title_producer_attached&&!a->title_producer_lock_live))return false;MarvelCookedBytes n=menu_name(&a->menu,s,&music);
+    if(music||!n.size||!a->ops->reached_menu_request(a->ops->ctx,s,false,n)||!pending(a,n,false,false,false,-1))return fail(a);
+    bool ok=sound_play(a,n,-1);a->pending_live=false;return ok||fail(a);
+}
+bool marvel_original_frontend_audio_cinematic_music(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool loop,bool resume)
+{
+    if(!live(a)||(a->title_producer_attached&&!a->title_producer_lock_live)||!a->ops->reached_cinematic_request(a->ops->ctx,name,true,loop,resume,-1)||!pending(a,name,true,loop,resume,-1))return fail(a);
+    bool ok=music_play(a,name,loop,resume,false);a->pending_live=false;return ok||fail(a);
+}
+bool marvel_original_frontend_audio_cinematic_sound(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,int32_t player)
+{
+    if(!live(a)||(a->title_producer_attached&&!a->title_producer_lock_live)||!a->ops->reached_cinematic_request(a->ops->ctx,name,false,false,false,player)||!pending(a,name,false,false,false,player))return fail(a);
+    bool ok=sound_play(a,name,player);a->pending_live=false;return ok||fail(a);
+}
+bool marvel_original_frontend_audio_cinematic_sound_index(MarvelOriginalFrontendAudio*a,int32_t h,int32_t player)
+{
+    MarvelOriginalAudioEvent e;
+    /* The original caller uses lookup result only as opaque later
+     * PlaySound/index query; unknown/negative is not a source occurrence. */
+    if(!live(a)||h<0||!marvel_original_audio_event_by_handle(a->catalog,h,&e)||e.kind&1)return false;
+    return marvel_original_frontend_audio_cinematic_sound(a,e.name,player);
+}
+bool marvel_original_frontend_audio_sound_looped(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool*out)
+{
+    int32_t h;MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;
+    if(!live(a)||!out||!marvel_original_audio_find_event(a->catalog,name,false,&h))return false;
+    if(h<0){*out=false;return true;}
+    if(!marvel_original_audio_event_by_handle(a->catalog,h,&e)||!marvel_original_audio_read_plan(a->catalog,&e,&p))return false;
+    *out=p.loop_kind!=0;return true;
+}
+bool marvel_original_frontend_audio_sound_playing(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool*out)
+{
+    int32_t h;return live(a)&&marvel_original_audio_find_event(a->catalog,name,false,&h)&&marvel_original_frontend_audio_index_playing(a,h,out);
+}
+bool marvel_original_frontend_audio_music_playing(MarvelOriginalFrontendAudio*a,bool*out)
+{
+    if(!live(a)||!out||(a->title_producer_attached&&!a->title_producer_lock_live))return false;
+    if(!a->current_music){*out=false;return true;}
+    MarvelOriginalScopedMusicRecord r; if(!marvel_original_scoped_music_query(a->current_music,&r))return false;
+    *out=r.actual_native_playing;return true;
+}
+const MarvelOriginalScopedMusic*marvel_original_frontend_audio_current_music(const MarvelOriginalFrontendAudio*a)
+{return live(a)?a->current_music:NULL;}
+static int logo_receipt_index(int32_t source){return source==5?0:source==2?1:-1;}
+bool marvel_original_frontend_audio_logo_play(MarvelOriginalFrontendAudio*a,const MarvelOriginalLogoOrder*order,uint64_t ctx,const char*name,int32_t player)
+{
+    int32_t source,handle;
+    if(!live(a)||!ctx||!name||player!=-1||!order||order->catalog!=a->catalog||
+       !marvel_original_logo_source_index(order,name,&source,&handle)||!a->ops->reached_logo_request||
+       !a->ops->reached_logo_request(a->ops->ctx,ctx,name,false,player,false,source))return fail(a);
+    if(source<0)return !*name&&handle==-1; /* genuine empty FMOD SoundID */
+    MarvelCookedBytes n={(const uint8_t*)name,strlen(name)};
+    if(!pending(a,n,false,false,false,player))return fail(a);
+    bool ok=sound_play(a,n,player);a->pending_live=false;
+    /* On a successful actual source event dispatch record only its
+     * known native PCM lease. The mixer output counter is read during
+     * the existing actual scalar update, never by a second audio tick. */
+    int i=logo_receipt_index(source);
+    if(ok&&i>=0){
+        for(size_t z=0;z<MARVEL_FRONTEND_AUDIO_SLOTS;z++){
+            const MarvelOriginalFrontendSoundSlot*x=a->sounds+z;
+            if(x->handle==handle&&x->simple&&x->simple->active){
+                const MarvelOriginalScopedSfx*q=x->simple;
+                a->logo_receipts[i]=(MarvelOriginalFrontendLogoAudioReceipt){.context=ctx,.source_index=source,.opaque_handle=handle,.dispatched=true,
+                    .source_frames=q->variant.end-q->variant.first};
+                break;
+            }
+        }
+    }
+    return ok||fail(a);
+}
+bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*a,const MarvelOriginalLogoOrder*order,uint64_t ctx,const char*name,bool fade)
+{
+    int32_t source,handle;
+    if(!live(a)||!ctx||!name||!order||order->catalog!=a->catalog||!marvel_original_logo_source_index(order,name,&source,&handle)||
+       !a->ops->reached_logo_request||!a->ops->reached_logo_request(a->ops->ctx,ctx,name,true,-1,fade,source))return fail(a);
+    if(source<0)return !*name&&handle==-1; /* original Source StopSound missing-ID branch */
+    if(!source)return true; /* original source AudioManager.StopSound index0 branch; never opaque handle */
+    bool playing;if(!marvel_original_frontend_audio_index_playing(a,handle,&playing))return fail(a);
+    if(!playing)return true; /* no active scalar event instance */
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++)if(a->sounds[i].handle==handle){
+        MarvelOriginalFrontendSoundSlot*x=a->sounds+i;
+        if(!x->simple||x->layer||!x->simple->active)return fail(a);
+        if(!fade)return retire_slot(x)||fail(a);
+        /* Actual ALLOWFADEOUT mode on source Stop(true), even if the
+         * event uses a simple playlist. No fabricated release duration. */
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+        if(a->ops->reached_logo_release_update){
+            if(x->logo_stop_context||!marvel_original_scoped_sfx_logo_release_request(x->simple,source))return fail(a);
+            x->logo_stop_context=ctx;return true;
+        }
+#endif
+        return (a->ops->begin_logo_release&&a->ops->begin_logo_release(a->ops->ctx,ctx,&x->simple->event,source,x->simple))||fail(a);
+    }return fail(a);
+}
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_frontend_audio_cinematic_stop_music(MarvelOriginalFrontendAudio*a,uint64_t ctx,float fade)
+{
+    if(!live(a)||(a->title_producer_attached&&!a->title_producer_lock_live)||!ctx||!isfinite(fade)||fade<0||!a->ops->reached_music_stop||
+       !a->ops->reached_music_stop(a->ops->ctx,ctx,a->current_music?&a->current_music->event:NULL,a->current_music?&a->current_music->plan:NULL,fade))return fail(a);
+    if(!a->current_music)return true; /* original logical current song null */
+    if(a->retiring_music||!a->ops->reached_music_release_update||!marvel_original_scoped_music_release_request(a->current_music))return fail(a);
+    a->retiring_music=a->current_music;a->current_music=NULL;a->music_stop_context=ctx;return true;
+}
+bool marvel_original_frontend_audio_pending_music_context(const MarvelOriginalFrontendAudio*a,uint64_t*ctx,bool*pending)
+{
+    if(!live(a)||!ctx||!pending)return false;
+    *pending=a->retiring_music&&a->retiring_music->active&&a->retiring_music->source_release_pending;*ctx=*pending?a->music_stop_context:0;
+    return !*pending||*ctx!=0;
+}
+bool marvel_original_frontend_audio_music_release_update(MarvelOriginalFrontendAudio*a,uint64_t ctx,uint64_t clock)
+{
+    uint64_t origin;bool pending;
+    return (live(a)&&ctx&&marvel_original_frontend_audio_pending_music_context(a,&origin,&pending)&&pending&&ctx==origin&&
+       a->ops->reached_music_release_update&&a->ops->reached_music_release_update(a->ops->ctx,ctx,clock)&&
+       marvel_original_scoped_music_release_update(a->retiring_music,clock))||fail(a);
+}
+#endif
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_frontend_audio_pending_logo_context(const MarvelOriginalFrontendAudio*a,uint64_t*ctx,bool*pending)
+{
+    if(!live(a)||!ctx||!pending)return false;*ctx=0;*pending=false;
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){
+        const MarvelOriginalFrontendSoundSlot*x=a->sounds+i;
+        const MarvelOriginalScopedSfx*s=x->simple;
+        if(s&&s->logo_release_pending){
+            if(!x->logo_stop_context||(*pending&&*ctx!=x->logo_stop_context))return false;
+            *ctx=x->logo_stop_context;*pending=true;
+        }
+    }
+    return true;
+}
+bool marvel_original_frontend_audio_logo_release_update(MarvelOriginalFrontendAudio*a,uint64_t ctx,uint64_t clock)
+{
+    uint64_t source_ctx=0;bool pending=false;
+    /* Source occurrence belongs to the actual Stop requester, not
+     * necessarily current Context after original fixed-step transitions. */
+    if(!live(a)||!ctx||!marvel_original_frontend_audio_pending_logo_context(a,&source_ctx,&pending)||!pending||source_ctx!=ctx||
+       !a->ops->reached_logo_release_update||
+       !a->ops->reached_logo_release_update(a->ops->ctx,ctx,clock))return fail(a);
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){
+        MarvelOriginalFrontendSoundSlot*x=a->sounds+i;MarvelOriginalScopedSfx*s=x->simple;
+        if(s&&s->logo_release_pending){
+            if(x->logo_stop_context!=ctx||!marvel_original_scoped_sfx_logo_release_update(s,clock))return fail(a);
+            x->logo_stop_context=0;
+        }
+    }
+    return true;
+}
+#endif
+bool marvel_original_frontend_audio_sound_index(MarvelOriginalFrontendAudio*a,MarvelCookedBytes n,int32_t*out)
+{return live(a)&&marvel_original_audio_find_event(a->catalog,n,false,out);}
+bool marvel_original_frontend_audio_index_playing(MarvelOriginalFrontendAudio*a,int32_t h,bool*out)
+{
+    if(!live(a)||!out||(a->title_producer_attached&&!a->title_producer_lock_live))return false;*out=false;if(h<0)return true;
+    MarvelOriginalAudioEvent e;if(!marvel_original_audio_event_by_handle(a->catalog,h,&e)||e.kind&1)return false;
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++)if(a->sounds[i].handle==h){MarvelOriginalFrontendSoundSlot*x=a->sounds+i;
+      if(x->layer){MarvelOriginalLayeredRecord r;if(!marvel_original_layered_tick(x->layer,&r))return fail(a);x->playing=r.playing;}
+      else if(x->simple){MarvelOriginalScopedSfxRecord r;if(!marvel_original_scoped_sfx_tick(x->simple,&r))return fail(a);x->playing=r.playing;
+#ifdef TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK
+        /* This is readback only: no extra source Tick, no synthetic
+         * per-event clock, and no gameplay/music status inference from
+         * the aggregate mixer counter. Capture while the exact voice
+         * remains owned, before the existing finite-event retirement. */
+        for(size_t z=0;z<2;z++){
+            MarvelOriginalFrontendLogoAudioReceipt*q=a->logo_receipts+z;
+            if(!q->dispatched||q->opaque_handle!=h||q->source_frames!=x->simple->variant.end-x->simple->variant.first)continue;
+            uint64_t frames=0;bool playing=false;
+            if(tmnxAudioReadUnitPCMProgress(x->simple->channel,&frames,&playing)&&
+               frames>=q->rendered_source_frames&&frames<=q->source_frames){
+                q->rendered_source_frames=frames;q->playing=playing;
+                q->source_release_scheduled=r.source_release_scheduled;
+                q->source_release_completed=r.source_release_completed;
+                ++q->native_observations;
+            }
+        }
+#endif
+      }
+      *out=x->playing;return true;}return true;
+}
+volatile unsigned marvel_audio_frontend_diagnostic_phase,marvel_audio_frontend_diagnostic_slot;
+bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*a,MarvelOriginalFrontendAudioRecord*r)
+{
+    marvel_audio_frontend_diagnostic_phase=1;marvel_audio_frontend_diagnostic_slot=0;
+    if(!live(a)||!r||a->pending_live||(a->title_producer_attached&&!a->title_producer_lock_live))return false;memset(r,0,sizeof *r);r->scalar_only=true;
+    if(a->current_music){
+        marvel_audio_frontend_diagnostic_phase=2;
+        if(!marvel_original_scoped_music_tick(a->current_music)||!marvel_original_scoped_music_query(a->current_music,&r->music))return fail(a);
+        r->music_live=r->music.actual_native_playing;r->completed_music_frames=r->music.completed_source_frames;
+    }
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    if(a->retiring_music){
+        marvel_audio_frontend_diagnostic_phase=3;
+        if(!a->music_stop_context||a->retiring_music==a->current_music||!marvel_original_scoped_music_tick(a->retiring_music)||
+           !marvel_original_scoped_music_query(a->retiring_music,&r->retiring_music))return fail(a);
+        r->retiring_music_live=r->retiring_music.actual_native_playing;
+        if(r->retiring_music.source_release_completed){
+            if(!music_close(a,a->retiring_music))return fail(a);
+            a->retiring_music=NULL;a->music_stop_context=0;
+        }
+    }
+#endif
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){MarvelOriginalFrontendSoundSlot*x=a->sounds+i;if(!x->handle)continue;
+      marvel_audio_frontend_diagnostic_slot=(unsigned)i+1;marvel_audio_frontend_diagnostic_phase=4;
+      bool playing;if(!marvel_original_frontend_audio_index_playing(a,x->handle,&playing))return fail(a);
+      if(playing){r->live_sound_events++;r->live_sfx_voices+=x->layer?x->layer->count:1;}
+      else if((marvel_audio_frontend_diagnostic_phase=5,!retire_slot(x)))return fail(a);}
+    marvel_audio_frontend_diagnostic_phase=100;return true;
+}
+bool marvel_original_frontend_audio_shared_endpoint(void*u,uint64_t generation)
+{
+    MarvelOriginalFrontendAudio*a=u;return live(a)&&generation==a->catalog->generation;
+}
+bool marvel_original_frontend_audio_shared_claim(void*u,uint64_t generation,int*out)
+{return marvel_original_frontend_audio_shared_endpoint(u,generation)&&claim(u,generation,out);}
+bool marvel_original_frontend_audio_shared_voice(void*u,uint64_t generation,int ch)
+{return ch>=3&&marvel_original_frontend_audio_shared_endpoint(u,generation)&&backend(u,generation,ch);}
+void marvel_original_frontend_audio_shared_release(void*u,uint64_t generation,int ch)
+{if(marvel_original_frontend_audio_shared_voice(u,generation,ch))release(u,generation,ch);else fail(u);}
+bool marvel_original_frontend_audio_retire(MarvelOriginalFrontendAudio*a)
+{
+    if(!a||a->title_producer_attached||!a->backend||a->pending_live||!a->catalog||!a->ops->owns_native_endpoint(a->ops->ctx,a->catalog->generation))return false;
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++)if(!retire_slot(a->sounds+i))return false;
+    if((a->music.active&&!music_close(a,&a->music))||(a->music_alt.active&&!music_close(a,&a->music_alt))||
+       a->voice_mask!=(1u<<2)||!release_music_files(a))return false;
+    if(a->ops->exclusive_source_endpoint){
+#ifdef TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT
+      if(!tmnxAudioProductEndpointExit(a))return false;
+#else
+      return false;
+#endif
+    }else ndspExit();
+    if(!release_layer_samples(a))return false;memset(a,0,sizeof *a);return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_frontend_audio_owner.h BYTE 0 =====
+#ifndef MARVEL_ORIGINAL_FRONTEND_AUDIO_OWNER_H
+#define MARVEL_ORIGINAL_FRONTEND_AUDIO_OWNER_H
+#include "cooked_boot_settings.h"
+#include "marvel_original_audio_scoped_music.h"
+#include "marvel_original_audio_layers.h"
+#include "marvel_original_audio_smart_random.h"
+#include "marvel_original_audio_scoped_sfx.h"
+#include "marvel_original_logo_order.h"
+/* Shared native scoped SOURCE audio owner for actual frontend/cinematic
+ * occurrence. Real native endpoint, source event lookup, actual source
+ * volume and callback owners. No stock sound fallback or full FMOD DSP
+ * parity claim. Source title/Press event can coexist with live music. */
+enum {MARVEL_FRONTEND_AUDIO_SLOTS=12,MARVEL_FRONTEND_SOURCE_LAYER_SAMPLES=32,MARVEL_FRONTEND_SOURCE_LAYER_BYTES=4*1024*1024};
+typedef struct {
+    void *ctx;
+    bool exclusive_source_endpoint; /* actual normal global source owner only */
+    bool (*owns_audio_session)(void*,uint64_t);
+    bool (*owns_menu_source)(void*,MarvelCookedBytes,uint64_t);
+    bool (*owns_native_endpoint)(void*,uint64_t);
+    bool (*read_actual_source_volumes)(void*,MarvelOriginalAudioVolumes*);
+    /* Actual current source frontend action/occurrence. Must verify the
+     * reached typed source setting in the actual native Context/flow. */
+    bool (*reached_menu_request)(void*,const char*setting,bool music,MarvelCookedBytes exact_event);
+    /* Actual current typed cinematic/Scene sound/music occurrence. */
+    bool (*reached_cinematic_request)(void*,MarvelCookedBytes name,bool music,bool loop,bool resume,int32_t player);
+    /* Actual source LogoScreen current context/fade/timer/skip occurrence.
+     * source_index is original Master order, never an opaque native handle. */
+    bool (*reached_logo_request)(void*,uint64_t,const char*,bool stop,int32_t player,bool fade,int32_t source_index);
+    /* Actual source allow-fadeout release owner for a still-playing event.
+     * Must prove/perform original release, not immediate clear or no-op.
+     * Absent callback guards early/active original logo stop. */
+    /* Source AudioManager.Update reached after Stop state4; proves actual
+     * scalar mixer clock and original unmodulated release completion. */
+    bool (*reached_logo_release_update)(void*,uint64_t actual_context,uint64_t source_update_clock);
+    /* Actual original StopMusic(float) occurrence (source ultimately
+     * calls Stop(true), logical current song null immediately). Scope
+     * callback must qualify actual original unmodulated scalar graph. */
+    bool (*reached_music_stop)(void*,uint64_t,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,float);
+    bool (*reached_music_release_update)(void*,uint64_t,uint64_t);
+    bool (*begin_logo_release)(void*,uint64_t,const MarvelOriginalAudioEvent*,int32_t source_index,MarvelOriginalScopedSfx*);
+    /* Real original source SoundEventInstance callbacks/MessageSystem
+     * type25 and source OnPlay including VO loc/speech. */
+    bool (*before_source_sound)(void*,const MarvelOriginalAudioEvent*,int32_t);
+    bool (*after_source_sound)(void*,const MarvelOriginalAudioEvent*,int32_t,uint32_t source_duration);
+    /* Reached source PlayMusic different-song calls actual StopMusic(.2).
+     * True only after source release/stop owner qualifies this scalar scope
+     * (no fake fade timer for unknown event DSP tail). */
+    bool (*qualify_music_replacement)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes,float original_stop_argument);
+    /* Exact reached internal PlayMusic -> StopMusic(.2) event, with
+     * genuine source requesting context. Old stable voice release and
+     * new stable voice may coexist. No third concurrent song supported. */
+    bool (*reached_music_replacement)(void*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,MarvelCookedBytes,float,uint64_t*);
+    /* Real source music-specific marker + message/callback owner. The
+     * scalar diagnostic may omit both, never the actual product route. */
+    bool (*before_source_music)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes);
+    bool (*after_source_music)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes,uint32_t);
+} MarvelOriginalFrontendAudioOps;
+typedef struct {
+    int32_t handle;
+    MarvelOriginalLayeredScope*layer;
+    MarvelOriginalScopedSfx*simple;
+    bool playing;
+    uint64_t logo_stop_context; /* exact source occurrence retained through next outer update */
+} MarvelOriginalFrontendSoundSlot;
+/* Independent live native unit-rate mixer receipt for the two original
+ * audible Logo events; row2 is genuine empty FMOD Logo SoundID. Kept
+ * across source video transition even after finite/released slot retires.
+ * A dispatch alone is NOT actual physical source sample output. */
+typedef struct {
+    uint64_t context,rendered_source_frames;
+    uint32_t source_frames,native_observations;
+    int32_t source_index,opaque_handle;
+    bool dispatched,playing,source_release_scheduled,source_release_completed;
+} MarvelOriginalFrontendLogoAudioReceipt;
+typedef struct {
+    const MarvelOriginalAudioCatalog *catalog;
+    const MarvelOriginalAudioScalarMix *mix;
+    const MarvelOriginalLayerCatalog *layers;
+    const MarvelOriginalVoiceCurves *curves;
+    const MarvelOriginalFrontendAudioOps *ops;
+    MarvelCookedBytes menu_source;
+    MarvelCookedBootMenuSettings menu;
+    MarvelOriginalScopedMusic music,music_alt; /* stable native queue addresses, never copied while live */
+    MarvelOriginalScopedMusic *current_music,*retiring_music;
+    MarvelOriginalPcmFileLease music_files[4];
+    size_t music_file_count;
+    MarvelOriginalScopedMusicOps music_ops;
+    MarvelOriginalLayerOps layer_ops;
+    MarvelOriginalScopedSfxOps sfx_ops;
+    MarvelOriginalSmartRandom title_random;
+    MarvelOriginalFrontendSoundSlot sounds[MARVEL_FRONTEND_AUDIO_SLOTS];
+    MarvelOriginalFrontendLogoAudioReceipt logo_receipts[2]; /* exact Tribute, Dotemu source order */
+    uint32_t voice_mask;
+    uint64_t music_stop_context; /* original logical StopMusic; physical release may remain */
+    /* Actual source layered UI sample data admitted before music starts;
+     * no synchronous rehash of source files while another voice runs. */
+    MarvelOriginalPcmResident layer_samples[MARVEL_FRONTEND_SOURCE_LAYER_SAMPLES];
+    size_t layer_sample_count,layer_sample_bytes;
+    MarvelCookedBytes pending;
+    int32_t pending_player;
+    bool pending_music,pending_loop,pending_resume,pending_live,backend,prepared,failed;
+    bool title_producer_attached,title_producer_lock_live; /* same actual App physical source lock */
+} MarvelOriginalFrontendAudio;
+typedef struct {
+    MarvelOriginalScopedMusicRecord music,retiring_music;
+    size_t live_sound_events,live_sfx_voices;
+    uint64_t completed_music_frames;
+    bool music_live,retiring_music_live,scalar_only;
+} MarvelOriginalFrontendAudioRecord;
+bool marvel_original_frontend_audio_prepare(MarvelOriginalFrontendAudio*,const MarvelOriginalAudioCatalog*,const MarvelOriginalAudioScalarMix*,
+    const MarvelOriginalLayerCatalog*,const MarvelOriginalVoiceCurves*,MarvelCookedBytes menu,const MarvelOriginalFrontendAudioOps*);
+/* Direct adapters for actual MarvelFrontendFlowOps. Caller forwards its
+ * real broader context to this source-owned audio subobject. */
+bool marvel_original_frontend_audio_setting_source(MarvelCookedBytes,const char*,bool*,MarvelCookedBytes*);
+bool marvel_original_frontend_audio_setting(const MarvelOriginalFrontendAudio*,const char*,bool*,MarvelCookedBytes*);
+bool marvel_original_frontend_audio_menu_music(void*,const char*exact_source_setting);
+bool marvel_original_frontend_audio_menu_sound(void*,const char*exact_source_setting);
+bool marvel_original_frontend_audio_cinematic_music(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,bool loop,bool resume);
+bool marvel_original_frontend_audio_cinematic_sound(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,int32_t player);
+bool marvel_original_frontend_audio_cinematic_sound_index(MarvelOriginalFrontendAudio*,int32_t opaque_handle,int32_t player);
+bool marvel_original_frontend_audio_sound_looped(MarvelOriginalFrontendAudio*,MarvelCookedBytes,bool*);
+bool marvel_original_frontend_audio_sound_playing(MarvelOriginalFrontendAudio*,MarvelCookedBytes,bool*);
+bool marvel_original_frontend_audio_music_playing(MarvelOriginalFrontendAudio*,bool*);
+const MarvelOriginalScopedMusic*marvel_original_frontend_audio_current_music(const MarvelOriginalFrontendAudio*);
+bool marvel_original_frontend_audio_logo_play(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,int32_t player);
+bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,bool fade);
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_frontend_audio_cinematic_stop_music(MarvelOriginalFrontendAudio*,uint64_t actual_context,float original_fade_argument);
+bool marvel_original_frontend_audio_pending_music_context(const MarvelOriginalFrontendAudio*,uint64_t*,bool*);
+bool marvel_original_frontend_audio_music_release_update(MarvelOriginalFrontendAudio*,uint64_t,uint64_t);
+bool marvel_original_frontend_audio_pending_logo_context(const MarvelOriginalFrontendAudio*,uint64_t*,bool*);
+bool marvel_original_frontend_audio_logo_release_update(MarvelOriginalFrontendAudio*,uint64_t actual_context,uint64_t actual_clock);
+#endif
+bool marvel_original_frontend_audio_sound_index(MarvelOriginalFrontendAudio*,MarvelCookedBytes,int32_t*);
+bool marvel_original_frontend_audio_index_playing(MarvelOriginalFrontendAudio*,int32_t,bool*);
+bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*,MarvelOriginalFrontendAudioRecord*);
+/* Actual same source endpoint and native voice leases for later context
+ * event runtime. No ownership of frontend music channel2 transferred,
+ * no second ndspInit/Exit. Source frontend owner must outlive borrower. */
+bool marvel_original_frontend_audio_shared_endpoint(void*,uint64_t);
+bool marvel_original_frontend_audio_shared_claim(void*,uint64_t,int*);
+bool marvel_original_frontend_audio_shared_voice(void*,uint64_t,int);
+void marvel_original_frontend_audio_shared_release(void*,uint64_t,int);
+bool marvel_original_frontend_audio_retire(MarvelOriginalFrontendAudio*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_global_pool_runtime.c BYTE 0 =====
+#include "marvel_original_global_pool_runtime.h"
+#include <string.h>
+#define K(s) (MarvelCookedBytes){(const uint8_t*)(s),sizeof(s)-1}
+static bool thread(void*u,uint64_t*out){
+ MarvelOriginalGlobalPoolRuntime*r=u;
+ return r&&r->prepared&&r->read_current_game_thread&&r->read_current_game_thread(r->source_ctx,out);
+}
+static bool class_pool(void*u,const ScenePool*p,uint64_t gen){
+ MarvelOriginalGlobalPoolRuntime*r=u;
+ if(!r||!r->prepared||!p||!gen)return false;
+ MarvelAttackFXRuntime*a=r->ordinary;
+ if(a)for(size_t i=0;i<a->registered_count;i++){
+  const MarvelStage01AttackFXPool*q=a->registered[i];
+  if(q&&p==&q->native_pool){
+   MarvelCookedBytes key={(const uint8_t*)q->key,strlen(q->key)};
+   return gen==q->pool_generation&&marvel_stage01_attack_fx_pool_owns(&a->pools,key,q->allocated_count,true);
+  }
+ }
+ MarvelParticleRuntimeOwner*b=r->particle;
+ if(b&&p==&b->registered_pool)return gen==b->pool_generation&&marvel_particle_runtime_owns_spawnbin(b,K("FX\\SpawnBin"),5,true);
+ MarvelNewspaperParticleOwner*n=r->newspapers;
+ if(n&&p==&n->native_pool){
+  if(gen!=n->pool_generation||p->count!=MARVEL_NEWSPAPER_POOL_SIZE||p->objects!=n->members||strcmp(p->key,"FX\\Newspapers"))return false;
+  for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++)if(!marvel_newspaper_particle_owns_member(n,n->pool+i))return false;
+  return true;
+ }
+ if(p->key&&!strncmp(p->key,"SceneInstance:",14))return r->owns_instance_source_pool&&r->owns_instance_source_pool(r->instance_ctx,p,gen);
+ if(p->key&&(!strncmp(p->key,"Player\\",7)||!strncmp(p->key,"Player/",7))&&r->hero_ctx)
+  return r->owns_hero_source_pool&&r->owns_hero_source_pool(r->hero_ctx,p,gen);
+ if(r->rocket_ctx&&p->key&&(!strcmp(p->key,"FX\\RocketRacoonRocketAttached")||!strcmp(p->key,"FX\\RocketRacoonRocketDetached")))
+  return r->owns_rocket_source_pool&&r->owns_rocket_source_pool(r->rocket_ctx,p,gen);
+ if(r->loose_particle_ctx&&r->owns_loose_particle_source_pool&&r->owns_loose_particle_source_pool(r->loose_particle_ctx,p,gen))return true;
+ return r->owns_other_source_pool&&r->owns_other_source_pool(r->source_ctx,p,gen);
+}
+bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*r,MarvelAttackFXRuntime*a,MarvelParticleRuntimeOwner*b,uint64_t gen,void*u,bool(*current)(void*,uint64_t*),bool(*other)(void*,const ScenePool*,uint64_t)){
+ if(!r||r->prepared||!a||!b||!gen||a->source_generation!=gen||b->source_generation!=gen||!current)return false;
+ r->ordinary=a;r->particle=b;r->source_ctx=u;r->read_current_game_thread=current;r->owns_other_source_pool=other;
+ r->ops=(MarvelOriginalGlobalPoolOps){r,thread,class_pool};r->prepared=true;
+ if(!marvel_original_global_pool_init(&r->dictionary,gen,&r->ops)){memset(r,0,sizeof *r);return false;}
+ return true;
+}
+bool marvel_original_global_pool_runtime_prepare_source_empty(MarvelOriginalGlobalPoolRuntime*r,uint64_t gen,
+ void*u,bool(*current)(void*,uint64_t*),bool(*other)(void*,const ScenePool*,uint64_t),
+ void*lock,bool(*enter)(void*),bool(*leave)(void*))
+{
+ if(!r||r->prepared||!gen||!current||!lock||!enter||!leave)return false;
+ r->source_ctx=u;r->read_current_game_thread=current;r->owns_other_source_pool=other;
+ r->native_lock_ctx=lock;r->native_lock_enter=enter;r->native_lock_leave=leave;
+ r->source_product_mode=true;r->source_ctor_published=true;r->pool_maxes_revision=1;
+ r->ops=(MarvelOriginalGlobalPoolOps){r,thread,class_pool};r->prepared=true;
+ if(!marvel_original_global_pool_init(&r->dictionary,gen,&r->ops)){memset(r,0,sizeof*r);return false;}
+ return true;
+}
+bool marvel_original_global_pool_runtime_reserve_source(MarvelOriginalGlobalPoolRuntime*r,uint64_t gen,
+ void*u,bool(*current)(void*,uint64_t*),bool(*other)(void*,const ScenePool*,uint64_t),
+ void*lock,bool(*enter)(void*),bool(*leave)(void*),void*ctor_ctx,bool(*ctor)(void*,MarvelOriginalPoolGetterVisit,uint64_t*))
+{
+ /* Native tables/lock storage only. No original singleton identity,
+  * source constructor or _poolMaxes publication until actual getter. */
+ if(!ctor_ctx||!ctor||!marvel_original_global_pool_runtime_prepare_source_empty(r,gen,u,current,other,lock,enter,leave))return false;
+ r->source_lazy_reserved=true;r->source_ctor_published=false;r->pool_maxes_revision=0;
+ r->source_ctor_ctx=ctor_ctx;r->construct_source_singleton=ctor;return true;
+}
+bool marvel_original_global_pool_runtime_bind_before_source_max(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*visit)(void*,const ScenePool*,uint64_t)){
+ if(!r||!r->prepared||!r->source_lazy_reserved||r->source_ctor_published||r->before_source_max||!u||!visit)return false;
+ r->source_max_ctx=u;r->before_source_max=visit;return true;
+}
+bool marvel_original_global_pool_runtime_ensure_source_singleton(MarvelOriginalGlobalPoolRuntime*r,MarvelOriginalPoolGetterVisit v)
+{
+ if(!r||!r->prepared||!r->source_product_mode||!r->dictionary.scope_depth||
+    v<MARVEL_POOL_GETTER_PRELOAD_ITERATOR||v>MARVEL_POOL_GETTER_HERO_ADD)return false;
+ uint64_t current=0;if(!thread(r,&current)||current!=r->dictionary.scope_thread)return false;
+ if(!r->source_lazy_reserved)return r->source_ctor_published;
+ if(r->source_ctor_published)return r->source_singleton_identity!=0;
+ if(r->dictionary.count||r->pool_maxes_count||r->pool_maxes_revision||r->source_singleton_identity||
+    !r->construct_source_singleton)return false;
+ uint64_t id=0;
+ if(!r->construct_source_singleton(r->source_ctor_ctx,v,&id)||!id)return false;
+ r->source_singleton_identity=id;r->source_ctor_published=true;r->pool_maxes_revision=1;return true;
+}
+bool marvel_original_global_pool_runtime_attach_source_ordinary(MarvelOriginalGlobalPoolRuntime*r,MarvelAttackFXRuntime*a)
+{
+ if(!r||!r->prepared||!r->source_product_mode||r->ordinary||!a||!a->prepared||a->failed||
+    a->source_generation!=r->dictionary.source_generation||a->registered_count||a->pools.count||
+    !r->dictionary.scope_depth)return false;
+ uint64_t current=0;if(!thread(r,&current)||current!=r->dictionary.scope_thread)return false;
+ r->ordinary=a;return true;
+}
+bool marvel_original_global_pool_runtime_attach_source_particle(MarvelOriginalGlobalPoolRuntime*r,MarvelParticleRuntimeOwner*b)
+{
+ if(!r||!r->prepared||!r->source_product_mode||r->particle||!b||
+    b->source_generation!=r->dictionary.source_generation||b->pool_generation||!r->dictionary.scope_depth)return false;
+ uint64_t current=0;if(!thread(r,&current)||current!=r->dictionary.scope_thread)return false;
+ r->particle=b;return true;
+}
+bool marvel_original_global_pool_runtime_preload_empty_snapshot(MarvelOriginalGlobalPoolRuntime*r,void*u,
+ bool(*owns)(void*,const MarvelOriginalGlobalPoolRuntime*))
+{
+ if(!r||!r->prepared||!r->source_product_mode||r->source_preload_snapshot||!owns||!owns(u,r)||
+    !marvel_original_global_pool_runtime_begin(r))return false;
+ /* Original _poolMaxes=new Dictionary then ToArray before unlocking.
+  * Existing actual _pools dictionary remains untouched. */
+ if(!marvel_original_global_pool_runtime_ensure_source_singleton(r,MARVEL_POOL_GETTER_PRELOAD_ITERATOR)){
+    (void)marvel_original_global_pool_runtime_end(r);return false;
+ }
+ memset(r->pool_maxes,0,sizeof r->pool_maxes);r->pool_maxes_count=0;++r->pool_maxes_revision;r->source_preload_snapshot=true;
+ return marvel_original_global_pool_runtime_end(r);
+}
+bool marvel_original_global_pool_runtime_attach_newspapers(MarvelOriginalGlobalPoolRuntime*r,MarvelNewspaperParticleOwner*n){
+ if(!r||!r->prepared||!n||r->newspapers||!n->prepared||n->generation!=r->dictionary.source_generation||n->registered)return false;
+ r->newspapers=n;return true;
+}
+bool marvel_original_global_pool_runtime_attach_instances(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*owns)(void*,const ScenePool*,uint64_t)){
+ if(!r||!r->prepared||r->instance_ctx||!u||!owns)return false;
+ r->instance_ctx=u;r->owns_instance_source_pool=owns;return true;
+}
+bool marvel_original_global_pool_runtime_attach_heroes(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*owns)(void*,const ScenePool*,uint64_t)){
+ if(!r||!r->prepared||r->hero_ctx||!u||!owns)return false;
+ r->hero_ctx=u;r->owns_hero_source_pool=owns;return true;
+}
+bool marvel_original_global_pool_runtime_attach_rockets(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*owns)(void*,const ScenePool*,uint64_t)){
+ if(!r||!r->prepared||!r->source_product_mode||r->rocket_ctx||!u||!owns||!r->dictionary.scope_depth||(r->source_lazy_reserved&&!r->source_ctor_published))return false;
+ uint64_t current=0;if(!thread(r,&current)||current!=r->dictionary.scope_thread)return false;
+ r->rocket_ctx=u;r->owns_rocket_source_pool=owns;return true;
+}
+bool marvel_original_global_pool_runtime_attach_loose_particles(MarvelOriginalGlobalPoolRuntime*r,void*u,
+ bool(*owns)(void*,const ScenePool*,uint64_t),bool(*guid)(void*,MarvelCookedGuid,bool*)){
+ if(!r||!r->prepared||r->loose_particle_ctx||!u||!owns||!guid)return false;
+ r->loose_particle_ctx=u;r->owns_loose_particle_source_pool=owns;r->read_loose_particle_guid=guid;return true;
+}
+bool marvel_original_global_pool_runtime_register_mode(void*u,ScenePool*p,uint64_t gen,bool persistent){
+ MarvelOriginalGlobalPoolRuntime*r=u;if(!r||!p||!p->key||(r->source_lazy_reserved&&!r->source_ctor_published))return false;
+ size_t before=r->dictionary.count;
+ if(!marvel_original_global_pool_register_mode(&r->dictionary,p,gen,persistent))return false;
+ if(r->source_product_mode&&r->dictionary.count!=before){
+    if(r->before_source_max&&!r->before_source_max(r->source_max_ctx,p,gen))return false;
+    /* Original AddPoolInternal updates _poolMaxes only after actual new
+     * class members finish Init/Dispose/append. Existing AddPool skip
+     * does not rewrite maxes after original standard Preload reset. */
+    size_t i=0;while(i<r->pool_maxes_count&&strcmp(r->pool_maxes[i].key,p->key))++i;
+    if(i>=SCENE_MAX_POOLS)return false;
+    r->pool_maxes[i].key=p->key;r->pool_maxes[i].count=p->count;
+    if(i==r->pool_maxes_count)++r->pool_maxes_count;
+ }
+ return true;
+}
+bool marvel_original_global_pool_runtime_begin(void*u){
+ MarvelOriginalGlobalPoolRuntime*r=u;if(!r||!r->prepared)return false;
+ if(r->source_product_mode&&!r->native_lock_enter(r->native_lock_ctx))return false;
+ if(marvel_original_global_pool_begin(&r->dictionary))return true;
+ if(r->source_product_mode)r->native_lock_leave(r->native_lock_ctx);return false;
+}
+bool marvel_original_global_pool_runtime_end(void*u){
+ MarvelOriginalGlobalPoolRuntime*r=u;if(!r||!marvel_original_global_pool_end(&r->dictionary))return false;
+ return !r->source_product_mode||r->native_lock_leave(r->native_lock_ctx);
+}
+bool marvel_original_global_pool_runtime_register(void*u,ScenePool*p,uint64_t gen){return marvel_original_global_pool_runtime_register_mode(u,p,gen,true);}
+bool marvel_original_global_pool_runtime_owns(void*u,const ScenePool*p,uint64_t gen){
+ MarvelOriginalGlobalPoolRuntime*r=u;if(!r||!r->prepared)return false;
+ if(!r->source_product_mode)return marvel_original_global_pool_owns(&r->dictionary,p,gen);
+ if(!marvel_original_global_pool_runtime_begin(r))return false;
+ bool ok=(!r->source_lazy_reserved||r->source_ctor_published)&&marvel_original_global_pool_owns(&r->dictionary,p,gen);
+ return marvel_original_global_pool_runtime_end(r)&&ok;
+}
+bool marvel_original_global_pool_runtime_adopt_current(MarvelOriginalGlobalPoolRuntime*r){
+ if(!r||!r->prepared||r->source_product_mode||!r->ordinary||!r->particle||!marvel_original_global_pool_runtime_begin(r))return false;
+ bool ok=true;MarvelAttackFXRuntime*a=r->ordinary;MarvelParticleRuntimeOwner*b=r->particle;
+ for(size_t i=0;i<a->registered_count&&ok;i++){
+  const MarvelStage01AttackFXPool*p=a->registered[i];ok=p&&marvel_original_global_pool_runtime_register(r,(ScenePool*)&p->native_pool,p->pool_generation);
+ }
+ if(ok&&b->pool_generation)ok=marvel_original_global_pool_runtime_register(r,&b->registered_pool,b->pool_generation);
+ bool ended=marvel_original_global_pool_runtime_end(r);return ok&&ended;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_global_pool_runtime.h BYTE 0 =====
+#ifndef MARVEL_ORIGINAL_GLOBAL_POOL_RUNTIME_H
+#define MARVEL_ORIGINAL_GLOBAL_POOL_RUNTIME_H
+#include "marvel_original_global_pool_owner.h"
+#include "marvel_attack_fx_runtime.h"
+#include "marvel_particle_runtime_owner.h"
+#include "marvel_newspaper_particle_owner.h"
+/* Concrete product session global pool manager composing actual retained
+ * class owners. Source Scene/coordinator owns thread identity and any later
+ * independently materialized non-FX class pool extension. */
+typedef enum MarvelOriginalPoolGetterVisit {
+ MARVEL_POOL_GETTER_PRELOAD_ITERATOR=1,MARVEL_POOL_GETTER_ATTACK_ADD,MARVEL_POOL_GETTER_HERO_ADD
+} MarvelOriginalPoolGetterVisit;
+typedef struct MarvelOriginalGlobalPoolRuntime {
+ MarvelOriginalGlobalPoolOwner dictionary;
+ MarvelOriginalGlobalPoolOps ops;
+ MarvelAttackFXRuntime *ordinary;
+ MarvelParticleRuntimeOwner *particle;
+ MarvelNewspaperParticleOwner *newspapers;
+ void *source_ctx;
+ bool (*read_current_game_thread)(void*,uint64_t*);
+ bool (*owns_other_source_pool)(void*,const ScenePool*,uint64_t);
+ void *instance_ctx;
+ bool (*owns_instance_source_pool)(void*,const ScenePool*,uint64_t);
+ void *hero_ctx;
+ bool (*owns_hero_source_pool)(void*,const ScenePool*,uint64_t);
+ /* Actual additional loose original ParticleFX owner (e.g. reached
+  * SpawnDumpster). Independent physical class proof must not invoke
+  * this dictionary recursively. GUID scan is separate exact source
+  * member/typed owner proof, not a native array-index guess. */
+ void *loose_particle_ctx;
+ bool (*owns_loose_particle_source_pool)(void*,const ScenePool*,uint64_t);
+ bool (*read_loose_particle_guid)(void*,MarvelCookedGuid,bool*);
+ /* Actual product source GameObjectPoolManager ctor uses one reentrant
+  * native lock across all real preload/game threads. Legacy single-thread
+  * class scopes retain their original logical-lock-only contract. */
+ void *native_lock_ctx;
+ bool (*native_lock_enter)(void*);
+ bool (*native_lock_leave)(void*);
+ uint64_t pool_maxes_revision;
+ size_t pool_maxes_count;
+ struct {const char *key;int count;} pool_maxes[SCENE_MAX_POOLS];
+ /* Actual two original Rocket.Init loose ParticleFX classes. A
+  * separate same-global class owner, no generic other-pool substitution. */
+ void *rocket_ctx;
+ bool (*owns_rocket_source_pool)(void*,const ScenePool*,uint64_t);
+ /* Native storage reservation is NOT actual source singleton publication. */
+ bool source_lazy_reserved,source_ctor_published;
+ uint64_t source_singleton_identity;
+ void*source_ctor_ctx;
+ bool (*construct_source_singleton)(void*,MarvelOriginalPoolGetterVisit,uint64_t*);
+ void *source_max_ctx;
+ bool (*before_source_max)(void*,const ScenePool*,uint64_t);
+ bool source_product_mode,source_preload_snapshot,prepared;
+} MarvelOriginalGlobalPoolRuntime;
+bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,uint64_t generation,void *source_ctx,
+ bool(*read_current_game_thread)(void*,uint64_t*),bool(*owns_other_source_pool)(void*,const ScenePool*,uint64_t));
+/* Actual original global singleton constructor; no AttackList singleton,
+ * room, scope-diagnostic or ParticleFX player class prerequisite. */
+bool marvel_original_global_pool_runtime_prepare_source_empty(MarvelOriginalGlobalPoolRuntime*,uint64_t generation,
+ void *source_ctx,bool(*read_current_source_thread)(void*,uint64_t*),bool(*owns_other_source_pool)(void*,const ScenePool*,uint64_t),
+ void *native_lock_ctx,bool(*native_lock_enter)(void*),bool(*native_lock_leave)(void*));
+/* Attach only real source class owners before their first actual pool
+ * allocation, never adopt class-scoped existing physical members. */
+bool marvel_original_global_pool_runtime_reserve_source(MarvelOriginalGlobalPoolRuntime*,uint64_t,void*,
+ bool(*)(void*,uint64_t*),bool(*)(void*,const ScenePool*,uint64_t),
+ void*,bool(*)(void*),bool(*)(void*),void*,bool(*)(void*,MarvelOriginalPoolGetterVisit,uint64_t*));
+bool marvel_original_global_pool_runtime_bind_before_source_max(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+bool marvel_original_global_pool_runtime_ensure_source_singleton(MarvelOriginalGlobalPoolRuntime*,MarvelOriginalPoolGetterVisit);
+bool marvel_original_global_pool_runtime_attach_source_ordinary(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*);
+bool marvel_original_global_pool_runtime_attach_source_particle(MarvelOriginalGlobalPoolRuntime*,MarvelParticleRuntimeOwner*);
+/* Actual original GameObjectPoolManager.Preload iterator MoveNext: under
+ * singleton lock replace _poolMaxes with a new dictionary, immediately
+ * snapshot its empty ToArray. No source existing pool is removed. */
+bool marvel_original_global_pool_runtime_preload_empty_snapshot(MarvelOriginalGlobalPoolRuntime*,void*,
+ bool(*owns_original_preload_worker)(void*,const MarvelOriginalGlobalPoolRuntime*));
+/* Attach actual distinct Newspaper class owner before first reached source
+ * dynamic missing-pool registration. Does not create pool early. */
+bool marvel_original_global_pool_runtime_attach_newspapers(MarvelOriginalGlobalPoolRuntime*,MarvelNewspaperParticleOwner*);
+/* Actual source instance pool owner is a separate scene-lifetime class
+ * owner and must provide nonrecursive class proof. */
+bool marvel_original_global_pool_runtime_attach_instances(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+bool marvel_original_global_pool_runtime_attach_heroes(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+bool marvel_original_global_pool_runtime_attach_rockets(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+bool marvel_original_global_pool_runtime_attach_loose_particles(MarvelOriginalGlobalPoolRuntime*,void*,
+ bool(*)(void*,const ScenePool*,uint64_t),bool(*)(void*,MarvelCookedGuid,bool*));
+bool marvel_original_global_pool_runtime_register_mode(void*,ScenePool*,uint64_t,bool persistent);
+bool marvel_original_global_pool_runtime_adopt_current(MarvelOriginalGlobalPoolRuntime*);
+bool marvel_original_global_pool_runtime_begin(void*);
+bool marvel_original_global_pool_runtime_end(void*);
+bool marvel_original_global_pool_runtime_register(void*,ScenePool*,uint64_t);
+bool marvel_original_global_pool_runtime_owns(void*,const ScenePool*,uint64_t);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_original_localization.c BYTE 0 =====
+#include "marvel_original_localization.h"
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+/* Original Game LocData..cctor #3662, names and locale prefixes in source order. */
+const MarvelOriginalLocLanguageInfo marvel_original_loc_languages[MARVEL_ORIGINAL_LANGUAGE_COUNT]={
+ {"English","English","en","Global\\Loc\\English"},
+ {"French","Français","fr","Global\\Loc\\French"},
+ {"Japanese","日本語","ja","Global\\Loc\\Japanese"},
+ {"German","Deutsch","de","Global\\Loc\\German"},
+ {"Chinese","中文","cn","Global\\Loc\\Chinese"},
+ {"Spanish","Español (ES)","sp","Global\\Loc\\Spanish"},
+ {"SpanishLATAM","Español (LATAM)","sp-lat","Global\\Loc\\SpanishLATAM"},
+ {"Italian","Italiano","it","Global\\Loc\\Italian"},
+ {"PortugueseBR","Português BR","pt-br","Global\\Loc\\PortugueseBR"},
+ {"Korean","한국어","kr","Global\\Loc\\Korean"},
+ {"ChineseTrad","繁體中文","zh-hant","Global\\Loc\\ChineseTrad"},
+ {"Russian","Русский","ru","Global\\Loc\\Russian"},
+ {"Ukranian","Українська","uk","Global\\Loc\\Ukranian"},
+};
+static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
+static bool same(MarvelCookedBytes a,const char*b){return b&&a.size==strlen(b)&&(!a.size||(a.data&&!memcmp(a.data,b,a.size)));}
+/* Original LocManager.GetStringIndex #11565 calls List<string>.IndexOf.
+ * The ordered source rows remain authoritative; this immutable native
+ * accelerator preserves that exact ordinal/byte equality and missing
+ * result on the strict unique first-language source already admitted.
+ * It never normalizes ID bytes or uses hashes as identity. */
+static uint32_t index_hash(MarvelCookedBytes id){
+ uint32_t h=2166136261u;
+ for(size_t i=0;i<id.size;i++){h^=id.data[i];h*=16777619u;}
+ return h;
+}
+static bool valid_index(size_t cap,size_t count){return cap&&!(cap&(cap-1))&&count&&count<=cap/2&&count<=INT_MAX;}
+static bool index_find(const MarvelOriginalLocRow*rows,size_t count,const uint32_t*buckets,size_t cap,MarvelCookedBytes id,int*out,size_t*empty){
+ if(!out||!rows||!buckets||!valid_index(cap,count)||!id.data||!id.size)return false;
+ size_t at=(size_t)index_hash(id)&(cap-1);
+ for(size_t j=0;j<cap;j++,at=(at+1)&(cap-1)){
+  uint32_t slot=buckets[at];
+  if(!slot){*out=-1;if(empty)*empty=at;return true;}
+  if(slot>count)return false;
+  if(eq(rows[slot-1].id,id)){*out=(int)(slot-1);return true;}
+ }
+ return false;
+}
+bool marvel_original_loc_load(MarvelOriginalLocOwner*o,size_t which,MarvelCookedBytes decoded,uint64_t gen){
+ if(!o||which!=o->loaded||which>=MARVEL_ORIGINAL_LANGUAGE_COUNT||!gen||o->initialized||(o->loaded&&o->generation!=gen))return false;
+ MarvelCookedReader r={.bytes=decoded};MarvelCookedBytes tag;int32_t count;
+ if(!marvel_cooked_string(&r,&tag)||!marvel_cooked_string_equals(tag,"Paris.Engine.Serializer.ListListStringSerializer")||
+    !marvel_cooked_i32(&r,&count)||count<=0||count>100000)return false;
+ if(which&&o->languages[0].count!=(size_t)count)return false;
+ MarvelOriginalLocRow*rows=calloc((size_t)count,sizeof *rows);if(!rows)return false;
+ uint32_t*index=NULL;size_t cap=0;
+ if(!which){
+  if(o->source_index||o->source_index_capacity)goto fail;
+  cap=2;while(cap/2<(size_t)count)cap*=2;
+  index=calloc(cap,sizeof *index);if(!index)goto fail;
+ }else if(!o->source_index||!valid_index(o->source_
