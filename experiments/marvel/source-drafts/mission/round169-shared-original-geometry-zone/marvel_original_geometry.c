@@ -216,3 +216,11 @@ bool marvel_original_camblock_get_path_pos_ratio(const MarvelOriginalCamBlockPat
     if(!o->read_path_ratio(ctx,self,&ratio))return false;
     *out=ratio;return true;
 }
+
+bool marvel_original_camblock_uninit(const MarvelOriginalCamBlockUninitOps *o,void *ctx,MarvelOriginalCamBlock *self)
+{
+    MarvelOriginalWaveContent *list=NULL;
+    if(!o||!self||!o->base_game_object_uninit||!o->base_game_object_uninit(ctx,self)||!o->set_waypoint_container||!o->set_waypoint_container(ctx,self,NULL)||!o->get_wave_content||!o->get_wave_content(ctx,self,&list)||!list||!o->clear_object_list||!o->clear_object_list(ctx,list))return false;
+    list=NULL;
+    return o->get_post_reset_list&&o->get_post_reset_list(ctx,self,&list)&&list&&o->clear_object_list(ctx,list);
+}

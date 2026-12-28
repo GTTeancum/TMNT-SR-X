@@ -15,3 +15,5 @@ The composed entry calls the actual shared duplicate-group implementation direct
 
 ## Shared source Init/AddStates and Done/PathPosRatio
 Actual #728 append every WavesFor1Player occurrence, even duplicate/null, with finally Dispose and fresh clear before #730 actual delegate registration method targets #770/771/772/774 and shared #734 path initialization. Original FSM and handlers remain actual external providers, no fabricated registration. #713 reads source FSM.IsInState(3) then NeverUnlockCamera, #714 ordered nonpositive read invokes shared #734 then always rereads actual field; #726 inverse of genuine shared #753. Build with original round161 end header, round157 wave C. Host 37 Init/AddStates and 35 query checks plus all prior regressions, no gameplay.
+
+Original #729 Uninit: nonvirtual base Uninit then source waypoint setter null, actual wave-content list clear and independently retrieved post-reset list clear. No extra list, FSM or state cleanup. Host 11 new checks plus all geometry regressions; actual source providers unbound.

@@ -131,4 +131,12 @@ typedef struct MarvelOriginalCamBlockPathRatioOps {
     bool (*read_path_ratio)(void *,const MarvelOriginalCamBlock *,float *);
 } MarvelOriginalCamBlockPathRatioOps;
 bool marvel_original_camblock_get_path_pos_ratio(const MarvelOriginalCamBlockPathRatioOps *,void *,const MarvelOriginalCamBlock *,float *);
+typedef struct MarvelOriginalCamBlockUninitOps {
+    bool (*base_game_object_uninit)(void *,MarvelOriginalCamBlock *);
+    bool (*set_waypoint_container)(void *,const MarvelOriginalCamBlock *,const MarvelOriginalWaypointContainer *);
+    bool (*get_wave_content)(void *,const MarvelOriginalCamBlock *,MarvelOriginalWaveContent **);
+    bool (*get_post_reset_list)(void *,MarvelOriginalCamBlock *,MarvelOriginalWaveContent **);
+    bool (*clear_object_list)(void *,MarvelOriginalWaveContent *);
+} MarvelOriginalCamBlockUninitOps;
+bool marvel_original_camblock_uninit(const MarvelOriginalCamBlockUninitOps *,void *,MarvelOriginalCamBlock *);
 #endif
