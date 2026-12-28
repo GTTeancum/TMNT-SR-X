@@ -1,0 +1,7 @@
+# Independent original BaseController constructor and metadata
+Original user-provided ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805, original #19893/#19882/#19883/#19872/#19873. Genuine source base receiver/method qualification required.
+- #19893 actual source String literal "Menu" store to ActiveSet backing field, then inherited Object ctor. No activation call, manager dispatch, physical handle/type write, fabricated device or input.
+- #19882/#19883 exact retained ActiveSet get/set, actual nullable String unchanged. Uses earlier controller/actionset source owner getter, setter only backing field, not activation. Prior write remains if later ctor failure.
+- #19872 reads actual _inputType backing field; #19873 base implementation literal enum 0 only (do not use in place of other virtual overrides). Actual runtime device lookup, input scan, rumble, physical controller state and logger/other methods not in scope.
+- Host strict C99/UBSan PASS12 compact abstract source identities (exact constructor order, null literal, partial failure, raw nullable property and returned enum value). No physical devices/input, Save, native/held, root binding.
+- Reproduce compile module C+fixture only, include recovery-shared-controller-actionset-lifecycle, recovery-shared-input-scalar-source, recovery-shared-input-repeat-lifecycle. No patched headers or prior C link.
