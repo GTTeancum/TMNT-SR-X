@@ -1,0 +1,8 @@
+# Original shared AnimatedObjectControl constructor and retained metadata
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Exact #15116 IL [0000,002c) Color.White and original three R186 Animator/AnimationID/AnimationTextureID child constructors, actual #14049 MenuObject base; [0032,0049) scale1 and Color.White setter. #15119/20 retained color getter/setter, latter actual fresh #15117 Animator then original #16824 typed retained color store. #15127/28 scale getter/setter. All actual typed owners and real complete child/base required; no actual hierarchy, resources, renderer, native or held work. The full original GameObject2d #9330 base completion remains unavailable.
+
+Strict C11 O2 UBSan PASS12 abstract cases for field access and exact color forwarding, actual R186 and MenuObject source linked; positive ctor completion not tested.
+
+    P=marvel-drafts/character/recovery-shared-animated-control-constructor
+    M=marvel-drafts/max; C=marvel-drafts/character; S=marvel-drafts/mission
+    gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -ffunction-sections -fdata-sections -Wl,--gc-sections $(for d in "$M"/recovery-* "$C"/recovery-* "$S"/round*; do printf '%s ' "-I$d"; done) "$P/"*.c "$C/recovery-shared-menu-base-constructors/marvel_original_menu_base_constructors.c" "$C/recovery-shared-frontend-retained-metadata/marvel_original_frontend_retained_metadata.c" "$M/recovery-r186-shared-animation-constructors/marvel_original_animation_constructors.c" -o /tmp/root-animated-control && /tmp/root-animated-control
