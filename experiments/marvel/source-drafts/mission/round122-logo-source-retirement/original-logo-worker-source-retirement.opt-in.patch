@@ -1,0 +1,49 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -71,6 +71,11 @@
+        before Context field publication: source #1825 and base ctor. */
+     bool (*construct_actual_logo)(void*,struct MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,const MarvelStage01NativeBootContextInfo*);
+     bool (*logo_load_context)(void*,uint64_t,const MarvelSourceLogoInfo*);
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++    /* Exact old Logo #20096 source path, including native consumer
++       detach and actual R112 begin/finish local content retirement. */
++    bool (*retire_actual_logo_source)(void*,struct MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,uint64_t,uint64_t);
++#endif
+ #endif
+ } MarvelStage01NativeBootRuntimeOps;
+ typedef struct MarvelStage01NativeBootRuntimeConfig {
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -132,13 +132,22 @@
+     if(!out){SDL_AtomicSet(&r->source_loader_inner_gate,23);return false;}
+     if(q->source_context){
+         SDL_AtomicSet(&r->source_loader_progress,11);
+-        uint64_t old=q->source_context;
++        uint64_t old=q->source_context;bool source_retired=false;
+         if(q->from==MARVEL_BOOT_LOGO){
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++            if(r->ops->retire_actual_logo_source){
++                if(!r->ops->retire_actual_logo_source(r->ops->ctx,r,q,worker,old)||
++                   r->registry.current||!r->registry.count||!r->registry.records[r->registry.count-1].retired)return false;
++                source_retired=true;
++            }else
++#endif
++            {
+             if(!marvel_stage01_native_boot_session_retire_logo(&r->session))return false;
+             SDL_AtomicSet(&r->source_loader_progress,12);
+             uint64_t frame=0;
+             if(!r->ops->read_completed_frame(r->ops->ctx,&frame)||!frame||
+                !marvel_stage01_native_logo_content_retire(&r->logo_content,r,frame,source_owns_logo_retired))return false;
++            }
+         }else if(q->from==MARVEL_BOOT_VIDEO){
+             SDL_AtomicSet(&r->source_loader_progress,13);
+             if(!marvel_stage01_native_boot_session_retire_video(&r->session))return false;
+@@ -158,7 +167,7 @@
+             }
+         }else return false;
+         SDL_AtomicSet(&r->source_loader_progress,15);
+-        if(!marvel_stage01_native_boot_registry_retire(&r->registry,old))return false;
++        if(!source_retired&&!marvel_stage01_native_boot_registry_retire(&r->registry,old))return false;
+     }
+     /* Source LoadContext after KillCurrentContext: complete pending actual
+      * source AssetPack reload if reached, clear ReceivedGameSync, create
