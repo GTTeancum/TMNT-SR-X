@@ -1,0 +1,72 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -11,6 +11,7 @@
+ /* Original native pre-title boot runtime composition. Actual source global
+  * service owners/platform/render/native mutable MainMenu implementation
+  * remain required; no diagnostic scene/readonly title is accepted. */
++struct MarvelStage01NativeBootRuntime;
+ typedef struct MarvelStage01NativeBootRuntimeOps {
+     void *ctx;
+     /* Exact original individual service operations & live global source
+@@ -65,6 +66,12 @@
+     bool (*main_fade_in)(void*,uint64_t,const void*);
+     bool (*main_tick)(void*,uint64_t,uint64_t,float,const void*);
+     bool (*main_draw)(void*,uint64_t,const void*);
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++    /* Exact original #20079 after actual local Content/Path store,
++       before Context field publication: source #1825 and base ctor. */
++    bool (*construct_actual_logo)(void*,struct MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,const MarvelStage01NativeBootContextInfo*);
++    bool (*logo_load_context)(void*,uint64_t,const MarvelSourceLogoInfo*);
++#endif
+ } MarvelStage01NativeBootRuntimeOps;
+ typedef struct MarvelStage01NativeBootRuntimeConfig {
+     const char *logo_anim_manifest,*logo_texture_manifest,*video_manifest;
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -73,6 +73,13 @@
+ }
+ static bool input_type(void*u,unsigned n,const TmnxOriginalPadSample*p,unsigned*t,bool*j){MarvelStage01NativeBootRuntime*r=u;return live(r)&&r->ops->read_original_button_type(r->ops->ctx,n,p,t,j);}
+ static bool owns_logo(void*u,uint64_t id){return reg_context(u,MARVEL_BOOT_LOGO,id);}
++#if defined(TMNX_MARVEL_LOGO_POSITION_SOURCE) && defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE)
++static bool source_logo_load_context(void*u,uint64_t id,const MarvelSourceLogoInfo*l){
++ MarvelStage01NativeBootRuntime*r=u;
++ return owns_logo(r,id)&&r->ops->logo_load_context&&r->ops->logo_load_context(r->ops->ctx,id,l);
++}
++#endif
++
+ static bool texture_update(void*u,uint64_t id){MarvelStage01NativeBootRuntime*r=u;return live(r)&&r->ops->owns_texture_update(r->ops->ctx,id);}
+ static bool texture_retire(void*u,uint64_t id){MarvelStage01NativeBootRuntime*r=u;return live(r)&&r->ops->owns_texture_retired(r->ops->ctx,id);}
+ static bool logo_geom(void*u,uint64_t id,MarvelStage01NativeLogoGeometry*g){MarvelStage01NativeBootRuntime*r=u;return owns_logo(r,id)&&r->ops->logo_geometry(r->ops->ctx,id,g);}
+@@ -164,6 +171,19 @@
+     if(!r->ops->create_context_content(r->ops->ctx,q))return false;
+     const void*main=NULL;
+     SDL_AtomicSet(&r->source_loader_progress,23);
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE)
++    if(q->target==MARVEL_BOOT_LOGO&&r->ops->construct_actual_logo){
++        const MarvelStage01NativeBootContextInfo*shell=r->registry.current;
++        if(!shell||shell!=r->registry.records||!shell->content_shell||!shell->content_assigned||shell->registered||
++            shell->actual_source_object||!shell->source_content_manager||!shell->source_content_manager_identity||
++            shell->ticket!=q->ticket||shell->worker!=worker||shell->kind!=MARVEL_BOOT_LOGO||
++            shell->source_content_path.data!=q->type.data||shell->source_content_path.size!=q->type.size||
++            !q->initial||q->source_context||!worker_identity(r,worker,q)||
++            !r->ops->construct_actual_logo(r->ops->ctx,r,q,shell))return false;
++    }
++#elif defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE)
++    if(q->target==MARVEL_BOOT_LOGO&&r->ops->construct_actual_logo)return false;
++#endif
+     if(q->target==MARVEL_BOOT_MAIN&&(!r->ops->allocate_main(r->ops->ctx,&main)||!main))return false;
+     SDL_AtomicSet(&r->source_loader_progress,24);
+     uint64_t id=0;
+@@ -267,7 +287,11 @@
+         .context_reset=base_reset,.context_tick=reg_base_tick,.context_uninit=base_uninit,.display_shader=shader,.logo_sound_play=source_logo_play,
+         .logo_sound_stop=source_logo_stop,.read_context_fade=source_fade_read,.fade_in=source_fade_in,.fade_out=source_fade_out,
+         .save_loading=save_loading,.someone_pressed=source_pressed,.switch_to_video=source_switch_video,.switch_to_main=source_switch_main,
+-        .video_sampler=sampler,.video_mix=mix,.video_a_or_start=source_skip};
++        .video_sampler=sampler,.video_mix=mix,.video_a_or_start=source_skip
++#if defined(TMNX_MARVEL_LOGO_POSITION_SOURCE) && defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE)
++        ,.logo_load_context=source_logo_load_context
++#endif
++    };
+     r->manager_ops=(MarvelBootContextManagerOps){r,manager_global,owns_request,music,worker_begin,worker_observe,reg_registered,
+         fade_virtual,load_visible,message14,frame,debug_tick,overlays,gates,tick_context,pause_,dlc_tick};
+     r->manager_ops.source_context_state=r->source_context_state;
