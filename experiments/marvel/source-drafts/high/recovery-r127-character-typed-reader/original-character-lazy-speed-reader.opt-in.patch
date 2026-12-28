@@ -1,0 +1,137 @@
+--- a/experiments/marvel/marvel_original_binary_readers.h
++++ b/experiments/marvel/marvel_original_binary_readers.h
+@@ -29,6 +29,12 @@
+  uint64_t generation,manager_identity,readwriters_identity,linked_types_identity,assembly_identity;
+  MarvelOriginalBinaryReader **readwriters,**linked_types;
+  size_t count,linked_count;
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++ /* Actual engine FindCreateReadWriter lazy dictionary entry; never part
++    of ParisSerializers reflection enumeration or linked-Type map. */
++ MarvelOriginalBinaryReader *speed_reader;
++ size_t speed_visits;
++#endif
+  uint8_t assembly_sha[32];
+  const MarvelOriginalBinaryReader *engine_reader,*scene_reader;
+  const MarvelPrologueSceneContentLoad *scene_load;
+@@ -52,6 +58,14 @@
+    execute #10505; original actual worker/source owner qualifies it. */
+ const MarvelOriginalBinaryReader *marvel_original_binary_readers_retained(const MarvelOriginalBinaryReaders*,MarvelCookedBytes);
+ #endif
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++typedef bool (*MarvelCharacterSpeedVisitOwns)(void*,const MarvelOriginalBinaryReaders*,
++    const MarvelSourceObjectCacheItem*,MarvelCookedBytes);
++bool marvel_original_binary_readers_speed_lookup(MarvelOriginalBinaryReaders*,
++    const MarvelSourceObjectCacheItem*,MarvelCookedBytes,void*,MarvelCharacterSpeedVisitOwns,
++    const MarvelOriginalBinaryReader**);
++bool marvel_original_binary_readers_owns_speed(const MarvelOriginalBinaryReaders*,const MarvelOriginalBinaryReader*);
++#endif
+ const MarvelOriginalBinaryType *marvel_original_binary_readers_linked_type(const MarvelOriginalBinaryReaders*,unsigned,unsigned);
+ /* Exact independent R57 #10505/10508 callback. Caller routes its stable
+    root context to this same process owner; tag alone is never sufficient. */
+--- a/experiments/marvel/marvel_original_binary_readers.c
++++ b/experiments/marvel/marvel_original_binary_readers.c
+@@ -64,7 +64,11 @@
+     Original two dictionaries are separately constructed BEFORE base
+     Object and ContextManager.Singleton/EditorMode getter. */
+  if(!identity(r,&r->manager_identity))return fail(r);
+- r->readwriters=calloc(MARVEL_BINARY_READER_COUNT,sizeof *r->readwriters);
++ r->readwriters=calloc(MARVEL_BINARY_READER_COUNT
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++    +1
++#endif
++    ,sizeof *r->readwriters);
+  if(!r->readwriters||!identity(r,&r->readwriters_identity))return fail(r);
+  r->linked_types=calloc(MARVEL_BINARY_READER_COUNT,sizeof *r->linked_types);
+  if(!r->linked_types||!identity(r,&r->linked_types_identity))return fail(r);
+@@ -115,12 +119,41 @@
+  }
+  r->registered=true;return true;
+ }
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++/* ParisEngine.dll TypeDef2940, actual #18356 ctor, #18353 LinkedClass.
++   #10508 does not call LinkedType nor update linked-Type dictionary. */
++static const MarvelOriginalBinaryReaderSpec speed_spec={
++ 2940,18356,18353,0x0600291bu,0x02000b7bu,2,2939,"Paris.Engine.Data.SpeedOnAxisReadWriter"
++};
++static bool speed_shape(const MarvelOriginalBinaryReaders*r){
++ const MarvelOriginalBinaryReader*x=r?r->speed_reader:NULL;
++ return r&&r->readwriters&&r->linked_types&&r->count==MARVEL_BINARY_READER_COUNT+1u&&
++   r->linked_count==MARVEL_BINARY_READER_COUNT&&x&&r->readwriters[MARVEL_BINARY_READER_COUNT]==x&&
++   r->speed_visits&&x->source==&speed_spec&&x->identity>r->assembly_identity&&x->constructed&&
++   x->reader_type.assembly==2&&x->reader_type.type_def==2940&&!x->linked_type_cached&&
++   !x->linked_assembly&&!x->linked_type_def&&!x->linked_type.assembly&&!x->linked_type.type_def;
++}
++#endif
++static bool original_count(const MarvelOriginalBinaryReaders*r){
++ if(r->count==MARVEL_BINARY_READER_COUNT&&r->linked_count==MARVEL_BINARY_READER_COUNT){
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++  return !r->speed_reader&&!r->speed_visits;
++#else
++  return true;
++#endif
++ }
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++ return speed_shape(r);
++#else
++ return false;
++#endif
++}
+ static bool owns_registered_ref(const MarvelOriginalBinaryReaders*r,const MarvelOriginalBinaryReader*x){
+  if(!process_owner(r)||!r->constructed||!r->editor_getter_complete||r->editor_getter_live||!r->assembly_loaded||!r->registered||!r->assembly_identity||!r->manager_identity||!r->readwriters_identity||!r->linked_types_identity||
+    !r->readwriters||!r->linked_types||r->readwriters==r->linked_types||r->manager_identity==r->readwriters_identity||
+    r->manager_identity==r->linked_types_identity||r->readwriters_identity==r->linked_types_identity||
+-   r->assembly_identity<=r->linked_types_identity||memcmp(r->assembly_sha,assembly_digest,32)||r->count!=MARVEL_BINARY_READER_COUNT||r->linked_count!=r->count||!x||!x->source||!x->identity||!x->constructed||!x->linked_type_cached)return false;
+- for(size_t k=0;k<r->count;k++)if(x==r->readwriters[k])
++   r->assembly_identity<=r->linked_types_identity||memcmp(r->assembly_sha,assembly_digest,32)||!original_count(r)||!x||!x->source||!x->identity||!x->constructed||!x->linked_type_cached)return false;
++ for(size_t k=0;k<MARVEL_BINARY_READER_COUNT;k++)if(x==r->readwriters[k])
+   return r->linked_types[k]==x&&x->identity>r->assembly_identity&&x->source==specs+k&&x->linked_assembly==specs[k].linked_assembly&&x->linked_type_def==specs[k].linked_type_def&&x->reader_type.assembly==3&&x->reader_type.type_def==specs[k].type_def&&
+     x->linked_type.assembly==specs[k].linked_assembly&&x->linked_type.type_def==specs[k].linked_type_def;
+  return false;
+@@ -131,9 +164,37 @@
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ const MarvelOriginalBinaryReader *marvel_original_binary_readers_retained(const MarvelOriginalBinaryReaders*r,MarvelCookedBytes tag){
+  if(!process_owner(r)||!r->engine_read||!r->registered||!tag.data||!tag.size)return NULL;
+- for(size_t k=0;k<r->count;k++)
++ for(size_t k=0;k<MARVEL_BINARY_READER_COUNT;k++)
+   if(marvel_cooked_string_equals(tag,specs[k].name)&&owns_registered_ref(r,r->readwriters[k]))return r->readwriters[k];
+  return NULL;
++}
++#endif
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++bool marvel_original_binary_readers_owns_speed(const MarvelOriginalBinaryReaders*r,const MarvelOriginalBinaryReader*x){
++ return live(r)&&r->engine_read&&owns_registered_ref(r,r->engine_reader)&&speed_shape(r)&&x==r->speed_reader;
++}
++bool marvel_original_binary_readers_speed_lookup(MarvelOriginalBinaryReaders*r,
++ const MarvelSourceObjectCacheItem*item,MarvelCookedBytes tag,void*ctx,MarvelCharacterSpeedVisitOwns owns,
++ const MarvelOriginalBinaryReader**out){
++ if(!r||!out||*out||!owns||!marvel_original_binary_readers_owns_engine(r)||
++    !marvel_cooked_string_equals(tag,speed_spec.name)||r->process->paris_object_scope!=2||
++    !item||item->object||item->object_identity||strcmp(item->key,"characters/phylavell")||
++    !marvel_source_object_cache_owns_item(&r->process->typed_global,item)||
++    r->process->typed_global.stack.count!=281||r->process->typed_global.stack.rows[280]!=item||
++    item->parent!=r->process->info_cache.item||
++    !owns(ctx,r,item,tag)||r->speed_visits>=9)return false;
++ if(!r->speed_reader){
++  if(r->count!=MARVEL_BINARY_READER_COUNT||r->linked_count!=MARVEL_BINARY_READER_COUNT||r->speed_visits)return false;
++  MarvelOriginalBinaryReader*x=calloc(1,sizeof *x);
++  if(!x||!identity(r,&x->identity)){free(x);return fail(r);}
++  /* Exact #10508 CreateInstance after engine GetType resolves tag;
++     #18356 base ctor, Dictionary.Add only. No LinkedType call. */
++  x->source=&speed_spec;x->reader_type=(MarvelOriginalBinaryType){2,2940};x->constructed=true;
++  r->speed_reader=x;r->readwriters[r->count++]=x;
++ }else if(!speed_shape(r))return false;
++ ++r->speed_visits;
++ if(!marvel_original_binary_readers_owns_speed(r,r->speed_reader))return fail(r);
++ *out=r->speed_reader;return true;
+ }
+ #endif
+ const MarvelOriginalBinaryType *marvel_original_binary_readers_linked_type(const MarvelOriginalBinaryReaders*r,unsigned assembly,unsigned type_def){
+@@ -150,7 +211,7 @@
+     ParisSerializer name; exact retained serializer assembly resolves it.
+     #10508 the existing Dictionary<Type,BinaryReadWriter> supplies object.
+     No synthetic late per-tag creation in this supported nongeneric route. */
+- for(size_t i=0;i<r->count;i++){
++ for(size_t i=0;i<MARVEL_BINARY_READER_COUNT;i++){
+   const MarvelOriginalBinaryReader*x=r->readwriters[i];const MarvelOriginalBinaryReaderSpec*s=specs+i;
+   if(s->type_def==type&&s->linked_assembly==2&&s->linked_type_def==linked&&
+      marvel_cooked_string_equals(tag,s->name)&&marvel_original_binary_readers_owns_registered(r,x))return x;

@@ -1,0 +1,114 @@
+--- a/experiments/marvel/cooked_stage01_character_info.h
++++ b/experiments/marvel/cooked_stage01_character_info.h
+@@ -7,4 +7,13 @@
+  * exact EOF commits source bytes. Visitor rows emitted before EOF are staging
+  * only. No player selection, native mapping or AttackList claims. */
+ bool marvel_cooked_character_info_read(MarvelCookedBytes,MarvelCookedRoleFieldFn,void *);
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++/* Exact actual typed nested visits around the existing strict source parser.
++   BEFORE follows real tag read, AFTER follows all source fields; wrapped
++   scalar/value is passed before the parent setter, never a fabricated tag. */
++typedef bool (*MarvelCharacterInfoReadVisit)(void*,bool before,MarvelCookedBytes tag,
++ const char*owner,const char*field,size_t ordinal,const MarvelCookedRoleField*);
++bool marvel_cooked_character_info_read_visits(MarvelCookedBytes,MarvelCookedRoleFieldFn,
++ MarvelCharacterInfoReadVisit,void*);
+ #endif
++#endif
+--- a/experiments/marvel/cooked_stage01_character_info.c
++++ b/experiments/marvel/cooked_stage01_character_info.c
+@@ -169,7 +169,20 @@
+     void *ctx;
+     const char *parent;
+     size_t index;
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++    MarvelCharacterInfoReadVisit visit;
++#endif
+ } Sink;
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++static bool visit(const Sink*s,bool before,MarvelCookedBytes t,const char*owner,const char*field,size_t ordinal,const MarvelCookedRoleField*f){
++ return !s->visit||s->visit(s->ctx,before,t,owner,field,ordinal,f);
++}
++#define VISIT(s,b,t,o,f,i,v) visit(s,b,t,o,f,i,v)
++#define VISITOR(s) ,(s)->visit
++#else
++#define VISIT(s,b,t,o,f,i,v) true
++#define VISITOR(s)
++#endif
+ static bool tag(MarvelCookedReader *r,const char *name,MarvelCookedBytes *out)
+ {
+     MarvelCookedBytes t;
+@@ -198,19 +211,21 @@
+             (size_t)n>(r->bytes.size-r->at)/2) return false;
+         f.kind=MARVEL_ROLE_LIST_COUNT; f.value.count=(size_t)n;
+         if (!s->fn(s->ctx,&f)) return false;
+-        Sink child={s->fn,s->ctx,d->name,0};
++        Sink child={s->fn,s->ctx,d->name,0 VISITOR(s)};
+         for (size_t i=0;i<(size_t)n;++i) {
+             child.index=i;
+-            if (!tag(r,type,NULL) || !fields(r,&child,item,schema)) return false;
++            MarvelCookedBytes t={0};
++            if (!tag(r,type,&t)||!VISIT(s,true,t,item,d->name,i,NULL)||
++                !fields(r,&child,item,schema)||!VISIT(s,false,t,item,d->name,i,NULL)) return false;
+         }
+         return true;
+     }
+     case SWAP: {
+         if (s->parent || !tag(r,"ParisSerializer.SwapActionSettingsReadWriter",&f.wire_type)) return false;
+         f.kind=MARVEL_ROLE_NESTED_OBJECT;
+-        if (!s->fn(s->ctx,&f)) return false;
+-        const Sink nested={s->fn,s->ctx,d->name,0};
+-        return fields(r,&nested,"SwapActionSettings",swap);
++        if (!VISIT(s,true,f.wire_type,"SwapActionSettings",d->name,0,NULL)||!s->fn(s->ctx,&f)) return false;
++        const Sink nested={s->fn,s->ctx,d->name,0 VISITOR(s)};
++        return fields(r,&nested,"SwapActionSettings",swap)&&VISIT(s,false,f.wire_type,"SwapActionSettings",d->name,0,NULL);
+     }
+     case FLAG:
+         f.kind=MARVEL_ROLE_BOOL;
+@@ -231,7 +246,7 @@
+         wrapper="Paris.Engine.Data.SpeedOnAxisReadWriter";
+         /* Source SpeedOnAxisReadWriter.Read, three f32 in source order. */
+         f.width=3; f.kind=MARVEL_ROLE_F32;
+-        if (!tag(r,wrapper,&f.wire_type)) return false;
++        if (!tag(r,wrapper,&f.wire_type)||!VISIT(s,true,f.wire_type,owner,d->name,s->index,NULL)) return false;
+         for (size_t i=0;i<f.width;++i) if (!marvel_cooked_f32(r,&f.value.floatv[i])) return false;
+         break;
+     case F1:case F2:case F3:
+@@ -240,7 +255,7 @@
+         break;
+     case ATTACK:
+         f.kind=MARVEL_ROLE_GUID; f.width=2;
+-        if (!tag(r,"ParisSerializer.AttackIDReadWriter",&f.wire_type) ||
++        if (!tag(r,"ParisSerializer.AttackIDReadWriter",&f.wire_type)||!VISIT(s,true,f.wire_type,owner,d->name,s->index,NULL)||
+             !marvel_cooked_guid(r,&f.value.guid[0]) || !marvel_cooked_guid(r,&f.value.guid[1])) return false;
+         break;
+     case DAMAGE:
+@@ -253,11 +268,12 @@
+     case STR:
+     text:
+         f.kind=MARVEL_ROLE_STRING;
+-        if (wrapper && !tag(r,wrapper,&f.wire_type)) return false;
++        if (wrapper && (!tag(r,wrapper,&f.wire_type)||!VISIT(s,true,f.wire_type,owner,d->name,s->index,NULL))) return false;
+         for (size_t i=0;i<f.width;++i) if (!marvel_cooked_string(r,&f.value.text[i])) return false;
+         break;
+     default:return false;
+     }
++    if(f.wire_type.data&&!VISIT(s,false,f.wire_type,owner,d->name,s->index,&f))return false;
+     return s->fn(s->ctx,&f);
+ }
+ static bool fields(MarvelCookedReader *r,const Sink *s,const char *owner,const Field *schema)
+@@ -274,3 +290,15 @@
+     return tag(&r,"ParisSerializer.CharacterInfoReadWriter",NULL) &&
+         fields(&r,&s,"CharacterInfo",character_info) && r.at==bytes.size;
+ }
++
++#ifdef TMNX_MARVEL_CHARACTERINFO_SOURCE_READ
++bool marvel_cooked_character_info_read_visits(MarvelCookedBytes bytes,MarvelCookedRoleFieldFn fn,
++ MarvelCharacterInfoReadVisit source_visit,void*ctx){
++ if(!bytes.data||!fn||!source_visit)return false;
++ MarvelCookedReader r={.bytes=bytes};const Sink s={fn,ctx,NULL,0,source_visit};
++ MarvelCookedBytes t={0};
++ return tag(&r,"ParisSerializer.CharacterInfoReadWriter",&t)&&
++  VISIT(&s,true,t,"CharacterInfo",NULL,0,NULL)&&fields(&r,&s,"CharacterInfo",character_info)&&
++  r.at==bytes.size&&VISIT(&s,false,t,"CharacterInfo",NULL,0,NULL);
++}
++#endif
