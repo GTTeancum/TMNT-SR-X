@@ -1,0 +1,76 @@
+diff -urN old/experiments/marvel/marvel_source_direction_id_constructors.c new/experiments/marvel/marvel_source_direction_id_constructors.c
+--- old/experiments/marvel/marvel_source_direction_id_constructors.c	2026-12-28 07:51:24.830536178 -0500
++++ new/experiments/marvel/marvel_source_direction_id_constructors.c	2026-12-28 07:51:24.857360671 -0500
+@@ -1,31 +1,33 @@
+ #include "marvel_source_direction_id_constructors.h"
++static const MarvelSourceInputScalarOps *owner_scalar(const MarvelSourceControllerActionSetOps *o)
++{return o&&o->lifecycle?o->lifecycle->scalar:0;}
+ static const MarvelSourceInputScalarOps *scalar(const MarvelSourceInputDirectionIdBindingOps *o)
+-{return o&&o->lookup&&o->lookup->actionset&&o->lookup->actionset->lifecycle?o->lookup->actionset->lifecycle->scalar:0;}
++{return o&&o->lookup?owner_scalar(o->lookup->actionset):0;}
+ /* #11601–04 direct fields. Actual logical metadata, no resolved handle. */
+ bool marvel_source_logical_steam_handle_get_action_name(const MarvelSourceLogicalSteamInputHandleOps *o,const MarvelSourceLogicalSteamInputHandle *h,const MarvelSourceInputSetName **out)
+ {
+-    const MarvelSourceInputScalarOps *s=o?scalar(o->owner):0;
++    const MarvelSourceInputScalarOps *s=o?owner_scalar(o->owner):0;
+     const MarvelSourceInputSetName *v=0;
+     if(!s||!h||!out||!o->read_action_name||!o->read_action_name(s->ctx,h,&v))return false;
+     *out=v;return true;
+ }
+ bool marvel_source_logical_steam_handle_set_action_name(const MarvelSourceLogicalSteamInputHandleOps *o,const MarvelSourceLogicalSteamInputHandle *h,const MarvelSourceInputSetName *v)
+-{const MarvelSourceInputScalarOps *s=o?scalar(o->owner):0;return s&&h&&o->write_action_name&&o->write_action_name(s->ctx,h,v);}
++{const MarvelSourceInputScalarOps *s=o?owner_scalar(o->owner):0;return s&&h&&o->write_action_name&&o->write_action_name(s->ctx,h,v);}
+ bool marvel_source_logical_steam_handle_get_source(const MarvelSourceLogicalSteamInputHandleOps *o,const MarvelSourceLogicalSteamInputHandle *h,int32_t *out)
+ {
+-    const MarvelSourceInputScalarOps *s=o?scalar(o->owner):0;
++    const MarvelSourceInputScalarOps *s=o?owner_scalar(o->owner):0;
+     int32_t v;
+     if(!s||!h||!out||!o->read_handle_source||!o->read_handle_source(s->ctx,h,&v))return false;
+     *out=v;return true;
+ }
+ bool marvel_source_logical_steam_handle_set_source(const MarvelSourceLogicalSteamInputHandleOps *o,const MarvelSourceLogicalSteamInputHandle *h,int32_t v)
+-{const MarvelSourceInputScalarOps *s=o?scalar(o->owner):0;return s&&h&&o->write_handle_source&&o->write_handle_source(s->ctx,h,v);}
++{const MarvelSourceInputScalarOps *s=o?owner_scalar(o->owner):0;return s&&h&&o->write_handle_source&&o->write_handle_source(s->ctx,h,v);}
+ /* #11607 exact Object, incoming String.ToLower (actual managed culture,
+  * no guessed case fold), ActionName store, HandleSource store. Null input
+  * fails at callvirt only after Object. Never asks Steam for anything. */
+ bool marvel_source_logical_steam_handle_ctor(const MarvelSourceLogicalSteamInputHandleOps *o,const MarvelSourceLogicalSteamInputHandle *h,const MarvelSourceInputSetName *name,int32_t source)
+ {
+-    const MarvelSourceInputScalarOps *s=o?scalar(o->owner):0;
++    const MarvelSourceInputScalarOps *s=o?owner_scalar(o->owner):0;
+     const MarvelSourceInputSetName *v=0;
+     return s&&h&&o->object_ctor&&o->object_ctor(s->ctx,h)&&name&&
+         o->string_to_lower&&o->string_to_lower(s->ctx,name,&v)&&v&&
+@@ -53,7 +55,7 @@
+     const MarvelSourceInputScalarOps *s=o?scalar(o->base):0;
+     const MarvelSourceLogicalSteamInputHandle *h=0;
+     return s&&prefix(o,id)&&marvel_source_direction_id_base_ctor_string(o->base,id,name)&&
+-        o->logical_handle&&o->logical_handle->owner==o->base&&o->reserve_logical_handle&&
++        o->logical_handle&&o->base->lookup&&o->logical_handle->owner==o->base->lookup->actionset&&o->reserve_logical_handle&&
+         o->reserve_logical_handle(s->ctx,&h)&&h&&
+         marvel_source_logical_steam_handle_ctor(o->logical_handle,h,name,3)&&
+         o->write_logical_handle&&o->write_logical_handle(s->ctx,id,h);
+diff -urN old/experiments/marvel/marvel_source_direction_id_constructors.h new/experiments/marvel/marvel_source_direction_id_constructors.h
+--- old/experiments/marvel/marvel_source_direction_id_constructors.h	2026-12-28 07:51:24.830625490 -0500
++++ new/experiments/marvel/marvel_source_direction_id_constructors.h	2026-12-28 07:51:24.857260833 -0500
+@@ -5,7 +5,7 @@
+  * metadata; neither get_Handle nor get_Valid is implemented here. */
+ typedef struct MarvelSourceLogicalSteamInputHandle MarvelSourceLogicalSteamInputHandle;
+ typedef struct MarvelSourceLogicalSteamInputHandleOps {
+-    const MarvelSourceInputDirectionIdBindingOps *owner;
++    const MarvelSourceControllerActionSetOps *owner;
+     bool (*object_ctor)(void *,const MarvelSourceLogicalSteamInputHandle *);
+     bool (*string_to_lower)(void *,const MarvelSourceInputSetName *,const MarvelSourceInputSetName **);
+     bool (*read_action_name)(void *,const MarvelSourceLogicalSteamInputHandle *,const MarvelSourceInputSetName **);
+diff -urN old/experiments/marvel/verify_source_direction_id_constructors.c new/experiments/marvel/verify_source_direction_id_constructors.c
+--- old/experiments/marvel/verify_source_direction_id_constructors.c	2026-12-28 07:51:24.830565271 -0500
++++ new/experiments/marvel/verify_source_direction_id_constructors.c	2026-12-28 07:51:24.857417635 -0500
+@@ -79,7 +79,7 @@
+     MarvelSourceControllerActionSetOps owner={0};owner.lifecycle=&life;owner.read_action_sets=read_sets;owner.begin_sets=begin_sets;owner.move_next_set=move_set;owner.current_set=current_set;owner.dispose_sets=dispose_sets;
+     MarvelSourceInputActionLookupOps lookup={0};lookup.actionset=&owner;lookup.get_directions=get_directions;lookup.begin_directions=begin_directions;lookup.move_next_direction=move_direction;lookup.current_direction=current_direction;lookup.dispose_directions=dispose_directions;lookup.get_direction_name=direction_name;lookup.compare_name=compare;
+     MarvelSourceInputDirectionIdBindingOps ops={&lookup,object_ctor,write_name,read_name,raise_body,empty_name,set_id_body,default_body,singleton,write_action};
+-    MarvelSourceLogicalSteamInputHandleOps h={&ops,handle_ctor,lower,get_lower,set_lower,get_src,set_src};
++    MarvelSourceLogicalSteamInputHandleOps h={&owner,handle_ctor,lower,get_lower,set_lower,get_src,set_src};
+     MarvelSourceDirectionIdCtorOps c={&ops,&h,zero,prev,curr,dz,reserve,publish};
+     const MarvelSourceInputSetName *out=&names[3];int32_t v=-99;
+     bool ok=route==0?marvel_source_direction_id_ctor(&c,&id):
