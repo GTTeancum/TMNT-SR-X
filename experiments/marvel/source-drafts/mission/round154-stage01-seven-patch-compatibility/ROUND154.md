@@ -1,0 +1,11 @@
+# R154 exact independent seven-patch source composition
+
+Fresh verification-only of prior R148 six source drafts and R152 optional actual Intro readiness corrected source, all exact immutable known safe predecessors. No earlier R139/High R134 patch integration, startup restoration, header closure retry, held scope, full C translation-unit compile, native build/link/guest, root activation, actual selected actor, input or consent. Source-only work and pre-existing isolated branch fixtures, not a gameplay claim.
+
+Fresh isolated tree contains only four changed C files and three exact declarations needed by previous fixtures. All seven input SHA256 matched R148/R152 frozen reports. Apply Max R151 → Max R153 → Max R154 → Max R155 → Max R156 → Mission R143 → Mission R152. Every exact dry-run and replay `patch -p1 --fuzz=0`: no conflict/fuzzy merge; the previously known R153 runtime +6 (R151), R154 first-live two +3 (R153), R156 first-live +7 (R155) context line offsets only. Mission R143 and R152 exact single file hunks no offset. `diff -qr` verified four changed files only, unchanged declaration files. All seven final SHA256 match frozen R148/R152 respective outputs. Final changed Git content identities:
+- `cooked_stage01_cinematic_bridge.c` `03d3bd5d71b70fd5507e3c3591fcdd47b3615fbc` (R152 only).
+- `marvel_stage01_native_first_live.c` `61698156d98fb63ab7bc6b886f03b8c5ab4b36d4` (R153–R156 custom opt-ins).
+- `marvel_stage01_original_starting_wave.c` `8c4b2adb30c9506baf6a2646cf24ce9942af87df` (R143 only).
+- `marvel_stage01_source_hero_runtime.c` `f6d589734640413b4a2df9f941cff7aef190a107` (R151/R153).
+
+All six pre-existing exact host fragment scripts reran on fresh final composed sources: web class route30/30; direction/facing12/12; sprint16/16; walking animation18/18; idle animation8/8; actual Scene.IsReadyForCutsceneLock callback-order16/16. **100/100 isolated callback/branch fixture cases PASS** (R148 84 + R152 16). Prior R143 only exact replay no isolated unit/native compile proof. No new fixture/stub. No C/H source modifications beyond exact prior patch text. R149/R150 exact native header mismatch/no compile conclusions unchanged; no actual Scene.Ready latch patch (R153 audit only). Existing safe source owner/actual context bindings still required and not activated by this verification.
