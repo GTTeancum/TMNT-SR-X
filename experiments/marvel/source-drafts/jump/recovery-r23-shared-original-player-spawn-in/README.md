@@ -1,0 +1,2 @@
+# Original shared Player.SpawnIn #9598
+Original actual Scene/Playfield and height query order, original spawnAtStart/forced comparison, genuine cast/PlayerInfo virtual setter, source CurrentCharacterInfo/hero identity/drop gates, actual logical SoundID request callback only (no output), original shared #9596 child method false. No substitute spawn/player/terrain, no actual actor/input/sound/native/held. Host abstract fixture links real source SelectStartState.

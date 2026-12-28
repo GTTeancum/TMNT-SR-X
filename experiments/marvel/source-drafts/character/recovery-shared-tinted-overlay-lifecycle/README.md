@@ -1,0 +1,2 @@
+# Original shared TintedOverlay Init/Uninit and indexed-shader query
+Game #1273/#1274 direct existing Overlay source; actual EditorMode, real AnimatorData getter and #16987 indexed field check, exact shader getter and actual external constructor slot selection, same retained FX field and actual Init/Uninit source calls. No actual graphics/FX allocation or asset loading, native or root. Host abstract linked fixture.
