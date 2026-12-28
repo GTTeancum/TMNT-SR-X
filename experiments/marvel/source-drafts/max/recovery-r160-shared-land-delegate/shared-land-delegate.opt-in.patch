@@ -1,0 +1,39 @@
+--- a/experiments/marvel/marvel_stage01_native_first_live.c
++++ b/experiments/marvel/marvel_stage01_native_first_live.c
+@@ -771,8 +771,27 @@
+     return !yes || visit(b,MARVEL_PLAYER_UPDATE_FLYING,dt,d.x!=0.f||d.y!=0.f,d,NULL);
+ }
+ 
++/* Resolve the actual retained state delegate, not an authored actor or
++ * component flag. Reusable for original Player virtual state dispatch. */
++static const MarvelNativeHeroStateSpec *source_state_delegate(
++    const MarvelStage01DetachedBody *b,unsigned state)
++{
++    if (!b || !b->plan || !b->plan->lease) return NULL;
++    const MarvelNativeHeroClassSpec *spec=marvel_native_hero_class_spec(b->plan->lease->input);
++    if (!spec || b->source_class!=spec || b->source_state_count!=spec->state_count ||
++        state>=spec->state_count || state>=MARVEL_NATIVE_HERO_MAX_STATES) return NULL;
++    const MarvelNativeHeroStateBinding *binding=&b->source_states[state];
++    return binding->source==spec->states+state && binding->actual_owner==&b->player &&
++        binding->ordinal==state ? binding->source:NULL;
++}
++
+ static bool land_state(MarvelStage01DetachedBody *b,int phase,float dt)
+ {
++    const MarvelNativeHeroStateSpec *source=source_state_delegate(b,10);
++    if (!source || !source->virtual_delegate || !source->declared || !source->resolved ||
++        strcmp(source->declared,"Player.StateLand")) return false;
++    const bool web=!strcmp(source->resolved,"WebUsingPlayer.StateLand");
++    if (!web && strcmp(source->resolved,"Player.StateLand")) return false;
+     Character *c=&b->player.c;
+     if (phase==STEP_CONSTRUCTOR) {
+         c->speed=(Vec3){0,0,0};
+@@ -789,7 +808,7 @@
+         }
+         /* WebUsingPlayer.StateLand calls Player base first then reaches
+          * actual same WebSwing.AlreadyActivated=false, PreventActivate=false. */
+-        return !b->has_web || visit(b,MARVEL_PLAYER_WEB_LAND_RESET,0,false,zero,NULL);
++        return !web || visit(b,MARVEL_PLAYER_WEB_LAND_RESET,0,false,zero,NULL);
+     }
+     if (phase==STEP_TICK) {
+         bool yes,moved;
