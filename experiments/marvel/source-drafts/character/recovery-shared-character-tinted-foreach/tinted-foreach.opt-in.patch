@@ -1,0 +1,43 @@
+--- a/marvel_original_character_component_foreach.h
++++ b/marvel_original_character_component_foreach.h
+@@ -1,6 +1,6 @@
+ #ifndef MARVEL_ORIGINAL_CHARACTER_COMPONENT_FOREACH_H
+ #define MARVEL_ORIGINAL_CHARACTER_COMPONENT_FOREACH_H
+-#include "marvel_original_overlay_lifecycle.h"
++#include "marvel_original_tinted_overlay_lifecycle.h"
+ typedef enum MarvelCharacterComponentForeachMethod { MARVEL_CHAR_INIT_FOREACH=5363,MARVEL_CHAR_RESET_FOREACH=5379,MARVEL_CHAR_UNINIT_FOREACH=5364 } MarvelCharacterComponentForeachMethod;
+ typedef struct MarvelCharacterComponentForeachOps {
+     const MarvelComponentLifecycleOps *component;
+@@ -11,6 +11,7 @@
+     bool (*current)(void *,const MarvelOriginalAnimatedObjectCall *,MarvelOriginalAnimatorRef,MarvelOriginalAnimatorRef *);
+     bool (*dispose)(void *,const MarvelOriginalAnimatedObjectCall *,MarvelOriginalAnimatorRef);
+     bool (*resolve_virtual_visit)(void *,const MarvelOriginalAnimatedObjectCall *,MarvelOriginalAnimatorRef,MarvelComponentMethod,unsigned *,MarvelOriginalComponentCall *);
++    const MarvelTintedOverlayLifecycleOps *tinted;
+ } MarvelCharacterComponentForeachOps;
+ MarvelComponentStatus marvel_original_character_component_foreach(const MarvelCharacterComponentForeachOps *,void *,const MarvelOriginalAnimatedObjectCall *,MarvelCharacterComponentForeachMethod);
+ #endif
+--- a/marvel_original_character_component_foreach.c
++++ b/marvel_original_character_component_foreach.c
+@@ -7,6 +7,11 @@
+     if(!ref||!o->resolve_virtual_visit||!o->resolve_virtual_visit(c,a,ref,slot,&method,&child)||child.component!=ref||!child.source_visit||child.source_visit==a->source_visit)return false;
+     if(method==(unsigned)slot)return marvel_original_component_base_lifecycle(o->component,c,&child,slot)==DONE;
+     if(method==(unsigned)overlay_method)return marvel_original_overlay_lifecycle(o->overlay,c,&child,overlay_method,false)==DONE;
++    if((slot==MARVEL_COMPONENT_INIT&&method==1273u)||(slot==MARVEL_COMPONENT_UNINIT&&method==1274u)||(slot==MARVEL_COMPONENT_RESET&&method==1275u)){
++        if(!o->tinted||!o->tinted->common||!o->overlay||o->tinted->common->overlay!=o->overlay)return false;
++        if(slot==MARVEL_COMPONENT_RESET)return marvel_original_tinted_overlay_reset(o->tinted->common,c,&child)==DONE;
++        return marvel_original_tinted_overlay_lifecycle(o->tinted,c,&child,slot==MARVEL_COMPONENT_INIT?MARVEL_TINTED_OVERLAY_INIT:MARVEL_TINTED_OVERLAY_UNINIT)==DONE;
++    }
+     return false;
+ }
+ MarvelComponentStatus marvel_original_character_component_foreach(const MarvelCharacterComponentForeachOps*o,void*c,const MarvelOriginalAnimatedObjectCall*a,MarvelCharacterComponentForeachMethod m){
+--- a/verify-original-character-component-foreach.c
++++ b/verify-original-character-component-foreach.c
+@@ -35,7 +35,7 @@
+  const MarvelComponentLifecycleOps component={.owns_component_body=base_own,.components_field=field};
+  const MarvelOriginalAnimatorInitOps anim={.ctx=f,.owns_body=animator_own};
+  const MarvelOverlayLifecycleOps overlay={.animator=&anim,.owns_body=overlay_own,.animator_field=animator_field,.animator_visit=anim_visit};
+- const MarvelCharacterComponentForeachOps o={&component,&overlay,owns_foreach,get_enum,move,current,dispose,resolve};
++ const MarvelCharacterComponentForeachOps o={&component,&overlay,owns_foreach,get_enum,move,current,dispose,resolve,0};
+  const MarvelOriginalAnimatedObjectCall a={ACTOR,100};MarvelComponentStatus r=marvel_original_character_component_foreach(&o,f,&a,f->method);
+  if(r!=want||strcmp(t,f->trace))fprintf(stderr,"actual %s %d expected %s %d\n",f->trace,(int)r,t,(int)want);
+  assert(r==want&&!strcmp(t,f->trace)&&f->dispose_calls==(retired?1u:0u));++cases;

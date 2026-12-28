@@ -1,0 +1,29 @@
+#ifndef MARVEL_ORIGINAL_CHARACTER_INIT_RECEIPTS_H
+#define MARVEL_ORIGINAL_CHARACTER_INIT_RECEIPTS_H
+#include "marvel_original_animator_play_request.h"
+typedef enum MarvelCharacterInitPhase { MARVEL_CHAR_INIT_BASE=0,MARVEL_CHAR_INIT_OVERLAY,MARVEL_CHAR_INIT_FLASH,MARVEL_CHAR_INIT_ANIMATION_BINDING,MARVEL_CHAR_INIT_COMBAT_SERVICES,MARVEL_CHAR_INIT_SHADOW,MARVEL_CHAR_INIT_POST_SHADOW,MARVEL_CHAR_INIT_COMPONENT_FOREACH,MARVEL_CHAR_INIT_PHASE_COUNT } MarvelCharacterInitPhase;
+typedef struct MarvelCharacterInitAdmission {
+ MarvelOriginalAnimatedObjectCall root,source;
+ MarvelCharacterInitPhase phase;
+ unsigned entry,exit;
+ uint64_t previous_completion,admission_identity;
+} MarvelCharacterInitAdmission;
+typedef struct MarvelCharacterInitCompletion {
+ MarvelOriginalAnimatedObjectCall root,source;
+ MarvelCharacterInitPhase phase;
+ uint64_t admission_identity,completion_identity;
+} MarvelCharacterInitCompletion;
+typedef struct MarvelCharacterInitReceiptChain {
+ MarvelOriginalAnimatedObjectCall root;
+ unsigned next;
+ bool initialized,pending;
+ MarvelCharacterInitAdmission active;
+ uint64_t previous_completion;
+ uint64_t source_visits[MARVEL_CHAR_INIT_PHASE_COUNT],admissions[MARVEL_CHAR_INIT_PHASE_COUNT],completions[MARVEL_CHAR_INIT_PHASE_COUNT];
+} MarvelCharacterInitReceiptChain;
+bool marvel_original_character_init_boundary(MarvelCharacterInitPhase,unsigned *,unsigned *);
+bool marvel_original_character_init_chain_begin(MarvelCharacterInitReceiptChain *,const MarvelOriginalAnimatedObjectCall *);
+bool marvel_original_character_init_chain_admit(MarvelCharacterInitReceiptChain *,const MarvelCharacterInitAdmission *);
+bool marvel_original_character_init_chain_complete(MarvelCharacterInitReceiptChain *,const MarvelCharacterInitCompletion *);
+bool marvel_original_character_init_chain_ready(const MarvelCharacterInitReceiptChain *);
+#endif
