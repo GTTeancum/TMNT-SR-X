@@ -1,0 +1,40 @@
+--- a/experiments/marvel/marvel_stage01_native_first_live.c
++++ b/experiments/marvel/marvel_stage01_native_first_live.c
+@@ -704,9 +704,13 @@
+     if (!update_motion_anim(b,true)) return false;
+     c->localTimer+=dt;
+     if (!current_run_speed(b,&speed)) return false;
+-    if (speed==0.f && !visit(b,MARVEL_PLAYER_SPRINT_START,0,false,zero,NULL)) return false;
+     MarvelSourceDirection d;
+-    if (!direction(b,&d) || !visit(b,MARVEL_PLAYER_SPRINT_UPDATE,dt,d.x!=0.f||d.y!=0.f,zero,NULL)) return false;
++    /* #9780 at 0230 skips the entire Sprint.Start/GetDirection/Update
++     * group unless the actual CurrentRunSpeed is zero. */
++    if (speed==0.f) {
++        if (!visit(b,MARVEL_PLAYER_SPRINT_START,0,false,zero,NULL) ||
++            !direction(b,&d) || !visit(b,MARVEL_PLAYER_SPRINT_UPDATE,dt,d.x!=0.f||d.y!=0.f,zero,NULL)) return false;
++    }
+     if (!predicate(b,MARVEL_PLAYER_KO,&yes)) return false;
+     if (yes) return next(b,30);
+     if (!predicate(b,MARVEL_PLAYER_SWAP,&yes)) return false;
+@@ -756,12 +760,16 @@
+             }
+         }
+     }
+-    if (fabsf(d.x)>=fabsf(d.y) && d.x!=0.f) {
++    /* #9780 at 044a: vertical dominance and opposite horizontal
++     * direction share the original conditional room-exit/state6 tail. */
++    bool walk=fabsf(d.x)<fabsf(d.y);
++    if (!walk && d.x!=0.f) {
+         if (!o->read_sprint_direction(o->ctx,b,&dir)) return false;
+-        if ((float)((d.x>0)-(d.x<0))!=dir) {
+-            if (!predicate(b,MARVEL_PLAYER_SPRINT_ROOM_EXIT,&room_exit)) return false;
+-            if (!room_exit) return next(b,6);
+-        }
++        walk=(float)((d.x>0)-(d.x<0))!=dir;
++    }
++    if (walk) {
++        if (!predicate(b,MARVEL_PLAYER_SPRINT_ROOM_EXIT,&room_exit)) return false;
++        if (!room_exit) return next(b,6);
+     }
+     float vertical;
+     if (!setting(b,"SprintMaxVerticalSpeed",&vertical)) return false;
