@@ -1,0 +1,89 @@
+diff -urN old/experiments/marvel/marvel_source_input_action_id_constructors.c new/experiments/marvel/marvel_source_input_action_id_constructors.c
+--- old/experiments/marvel/marvel_source_input_action_id_constructors.c	2026-12-28 08:08:57.240042966 -0500
++++ new/experiments/marvel/marvel_source_input_action_id_constructors.c	2026-12-28 08:08:57.268826229 -0500
+@@ -26,6 +26,15 @@
+     return handle_prefix(ops,s,id)&&marvel_source_scalar_id_base_ctor(ops->base,id);
+ }
+ 
++/* Shared original #11586 prefix boundary. Not a complete named ctor:
++ * caller must invoke actual #11587 before publishing the object. */
++bool marvel_source_input_action_id_ctor_named_prefix(const MarvelSourceInputActionIdCtorOps *ops,
++                                                const MarvelSourceScalarId *id,const MarvelSourceInputSetName *name)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return handle_prefix(ops,s,id)&&marvel_source_scalar_id_base_ctor_string(ops->base,id,name);
++}
++
+ /* #11586 named original prefix then exact #11828 on supplied String,
+  * then actual #11587 tail, qualified external provider mandatory. No
+  * skipped tail or fake handle if unavailable; prior source writes retained. */
+@@ -33,6 +42,6 @@
+                                                 const MarvelSourceScalarId *id,const MarvelSourceInputSetName *name)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+-    return handle_prefix(ops,s,id)&&marvel_source_scalar_id_base_ctor_string(ops->base,id,name)&&
++    return marvel_source_input_action_id_ctor_named_prefix(ops,id,name)&&
+         ops->update_steam_input_handle&&ops->update_steam_input_handle(s->ctx,id);
+ }
+diff -urN old/experiments/marvel/marvel_source_input_action_id_constructors.h new/experiments/marvel/marvel_source_input_action_id_constructors.h
+--- old/experiments/marvel/marvel_source_input_action_id_constructors.h	2026-12-28 08:08:57.241291811 -0500
++++ new/experiments/marvel/marvel_source_input_action_id_constructors.h	2026-12-28 08:08:57.268884305 -0500
+@@ -20,4 +20,6 @@
+  * Named tail remains external; no physical input/device access. */
+ bool marvel_source_input_action_id_ctor(const MarvelSourceInputActionIdCtorOps *,const MarvelSourceScalarId *);
+ bool marvel_source_input_action_id_ctor_string(const MarvelSourceInputActionIdCtorOps *,const MarvelSourceScalarId *,const MarvelSourceInputSetName *);
++/* Bounded original #11586 prefix, NOT complete until actual #11587. */
++bool marvel_source_input_action_id_ctor_named_prefix(const MarvelSourceInputActionIdCtorOps *,const MarvelSourceScalarId *,const MarvelSourceInputSetName *);
+ #endif
+diff -urN old/experiments/marvel/marvel_source_menu_controller_id_reset.c new/experiments/marvel/marvel_source_menu_controller_id_reset.c
+--- old/experiments/marvel/marvel_source_menu_controller_id_reset.c	2026-12-28 08:08:57.242658842 -0500
++++ new/experiments/marvel/marvel_source_menu_controller_id_reset.c	2026-12-28 08:08:57.268944083 -0500
+@@ -3,7 +3,7 @@
+  * ordered two direction and thirteen scalar named ID newobj/setter calls.
+  * Prior successfully published fields survive failed later source operation.
+  * No old-field read, cache reuse, activation or Tick. */
+-bool marvel_source_menu_controller_reset_ids(const MarvelSourceMenuControllerIdResetOps *o,const MarvelSourceScalarController *c)
++bool marvel_source_menu_controller_reset_ids_with_constructors(const MarvelSourceMenuControllerIdResetOps *o,const MarvelSourceScalarController *c,void *ctor_ctx,MarvelSourceMenuConstructDirectionId direction_ctor,MarvelSourceMenuConstructScalarId scalar_ctor)
+ {
+     const MarvelSourceControllerActionSetOps *owner=o&&o->metadata&&o->metadata->base?o->metadata->base->owner:0;
+     const MarvelSourceInputScalarOps *s=owner&&owner->lifecycle?owner->lifecycle->scalar:0;
+@@ -37,15 +37,24 @@
+         const MarvelSourceInputSetName *name=0;
+         const MarvelSourceDirectionId *id=0;
+         if(!o->get_literal||!o->get_literal(s->ctx,directions[i].literal,&name)||!name||
+-           !o->construct_direction_id||!o->construct_direction_id(s->ctx,name,&id)||!id||
++           !direction_ctor||!direction_ctor(ctor_ctx,name,&id)||!id||
+            !marvel_source_menu_controller_set_direction_id(o->metadata,c,directions[i].field,id))return false;
+     }
+     for(unsigned i=0;i<sizeof actions/sizeof actions[0];++i){
+         const MarvelSourceInputSetName *name=0;
+         const MarvelSourceScalarId *id=0;
+         if(!o->get_literal||!o->get_literal(s->ctx,actions[i].literal,&name)||!name||
+-           !o->construct_scalar_id||!o->construct_scalar_id(s->ctx,name,&id)||!id||
++           !scalar_ctor||!scalar_ctor(ctor_ctx,name,&id)||!id||
+            !marvel_source_menu_controller_set_scalar_id(o->metadata,c,actions[i].field,id))return false;
+     }
+     return true;
+ }
++
++/* Original qualified external-constructor entry unchanged. Explicit
++ * adapter context is only for sharing the same source traversal. */
++bool marvel_source_menu_controller_reset_ids(const MarvelSourceMenuControllerIdResetOps *o,const MarvelSourceScalarController *c)
++{
++    const MarvelSourceControllerActionSetOps *owner=o&&o->metadata&&o->metadata->base?o->metadata->base->owner:0;
++    const MarvelSourceInputScalarOps *s=owner&&owner->lifecycle?owner->lifecycle->scalar:0;
++    return s&&marvel_source_menu_controller_reset_ids_with_constructors(o,c,s->ctx,o->construct_direction_id,o->construct_scalar_id);
++}
+diff -urN old/experiments/marvel/marvel_source_menu_controller_id_reset.h new/experiments/marvel/marvel_source_menu_controller_id_reset.h
+--- old/experiments/marvel/marvel_source_menu_controller_id_reset.h	2026-12-28 08:08:57.244066757 -0500
++++ new/experiments/marvel/marvel_source_menu_controller_id_reset.h	2026-12-28 08:08:57.268970462 -0500
+@@ -31,4 +31,9 @@
+ } MarvelSourceMenuControllerIdResetOps;
+ /* Original logical Reset method only. No actual controller/root invocation. */
+ bool marvel_source_menu_controller_reset_ids(const MarvelSourceMenuControllerIdResetOps *,const MarvelSourceScalarController *);
++/* Shared exact traversal with explicitly qualified source construction
++ * adapter; original source context remains untouched. */
++typedef bool (*MarvelSourceMenuConstructDirectionId)(void *,const MarvelSourceInputSetName *,const MarvelSourceDirectionId **);
++typedef bool (*MarvelSourceMenuConstructScalarId)(void *,const MarvelSourceInputSetName *,const MarvelSourceScalarId **);
++bool marvel_source_menu_controller_reset_ids_with_constructors(const MarvelSourceMenuControllerIdResetOps *,const MarvelSourceScalarController *,void *,MarvelSourceMenuConstructDirectionId,MarvelSourceMenuConstructScalarId);
+ #endif
