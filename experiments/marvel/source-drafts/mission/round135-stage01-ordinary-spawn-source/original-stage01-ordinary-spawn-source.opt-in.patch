@@ -1,0 +1,83 @@
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
+@@ -1,6 +1,9 @@
+ #include "marvel_stage01_product_scene_spawn_players.h"
+ #include <math.h>
+ #include <limits.h>
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_SPAWN_SOURCE
++#include "marvel_stage01_ordinary_spawn_source.h"
++#endif
+ #ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
+ #include "marvel_stage01_original_frame_owner.h"
+ #ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
+@@ -53,7 +56,13 @@
+ {
+  if(!o||o->prepared||!r||!c||!x||!l||!p||!p->id||!s||!s->ctx||!s->owns_original_phase||
+     !s->owns_original_players||!s->owns_original_scene_dictionary||!s->read_joining_network_game||
+-    !s->read_can_cleanup_removed_players||!s->visit_spawn_after_local_gates||!s->cleanup_removed_players)return false;
++    !s->read_can_cleanup_removed_players||
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_SPAWN_SOURCE
++    s->visit_spawn_after_local_gates||
++#else
++    !s->visit_spawn_after_local_gates||
++#endif
++    !s->cleanup_removed_players)return false;
+  *o=(MarvelStage01ProductSceneSpawnPlayers){.room=r,.common=c,.registry=x,.original=l,.players=p,.source=s,
+    .room_generation=r->room_generation,.participants=p->id,.prepared=true};
+  return owner(o)||fail(o);
+@@ -159,6 +168,15 @@
+ #endif
+  return v&&phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v);
+ }
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_SPAWN_SOURCE
++bool marvel_stage01_spawn_owns_ordinary(const MarvelStage01ProductSceneSpawnPlayers*o,const MarvelSourcePlayer*p,bool at,bool force)
++{
++ return o&&o->ordinary&&o->ordinary_inflight&&p&&o->ordinary_player==p&&
++   o->ordinary_at==at&&o->ordinary_force==force&&o->source_initialized&&
++   spawn_scope(o,o->ordinary_scope)&&dictionary(o)&&p->local&&p->live&&
++   marvel_source_player(o->players,p->id)==p;
++}
++#endif
+ /* Same original #13182 pass used by Reset and the ordinary source frame.
+    Preserve original short-circuits and actual cleanup after enumeration.
+    v==0 is the separately authenticated actual fixed occurrence. */
+@@ -191,8 +209,16 @@
+       separate source owner, never converted to a local true outcome. */
+    if(!p->local)return fail(o);
+    bool spawned=false;SPAWN_COUNT(positive_calls);
++   #ifdef TMNX_MARVEL_SCENE_ORDINARY_SPAWN_SOURCE
++   if(!o->ordinary||o->ordinary_inflight)return fail(o);
++   o->ordinary_player=p;o->ordinary_scope=v;o->ordinary_at=at;o->ordinary_force=force;o->ordinary_inflight=true;
++   bool ok=marvel_stage01_ordinary_spawn_visit(o->ordinary,p,at,zero,force,&spawned);
++   o->ordinary_inflight=false;o->ordinary_player=NULL;o->ordinary_scope=0;
++   if(!ok||!spawn_scope(o,v)||!dictionary(o))return fail(o);
++#else
+    if(!o->source->visit_spawn_after_local_gates(o->source->ctx,o->room,p,at,zero,force,&spawned)||
+       !spawn_scope(o,v)||!dictionary(o))return fail(o);
++#endif
+    if(spawned){any=true;SPAWN_COUNT(spawned);}
+  }
+  bool enabled=false;
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
+@@ -62,6 +62,12 @@
+     MarvelStage01OriginalRoomLifecycle *original;
+     MarvelSourcePlayerManager *players;
+     const MarvelStage01ProductSceneSpawnSource *source;
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_SPAWN_SOURCE
++    struct MarvelStage01OrdinarySpawnOwner *ordinary;
++    MarvelSourcePlayer *ordinary_player;
++    unsigned ordinary_scope;
++    bool ordinary_at,ordinary_force,ordinary_inflight;
++#endif
+     uint64_t room_generation,participants;
+     unsigned reset_visit,spawn_players_visits,initialization_writes,cleanup_visits;
+     size_t player_visits,early_uninitialized_refusals,joining_refusals,disabled_spawner_refusals,positive_calls,spawned;
+@@ -117,4 +123,7 @@
+     struct MarvelNYCutProgram*,const struct MarvelNYCutAction*,uint64_t);
+ #endif
+ #endif
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_SPAWN_SOURCE
++bool marvel_stage01_spawn_owns_ordinary(const MarvelStage01ProductSceneSpawnPlayers*,const MarvelSourcePlayer*,bool,bool);
++#endif
+ #endif
