@@ -1,0 +1,16 @@
+# R138/R125 — original first CharacterInfo typed return and cache publication
+
+Combined independent source-only Max and High audits of the selected R108 native root and original managed EXE/serializer method identities. This is the next reconstructed original method boundary, not an actual typed file load result or an independent format investigation.
+
+## Existing reader owner
+
+The selected `marvel_original_binary_reader_specs.inc` whole-reader registration contains CharacterInfo reader TypeDef 155, ctor 914, assembly 3 serializer linked to game TypeDef 201 in assembly 1. The generic retained binary reader registry is the existing owner; the specialized private reader selector is not an appropriate substitute (its assembly-2 restriction is for a different owner). The original nested reader registrations include AttackInfo 146 -> game 189, CustomSwap 156 -> game 202, MoveListInfo 173 -> game 162. The earlier strict CharacterInfo projection performs count/collect traversals; those are not two actual original virtual Read calls. Reuse typed backing only under one actual registered Begin/Read/End cycle and publication of the same returned object. CharacterInfo is a plain object, not a ParisObject; never attach an invented GUID or unlink owner.
+
+## Original recursive cache boundary
+
+- Actual original #20055 logical key route and #9777 recursive monitor/cache notice must reach the same retained publisher and actual normalized key from native FileInfo. The next source cache item is index280, parent retained Info index279; this stack does not pop in the prior source path. Prior expected loaded278/stack280/FNA270/Graphics278; after the first successful source publication only, loaded279/stack281 with FNA/Graphics unchanged. These are prospective source audit expectations, not guest facts.
+- Actual original #10502 saves source scope1, enters scope2. Actual registered reader #911 allocates the original plain CharacterInfo object, invokes its genuine constructor and virtual read, and returns the same typed object after Begin/End; all five distinct actual lists from R137 are preserved. Each nested typed return is followed by its original individual list Add, not a fabricated projected aggregate append.
+- Actual #2477 AnimationSetPath setter follows the source EditorMode=false branch, without Animator/Texture acquisition at this occurrence. Restore scope1 after returned read/EndRead before source cache Obj, prune/TryAdd, Time, DONE, Monitor.Exit. #1106 tests nonnull/Disabled and only then appends the returned object to the same actual reserved CharacterManager list.
+- Next implementation gates: explicit source-reader begin/read/publish/owns/abort identity and retained nested list-entry/Add receipts, with correct failure unwind. No raw fallback, early whole catalog, public CharacterManager singleton, completed Save reset, Save registration, or GameMenu return is implied. Exact first file/key must come first from the actual R108 native receipt, never a forced roster.
+
+R108 already stages all 15 authentic raw CharacterInfo files; current next source scope needs no conversion, format changes, hero texture package or emulator rerun until the actual selected typed owner is wired.
