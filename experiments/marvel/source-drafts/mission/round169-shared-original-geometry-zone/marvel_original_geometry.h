@@ -41,4 +41,39 @@ typedef struct MarvelOriginalCamBlockLimitsOps {
     bool (*source_math_max)(void *,float,float,float *);
 } MarvelOriginalCamBlockLimitsOps;
 bool marvel_original_camblock_find_zone_limits(const MarvelOriginalCamBlockLimitsOps *,void *,const MarvelOriginalCamBlock *);
+typedef struct MarvelOriginalPoint {int32_t x,y;} MarvelOriginalPoint;
+typedef struct MarvelOriginalGeometryPointOps {
+    bool (*source_rectangle_center)(void *,MarvelOriginalRectangle,MarvelOriginalPoint *);
+    bool (*source_rectangle_edge)(void *,MarvelOriginalRectangle,MarvelOriginalRectangleEdge,int32_t *);
+    bool (*source_conv_r4_i4)(void *,int32_t,float *);
+    bool (*source_vector2_ctor)(void *,float,float,MarvelOriginalVector2 *);
+} MarvelOriginalGeometryPointOps;
+bool marvel_original_point_to_vector2(const MarvelOriginalGeometryPointOps *,void *,MarvelOriginalPoint,MarvelOriginalVector2 *);
+bool marvel_original_rectangle_corner(const MarvelOriginalGeometryPointOps *,void *,MarvelOriginalRectangle,MarvelOriginalRectangleEdge,MarvelOriginalRectangleEdge,MarvelOriginalVector2 *);
+typedef struct MarvelOriginalContextManager MarvelOriginalContextManager;
+typedef struct MarvelOriginalScene2d MarvelOriginalScene2d;
+typedef struct MarvelOriginalWaypointSequence MarvelOriginalWaypointSequence;
+typedef struct MarvelOriginalGameObject2d MarvelOriginalGameObject2d;
+typedef struct MarvelOriginalCamBlockPathOps {
+    MarvelOriginalCamBlockLimitsOps limits;
+    bool (*source_rectangle_center)(void *,MarvelOriginalRectangle,MarvelOriginalPoint *);
+    bool (*source_conv_r4_i4)(void *,int32_t,float *);
+    bool (*get_context_manager)(void *,const MarvelOriginalContextManager **);
+    bool (*get_serializing)(void *,const MarvelOriginalContextManager *,bool *);
+    bool (*get_active_scene)(void *,const MarvelOriginalScene2d **);
+    bool (*get_waypoint_objects)(void *,const MarvelOriginalScene2d *,const MarvelOriginalWaypointSequence **);
+    bool (*first_or_default)(void *,const MarvelOriginalWaypointSequence *,const MarvelOriginalGameObject2d **);
+    bool (*cast_waypoint)(void *,const MarvelOriginalGameObject2d *,const MarvelOriginalWaypointContainer **);
+    bool (*set_waypoint_container)(void *,const MarvelOriginalCamBlock *,const MarvelOriginalWaypointContainer *);
+    bool (*write_midpoint_ratio)(void *,const MarvelOriginalCamBlock *,float);
+    bool (*read_midpoint_ratio)(void *,const MarvelOriginalCamBlock *,float *);
+    bool (*midpoint_ratio_ref)(void *,const MarvelOriginalCamBlock *,float **);
+    bool (*path_ratio_ref)(void *,const MarvelOriginalCamBlock *,float **);
+    bool (*write_path_ratio)(void *,const MarvelOriginalCamBlock *,float);
+    bool (*write_path_pos)(void *,const MarvelOriginalCamBlock *,MarvelOriginalVector2);
+    bool (*get_trigger_point)(void *,const MarvelOriginalCamBlock *,int32_t *);
+    bool (*source_vector2_subtract)(void *,MarvelOriginalVector2,MarvelOriginalVector2,MarvelOriginalVector2 *);
+    bool (*source_vector2_add)(void *,MarvelOriginalVector2,MarvelOriginalVector2,MarvelOriginalVector2 *);
+} MarvelOriginalCamBlockPathOps;
+bool marvel_original_camblock_update_path_trigger_pos(const MarvelOriginalCamBlockPathOps *,void *,const MarvelOriginalCamBlock *);
 #endif

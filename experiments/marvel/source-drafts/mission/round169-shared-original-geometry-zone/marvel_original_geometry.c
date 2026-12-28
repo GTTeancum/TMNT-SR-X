@@ -70,3 +70,66 @@ bool marvel_original_camblock_find_zone_limits(const MarvelOriginalCamBlockLimit
     }
     return true;
 }
+
+bool marvel_original_point_to_vector2(const MarvelOriginalGeometryPointOps *o,void *ctx,MarvelOriginalPoint p,MarvelOriginalVector2 *out)
+{
+    float x,y;MarvelOriginalVector2 value;
+    if(!o||!out||!o->source_conv_r4_i4||!o->source_conv_r4_i4(ctx,p.x,&x)||!o->source_conv_r4_i4(ctx,p.y,&y)||!o->source_vector2_ctor||!o->source_vector2_ctor(ctx,x,y,&value))return false;
+    *out=value;return true;
+}
+bool marvel_original_rectangle_corner(const MarvelOriginalGeometryPointOps *o,void *ctx,MarvelOriginalRectangle r,MarvelOriginalRectangleEdge xe,MarvelOriginalRectangleEdge ye,MarvelOriginalVector2 *out)
+{
+    int32_t x,y;float fx,fy;MarvelOriginalVector2 value;
+    if(!o||!out||!o->source_rectangle_edge||!o->source_rectangle_edge(ctx,r,xe,&x)||!o->source_conv_r4_i4||!o->source_conv_r4_i4(ctx,x,&fx)||!o->source_rectangle_edge(ctx,r,ye,&y)||!o->source_conv_r4_i4(ctx,y,&fy)||!o->source_vector2_ctor||!o->source_vector2_ctor(ctx,fx,fy,&value))return false;
+    *out=value;return true;
+}
+static bool path_center(const MarvelOriginalGeometryPointOps *o,void *ctx,MarvelOriginalRectangle r,MarvelOriginalVector2 *out)
+{
+    MarvelOriginalPoint p;
+    return o->source_rectangle_center&&o->source_rectangle_center(ctx,r,&p)&&marvel_original_point_to_vector2(o,ctx,p,out);
+}
+static bool path_waypoint(const MarvelOriginalCamBlockPathOps *o,void *ctx,const MarvelOriginalCamBlock *self,const MarvelOriginalWaypointContainer **w)
+{
+    *w=NULL;return o->limits.get_waypoint_container&&o->limits.get_waypoint_container(ctx,self,w);
+}
+bool marvel_original_camblock_update_path_trigger_pos(const MarvelOriginalCamBlockPathOps *o,void *ctx,const MarvelOriginalCamBlock *self)
+{
+    const MarvelOriginalContextManager *cm=NULL;
+    const MarvelOriginalWaypointContainer *w=NULL;
+    bool serializing;
+    if(!o||!self||!o->get_context_manager||!o->get_context_manager(ctx,&cm)||!cm||!o->get_serializing||!o->get_serializing(ctx,cm,&serializing))return false;
+    if(serializing)return true;
+    if(!path_waypoint(o,ctx,self,&w))return false;
+    if(!w){
+        const MarvelOriginalScene2d *scene=NULL;
+        if(!o->get_active_scene||!o->get_active_scene(ctx,&scene))return false;
+        if(scene){
+            const MarvelOriginalWaypointSequence *seq=NULL;
+            const MarvelOriginalGameObject2d *first=NULL;
+            if(!o->get_active_scene(ctx,&scene)||!scene||!o->get_waypoint_objects||!o->get_waypoint_objects(ctx,scene,&seq)||!seq||!o->first_or_default||!o->first_or_default(ctx,seq,&first)||!o->cast_waypoint||!o->cast_waypoint(ctx,first,&w)||!o->set_waypoint_container||!o->set_waypoint_container(ctx,self,w))return false;
+        }
+    }
+    if(!path_waypoint(o,ctx,self,&w))return false;
+    if(!w)return true;
+    MarvelOriginalGeometryPointOps p={o->source_rectangle_center,o->limits.source_rectangle_edge,o->source_conv_r4_i4,o->limits.source_vector2_ctor};
+    MarvelOriginalRectangle r;
+    MarvelOriginalVector2 center,pos,selected,corner,delta,scaled,probe;
+    float *ref=NULL,mid,ratio=0.0f;
+    int32_t trigger;
+    if(!o->write_midpoint_ratio||!o->write_midpoint_ratio(ctx,self,0.0f)||!marvel_original_camblock_get_zone_at_world_pos(&o->limits.zone,ctx,self,&r)||!path_waypoint(o,ctx,self,&w)||!path_center(&p,ctx,r,&center)||!o->midpoint_ratio_ref||!o->midpoint_ratio_ref(ctx,self,&ref)||!ref||!w||!o->limits.get_closest_pos||!o->limits.get_closest_pos(ctx,w,center,false,ref,&pos)||!o->write_path_pos||!o->write_path_pos(ctx,self,pos)||!o->get_trigger_point||!o->get_trigger_point(ctx,self,&trigger))return false;
+    if(trigger==1){
+        if(!o->read_midpoint_ratio||!o->read_midpoint_ratio(ctx,self,&mid)||!o->write_path_ratio||!o->write_path_ratio(ctx,self,mid))return false;
+    }else{
+        static const MarvelOriginalRectangleEdge x[4]={MARVEL_ORIGINAL_EDGE_LEFT,MARVEL_ORIGINAL_EDGE_RIGHT,MARVEL_ORIGINAL_EDGE_LEFT,MARVEL_ORIGINAL_EDGE_RIGHT};
+        static const MarvelOriginalRectangleEdge y[4]={MARVEL_ORIGINAL_EDGE_TOP,MARVEL_ORIGINAL_EDGE_TOP,MARVEL_ORIGINAL_EDGE_BOTTOM,MARVEL_ORIGINAL_EDGE_BOTTOM};
+        if(!o->read_midpoint_ratio||!o->read_midpoint_ratio(ctx,self,&mid)||!path_center(&p,ctx,r,&selected))return false;
+        for(unsigned i=0;i<4;++i){
+            if(!marvel_original_rectangle_corner(&p,ctx,r,x[i],y[i],&corner)||!path_waypoint(o,ctx,self,&w)||!w||!o->limits.get_closest_pos(ctx,w,corner,false,&ratio,&pos))return false;
+            if(i!=0&&!(ratio>=0.0f))continue;
+            if(!o->read_midpoint_ratio(ctx,self,&mid))return false;
+            if(ratio<mid)selected=corner;
+        }
+        if(!path_center(&p,ctx,r,&center)||!o->source_vector2_subtract||!o->source_vector2_subtract(ctx,center,selected,&delta)||!o->limits.source_vector2_multiply||!o->limits.source_vector2_multiply(ctx,delta,0.66f,&scaled)||!o->source_vector2_add||!o->source_vector2_add(ctx,selected,scaled,&probe)||!path_waypoint(o,ctx,self,&w)||!o->path_ratio_ref||!o->path_ratio_ref(ctx,self,&ref)||!ref||!w||!o->limits.get_closest_pos(ctx,w,probe,false,ref,&pos)||!o->write_path_pos(ctx,self,pos))return false;
+    }
+    return marvel_original_camblock_find_zone_limits(&o->limits,ctx,self);
+}
