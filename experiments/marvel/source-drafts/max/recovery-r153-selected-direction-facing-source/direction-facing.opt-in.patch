@@ -1,0 +1,38 @@
+--- a/experiments/marvel/marvel_stage01_source_hero_runtime.c
++++ b/experiments/marvel/marvel_stage01_source_hero_runtime.c
+@@ -725,6 +725,9 @@
+         if(paused)return true;}
+     if(!room_ops(r)->input_direction||!room_ops(r)->input_direction(room_ops(r)->ctx,b,out)||!isfinite(out->x)||!isfinite(out->y))return false;
+     if(out->x||out->y)return true;
++    /* #9628 checks the same retained _playerBotDir for nonzero before
++     * querying original HasAuthority. Neutral is already the source result. */
++    if(!e->bot_direction.x&&!e->bot_direction.y)return true;
+     if(!authority(r,b,&auth))return false;
+     if(auth)*out=e->bot_direction;
+     return true;
+--- a/experiments/marvel/marvel_stage01_native_first_live.c
++++ b/experiments/marvel/marvel_stage01_native_first_live.c
+@@ -640,13 +640,16 @@
+     if (d.x!=0.f) {
+         bool want=d.x<0.f;b->player.lastMovementFlip=want;
+         if (c->obj.flipped!=want && name_is(b,marvel_stage01_first_live_idle_anim(c))) {
+-            /* Actual Nova/Spiderman TurnAnim is empty. Character.TurnToFacePosition
+-             * therefore uses Character.Face; preserve position-addition branch. */
+-            if (c->cls->turnAnim[0]) return false;
+-            if (!isfinite(c->obj.pos.x)) return false;
+-            float target=c->obj.pos.x+d.x;
+-            if (!c->turningAround && target!=c->obj.pos.x &&
+-                !flip(b,target<c->obj.pos.x)) return false;
++            /* #5398 returns immediately if this actual Character is already
++             * turning, before the AnimationID read. The positively qualified
++             * empty TurnAnim slot invokes #5553 Face(Vector3), whose X test
++             * is strict less-than, including an equal-X false write. */
++            if (!c->turningAround) {
++                if (c->cls->turnAnim[0]) return false;
++                if (!isfinite(c->obj.pos.x)) return false;
++                float target=c->obj.pos.x+d.x;
++                if (!flip(b,target<c->obj.pos.x)) return false;
++            }
+         } else if (!c->turningAround && !flip(b,want)) return false;
+     }
+     float z=c->maxSpeed.z; /* source reads after reached turn processing */
