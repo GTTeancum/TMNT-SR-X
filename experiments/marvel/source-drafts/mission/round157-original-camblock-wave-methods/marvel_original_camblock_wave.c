@@ -125,3 +125,79 @@ bool marvel_original_camblock_has_duplicate(const MarvelOriginalCamBlockDuplicat
         *out=true;return true;
     }
 }
+
+static bool closure_item(const MarvelOriginalWaveDuplicateGroupOps *o,void *ctx,const MarvelOriginalDuplicateClosure *c,MarvelOriginalCamBlock *self,const MarvelOriginalWaveInfo **out)
+{
+    int32_t i;const MarvelOriginalWaveList *list=NULL;
+    return self&&o->duplicate.wave.get_waves&&o->duplicate.wave.get_waves(ctx,self,&list)&&o->closure_read_i&&o->closure_read_i(ctx,c,&i)&&list&&o->duplicate.wave.list_item&&o->duplicate.wave.list_item(ctx,list,i,out);
+}
+static bool need_predicate(const MarvelOriginalWaveDuplicateGroupOps *o,void *ctx,const MarvelOriginalDuplicateClosure *c,const MarvelOriginalWaveToDuplicate *record,bool *out)
+{
+    const MarvelOriginalGroupId *lhs=NULL,*rhs=NULL;MarvelOriginalCamBlock *self=NULL;const MarvelOriginalWaveInfo *w=NULL;
+    if(!record||!o->need_read_group||!o->need_read_group(ctx,record,&lhs)||!o->closure_read_self||!o->closure_read_self(ctx,c,&self)||!closure_item(o,ctx,c,self,&w)||!w||!o->duplicate.get_group_id||!o->duplicate.get_group_id(ctx,w,&rhs))return false;
+    *out=lhs==rhs;return true;
+}
+static bool add_need(const MarvelOriginalWaveDuplicateGroupOps *o,void *ctx,MarvelOriginalDuplicateClosure *c,MarvelOriginalCamBlock *self,MarvelOriginalWaveDuplicateList *needs,int32_t j)
+{
+    const MarvelOriginalDuplicatePredicate *pred=NULL;MarvelOriginalWaveToDuplicate *need=NULL;MarvelOriginalDuplicateIndexList *idx=NULL;
+    if(!o->closure_read_predicate||!o->closure_read_predicate(ctx,c,&pred))return false;
+    if(!pred){if(!o->new_predicate||!o->new_predicate(ctx,o,c,need_predicate,&pred)||!pred||!o->closure_write_predicate||!o->closure_write_predicate(ctx,c,pred))return false;}
+    if(!o->needs_find||!o->needs_find(ctx,needs,pred,&need))return false;
+    if(!need){
+        const MarvelOriginalWaveInfo *w=NULL;const MarvelOriginalGroupId *group=NULL;
+        if(!o->new_need||!o->new_need(ctx,&need)||!need||!closure_item(o,ctx,c,self,&w)||!w||!o->duplicate.get_group_id||!o->duplicate.get_group_id(ctx,w,&group)||!o->need_write_group||!o->need_write_group(ctx,need,group)||!o->need_write_size||!o->need_write_size(ctx,need,1)||!o->needs_add||!o->needs_add(ctx,needs,need))return false;
+    }else{
+        int32_t size;
+        if(!o->need_read_size||!o->need_read_size(ctx,need,&size)||!o->need_write_size||!o->need_write_size(ctx,need,increment_index(size)))return false;
+    }
+    return o->get_duplicate_indexes&&o->get_duplicate_indexes(ctx,self,&idx)&&idx&&o->indexes_add&&o->indexes_add(ctx,idx,j);
+}
+static bool scan_duplicate_needs(const MarvelOriginalWaveDuplicateGroupOps *o,void *ctx,MarvelOriginalDuplicateClosure *c,MarvelOriginalCamBlock *self,MarvelOriginalWaveDuplicateList *needs)
+{
+    const MarvelOriginalCamBlockWaveOps *w=&o->duplicate.wave;
+    for(;;){
+        int32_t i,n,j;MarvelOriginalDuplicateIndexList *idx=NULL;bool contains;
+        if(!o->closure_read_i(ctx,c,&i)||!count_of_waves(w,self,&n))return false;
+        if(i>=n)break;
+        if(!o->get_duplicate_indexes||!o->get_duplicate_indexes(ctx,self,&idx)||!o->closure_read_i(ctx,c,&i)||!idx||!o->indexes_contains||!o->indexes_contains(ctx,idx,i,&contains))return false;
+        if(!contains){
+            if(!o->closure_read_i(ctx,c,&i))return false;
+            j=increment_index(i);
+            for(;;){
+                const MarvelOriginalWaveInfo *a=NULL,*b=NULL;const MarvelOriginalSourceString *left=NULL,*right=NULL;bool equal;int32_t am,bm;
+                if(!count_of_waves(w,self,&n))return false;
+                if(j>=n)break;
+                if(!closure_item(o,ctx,c,self,&a)||!duplicate_group_name(&o->duplicate,a,&left)||!item_of_waves(w,self,j,&b)||!duplicate_group_name(&o->duplicate,b,&right)||!o->duplicate.source_string_equal||!o->duplicate.source_string_equal(ctx,left,right,&equal))return false;
+                if(equal){
+                    if(!closure_item(o,ctx,c,self,&a)||!a||!w->read_available_difficulty||!w->read_available_difficulty(ctx,a,&am)||!item_of_waves(w,self,j,&b)||!b||!w->read_available_difficulty(ctx,b,&bm))return false;
+                    if(((uint32_t)am&(uint32_t)bm)&&!add_need(o,ctx,c,self,needs,j))return false;
+                }
+                j=increment_index(j);
+            }
+        }
+        if(!o->closure_read_i(ctx,c,&i)||!o->closure_write_i(ctx,c,increment_index(i)))return false;
+    }
+    return true;
+}
+static bool publish_needs(const MarvelOriginalWaveDuplicateGroupOps *o,void *ctx,MarvelOriginalWaveDuplicateList *needs)
+{
+    MarvelOriginalWaveDuplicateEnumerator *e=NULL;bool ok=true,more;
+    if(!o->open_needs||!o->dispose_needs||!o->open_needs(ctx,needs,&e)||!e)return false;
+    for(;;){
+        const MarvelOriginalWaveToDuplicate *need=NULL;const MarvelOriginalGameObjectPoolManager *pool=NULL;const MarvelOriginalGroupId *group=NULL;int32_t size;
+        if(!o->move_need||!o->move_need(ctx,e,&more)){ok=false;break;}
+        if(!more)break;
+        if(!o->current_need||!o->current_need(ctx,e,&need)||!o->get_pool_manager||!o->get_pool_manager(ctx,&pool)||!need||!o->need_read_group||!o->need_read_group(ctx,need,&group)||!o->need_read_size||!o->need_read_size(ctx,need,&size)||!pool||!o->add_instanced_group_pool||!o->add_instanced_group_pool(ctx,pool,group,size,false,0)){ok=false;break;}
+    }
+    if(!o->dispose_needs(ctx,e))ok=false;
+    return ok;
+}
+bool marvel_original_camblock_handle_multiple_instance_groups(const MarvelOriginalWaveDuplicateGroupOps *o,MarvelOriginalCamBlock *self)
+{
+    if(!o||!self)return false;
+    void *ctx=o->duplicate.wave.ctx;MarvelOriginalDuplicateClosure *c=NULL;const MarvelOriginalContextManager *cm=NULL;MarvelOriginalWaveDuplicateList *needs=NULL;bool editor;
+    if(!o->new_closure||!o->new_closure(ctx,&c)||!c||!o->closure_write_self||!o->closure_write_self(ctx,c,self)||!o->get_context_manager||!o->get_context_manager(ctx,&cm)||!cm||!o->get_editor_mode||!o->get_editor_mode(ctx,cm,&editor))return false;
+    if(editor)return true;
+    if(!o->new_needs_list||!o->new_needs_list(ctx,&needs)||!needs||!o->closure_write_i||!o->closure_write_i(ctx,c,0)||!o->closure_read_i||!scan_duplicate_needs(o,ctx,c,self,needs))return false;
+    return publish_needs(o,ctx,needs);
+}
