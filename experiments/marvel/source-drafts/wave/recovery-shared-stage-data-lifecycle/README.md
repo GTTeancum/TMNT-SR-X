@@ -1,0 +1,5 @@
+# Shared original StageData source lifecycle
+
+Original Game.exe #10738 Init, #10737 Setup, #10739 GetListStages. The source uses actual stage instance, original LocID setter, distinct old-list clear and new-list write occurrences, and genuine source String.Split with a single comma character. Every returned token is retained without fabricated trimming or stage resolution. Setup writes IsPrologue first and only then attempts episode parsing; actual managed exceptions are caught only within the original try range IL002d–004e, not provider/ownership failures. No asset conversions, source stage selection, object allocation, native root or held-path work. Shared representative identity contract from original R160; all runtime string/list/ID providers must be actual qualified source calls.
+
+Root verified strict GCC C11 O2 UBSan 57 isolated cases: source callback order, fail each reached callback, exact caught/uncaught exception distinction, separate original list writes, empty and untrimmed split occurrences. Fixture tokens are abstract identities, not authored gameplay data.
