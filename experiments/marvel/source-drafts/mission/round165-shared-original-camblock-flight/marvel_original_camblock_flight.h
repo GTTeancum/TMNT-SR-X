@@ -21,4 +21,17 @@ typedef struct MarvelOriginalCamBlockFlightLifecycleOps {
     bool (*list_remove)(void *,const MarvelOriginalInFlightSet *,int32_t,bool *);
 } MarvelOriginalCamBlockFlightLifecycleOps;
 bool marvel_original_camblock_on_enemy_finished_flying(const MarvelOriginalCamBlockFlightLifecycleOps *,void *,const MarvelOriginalCamBlock *,const MarvelOriginalGameObject2d *);
+typedef struct MarvelOriginalSourceRandom MarvelOriginalSourceRandom;
+typedef struct MarvelOriginalCamBlockFlightStartOps {
+    MarvelOriginalCamBlockFlightLifecycleOps lifecycle;
+    bool (*list_add)(void *,const MarvelOriginalInFlightSet *,int32_t);
+    bool (*get_max_flight_delay)(void *,const MarvelOriginalCamBlock *,float *);
+    bool (*get_min_flight_delay)(void *,const MarvelOriginalCamBlock *,float *);
+    bool (*new_source_random)(void *,const MarvelOriginalSourceRandom **);
+    bool (*source_random_next_double)(void *,const MarvelOriginalSourceRandom *,double *);
+    /* Actual source IL0074–0077 internal-F arithmetic; no C approximation. */
+    bool (*source_delay_scale)(void *,double,float,float,float *);
+    bool (*write_allowed_to_fly_timer)(void *,const MarvelOriginalCamBlock *,float);
+} MarvelOriginalCamBlockFlightStartOps;
+bool marvel_original_camblock_on_enemy_started_flying(const MarvelOriginalCamBlockFlightStartOps *,void *,const MarvelOriginalCamBlock *,const MarvelOriginalGameObject2d *);
 #endif
