@@ -1,0 +1,92 @@
+--- a/experiments/marvel/marvel_stage01_native_first_live.h
++++ b/experiments/marvel/marvel_stage01_native_first_live.h
+@@ -101,6 +101,11 @@
+      * True source global published singleton may still be inside Load.Init.
+      * Selected source/gameplay lookups continue strict complete Init proof. */
+     bool (*read_reached_init_named_attack)(void*,MarvelStage01DetachedBody*,MarvelCookedBytes,const AttackStats**);
++#ifdef TMNX_MARVEL_SELECTED_PLAYER_GROUND_SOURCE
++    /* Optional future original virtual Player getter owner. Selected
++     * source runtime establishes real room/actor-phase authority. */
++    bool (*read_original_player_ground)(void*,MarvelStage01DetachedBody*,bool*);
++#endif
+ } MarvelStage01NativeFirstLiveOps;
+ 
+ bool marvel_stage01_first_live_setup_attacks(MarvelStage01DetachedBody *);
+--- a/experiments/marvel/marvel_stage01_native_first_live.c
++++ b/experiments/marvel/marvel_stage01_native_first_live.c
+@@ -332,7 +332,13 @@
+ {
+     const MarvelStage01NativeFirstLiveOps *o=ops(b);
+     if(!usable(b)||!v)return false;
+-    if(p==MARVEL_PLAYER_ON_GROUND)return marvel_stage01_common_actor_is_on_ground(&b->common,v);
++    if(p==MARVEL_PLAYER_ON_GROUND){
++#ifdef TMNX_MARVEL_SELECTED_PLAYER_GROUND_SOURCE
++        if(o->read_original_player_ground)
++            return o->read_original_player_ground(o->ctx,b,v)&&usable(b);
++#endif
++        return marvel_stage01_common_actor_is_on_ground(&b->common,v);
++    }
+     if(p==MARVEL_PLAYER_FROZEN){*v=b->player.c.freezeTimer>0.f;return true;}
+     if(p==MARVEL_PLAYER_FLYING){*v=b->source_is_flying;return true;}
+     if(p==MARVEL_PLAYER_KO) {
+--- a/experiments/marvel/marvel_stage01_source_hero_runtime.h
++++ b/experiments/marvel/marvel_stage01_source_hero_runtime.h
+@@ -98,6 +98,11 @@
+     void (*fault)(void *,MarvelStage01DetachedBody *,const char *);
+     /* Actual original CharacterInfo.SpawnSound, called only if source SpawnIn reaches it. */
+     bool (*play_original_spawn_sound)(void*,MarvelStage01DetachedBody*,const MarvelStage01CharacterInfo*);
++#ifdef TMNX_MARVEL_SELECTED_PLAYER_GROUND_SOURCE
++    /* Actual selected room Player virtual #9438 getter, not generic
++     * RigidBody ground or detached class input. */
++    bool (*read_original_player_ground)(void*,MarvelStage01DetachedBody*,bool*);
++#endif
+ } MarvelSourceHeroRuntimeHooks;
+ struct MarvelSourceHeroRuntime {
+     MarvelStage01ProductCommonOwner *product;
+--- a/experiments/marvel/marvel_stage01_source_hero_runtime.c
++++ b/experiments/marvel/marvel_stage01_source_hero_runtime.c
+@@ -740,6 +740,18 @@
+ }
+ static bool sprint_direction(void*u,MarvelStage01DetachedBody*b,float*out)
+ {if(!body(u,b)||!out)return false;*out=b->player.sprintDir;return true;}
++#ifdef TMNX_MARVEL_SELECTED_PLAYER_GROUND_SOURCE
++static bool original_player_ground(void*u,MarvelStage01DetachedBody*b,bool*out){
++ MarvelSourceHeroRuntime*r=u;
++ if(!out||!body(r,b)||!r->product)return false;
++ /* Keep earlier detached diagnostic behavior distinct. Once a genuinely
++    selected product room is present, never fall back to base-only. */
++ if(r->product->class_only||r->product->pre_context)
++   return marvel_stage01_common_actor_is_on_ground(&b->common,out);
++ return actor_live(r,b)&&r->room_hooks&&r->room_hooks->read_original_player_ground&&
++   r->room_hooks->read_original_player_ground(r->room_hooks->ctx,b,out);
++}
++#endif
+ static bool flying(void*u,MarvelStage01DetachedBody*b,float a,bool moving,float dt)
+ {MarvelSourceHeroRuntime*r=u;return actor_live(r,b)&&room_ops(r)->flying_movement&&room_ops(r)->flying_movement(room_ops(r)->ctx,b,a,moving,dt);}
+ static bool locomotion(void*u,MarvelStage01DetachedBody*b,MarvelStage01LocomotionVisit v,float dt,bool arg,MarvelSourceDirection d,bool*out)
+@@ -1289,7 +1301,11 @@
+         .settings=&r->first_settings,.owns_original_settings=settings,.set_flipped=flipped,.read_status_slow=status_slow,
+         .show_slow_effect=show_slow,.stop_hero_swap_trail=stop_trail,.read_current_hero_index=current_index,
+         .predicate=predicate,.visit=locomotion,.read_direction=direction,.update_flying_movement=flying,
+-        .read_sprint_direction=sprint_direction,.read_movement_factor=movement_factor,.read_reached_init_named_attack=r->catalog_only_origin?reached_init_named_attack:NULL};
++        .read_sprint_direction=sprint_direction,.read_movement_factor=movement_factor,.read_reached_init_named_attack=r->catalog_only_origin?reached_init_named_attack:NULL
++#ifdef TMNX_MARVEL_SELECTED_PLAYER_GROUND_SOURCE
++        ,.read_original_player_ground=original_player_ground
++#endif
++    };
+     return true;
+ }
+ 
+@@ -1370,7 +1386,11 @@
+        !h->read_stage_prologue||!h->input_direction||!h->controller_action||!h->main_hud_paused||
+        !h->sprint_raw_direction||!h->sprint_analog_flick||!h->current_camera_zone||
+        !h->cheat_value||!h->cheat_active||!h->custom_config_active||
+-       !h->source_actor_visit||!h->play_original_spawn_sound)return false;
++       !h->source_actor_visit||!h->play_original_spawn_sound
++#ifdef TMNX_MARVEL_SELECTED_PLAYER_GROUND_SOURCE
++       ||!h->read_original_player_ground
++#endif
++       )return false;
+     if(!marvel_source_hero_runtime_bind_product_room(r,x))return false;
+     r->room_hooks=h;return true;
+ }

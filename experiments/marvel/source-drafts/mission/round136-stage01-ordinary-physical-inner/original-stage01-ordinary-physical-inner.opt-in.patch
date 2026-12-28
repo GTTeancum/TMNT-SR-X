@@ -1,0 +1,219 @@
+--- a/experiments/marvel/marvel_stage01_ordinary_spawn_source.c
++++ b/experiments/marvel/marvel_stage01_ordinary_spawn_source.c
+@@ -9,6 +9,19 @@
+     marvel_stage01_spawn_owns_ordinary(o->spawn,p,at,force)&&
+     o->ops->owns(o->ops->ctx,o->spawn,p);
+ }
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++bool marvel_stage01_ordinary_positive_current(MarvelStage01OrdinarySpawnOwner*o,MarvelSourcePlayer*p,Vec3 pos,bool at,bool force)
++{
++ return scope(o,p,at,force)&&o->positive_inflight&&o->positive_player==p&&
++  o->positive_at==at&&o->positive_force==force&&finite3(pos)&&
++  pos.x==o->positive_position.x&&pos.y==o->positive_position.y&&pos.z==o->positive_position.z;
++}
++bool marvel_stage01_ordinary_positive_claim(MarvelStage01OrdinarySpawnOwner*o,MarvelSourcePlayer*p,Vec3 pos,bool at,bool force)
++{
++ if(!marvel_stage01_ordinary_positive_current(o,p,pos,at,force)||o->positive_claimed)return false;
++ o->positive_claimed=true;return true;
++}
++#endif
+ bool marvel_stage01_ordinary_spawn_bind(MarvelStage01OrdinarySpawnOwner*o,MarvelStage01ProductSceneSpawnPlayers*s,const MarvelStage01OrdinarySpawnSource*x)
+ {
+  if(!o||o->spawn||!s||!s->prepared||s->failed||s->ordinary||s->reset_visit||s->source_initialized||
+@@ -94,7 +107,17 @@
+  CALL(x->read_can_spawn(c,p,&yes));if(!yes)return true;
+  CALL(x->read_player_id(c,p,&id));if(id!=p->player_id)return false;
+  if(!position(o,p,at,force,id,&pos))return false;
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++ if(o->positive_inflight)return false;
++ o->positive_player=p;o->positive_position=pos;o->positive_at=at;o->positive_force=force;
++ o->positive_inflight=true;o->positive_claimed=false;
++ bool ok=x->spawn_gameinfo(c,r,p,pos,at,force)&&o->positive_claimed&&
++     marvel_stage01_ordinary_positive_current(o,p,pos,at,force);
++ o->positive_inflight=false;o->positive_claimed=false;o->positive_player=NULL;
++ if(!ok)return false;
++#else
+  CALL(x->spawn_gameinfo(c,r,p,pos,at,force));
++#endif
+  /* #175 really inserts the selected source dictionary key and bodies;
+   * no synthetic Message17 when the native placement owner did nothing. */
+  const MarvelSceneSeat*seat=NULL;
+--- a/experiments/marvel/marvel_stage01_ordinary_spawn_source.h
++++ b/experiments/marvel/marvel_stage01_ordinary_spawn_source.h
+@@ -42,7 +42,16 @@
+  MarvelStage01ProductSceneSpawnPlayers *spawn;
+  const MarvelStage01OrdinarySpawnSource *ops;
+  bool entered;
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++ MarvelSourcePlayer*positive_player;
++ Vec3 positive_position;
++ bool positive_at,positive_force,positive_inflight,positive_claimed;
++#endif
+ } MarvelStage01OrdinarySpawnOwner;
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++bool marvel_stage01_ordinary_positive_current(MarvelStage01OrdinarySpawnOwner*,MarvelSourcePlayer*,Vec3,bool,bool);
++bool marvel_stage01_ordinary_positive_claim(MarvelStage01OrdinarySpawnOwner*,MarvelSourcePlayer*,Vec3,bool,bool);
++#endif
+ bool marvel_stage01_ordinary_spawn_bind(MarvelStage01OrdinarySpawnOwner*,MarvelStage01ProductSceneSpawnPlayers*,const MarvelStage01OrdinarySpawnSource*);
+ bool marvel_stage01_ordinary_spawn_visit(MarvelStage01OrdinarySpawnOwner*,MarvelSourcePlayer*,bool,Vec3,bool,bool*);
+ #endif
+--- a/experiments/marvel/marvel_stage01_native_placement.c
++++ b/experiments/marvel/marvel_stage01_native_placement.c
+@@ -1,6 +1,9 @@
+ #include "marvel_stage01_native_placement.h"
+ 
+ #include <math.h>
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++#include "marvel_stage01_ordinary_spawn_source.h"
++#endif
+ #include <limits.h>
+ #include <string.h>
+ #include "marvel_stage01_publish_placed_player.h"
+@@ -589,6 +592,19 @@
+         body->c.obj.active==active && body->c.obj.keepFromPoolRemoval;
+ }
+ 
++static bool participant_inner(MarvelStage01NativePlacement*c,const MarvelStage01PlacementRoom*r,const MarvelSpawnRequest*req)
++{
++    const MarvelSpawnOps inner={
++        .ctx=c,.read_template=template_at,.spawn_and_adopt=spawn_and_adopt,
++        .read_live_body_list_exists=list_exists,.write_fixed_index=write_fixed,
++        .publish_live_body=publish_body,.virtual_spawn_in=virtual_spawn_in,
++        .post_spawn_body_reset_if_present=post_spawn,.read_current_hero_index=current_hero,
++        .read_live_body_count=list_count,.read_live_body_at=list_at,
++        .set_original_virtual_active=set_active
++    };
++    return marvel_spawn_participant(req,&inner)==MARVEL_SPAWN_COMPLETE && retained_room(c,r);
++}
++
+ static MarvelNYCutSpawnVisit visit(MarvelStage01NativePlacement *c,
+     MarvelSceneIdentity participant, MarvelNYPosition requested, bool at_spawn, bool force)
+ {
+@@ -636,17 +652,7 @@
+         .participant=participant,.position={requested.x,requested.y,requested.z},
+         .at_spawn_point=at_spawn,.forced=force
+     };
+-    const MarvelSpawnOps inner={
+-        .ctx=c,.read_template=template_at,.spawn_and_adopt=spawn_and_adopt,
+-        .read_live_body_list_exists=list_exists,.write_fixed_index=write_fixed,
+-        .publish_live_body=publish_body,.virtual_spawn_in=virtual_spawn_in,
+-        .post_spawn_body_reset_if_present=post_spawn,.read_current_hero_index=current_hero,
+-        .read_live_body_count=list_count,.read_live_body_at=list_at,
+-        .set_original_virtual_active=set_active
+-    };
+-    if (marvel_spawn_participant(&req,&inner)!=MARVEL_SPAWN_COMPLETE ||
+-        !retained_room(c,&r))
+-        return MARVEL_NY_CUT_SPAWN_INCOMPLETE;
++    if(!participant_inner(c,&r,&req))return MARVEL_NY_CUT_SPAWN_INCOMPLETE;
+     return marvel_spawn_complete_participant_notice(ops->notice,r.scene_id,participant,
+             MARVEL_SPAWN_NOTICE_GENUINELY_COMPLETE)==MARVEL_SPAWN_NOTICE_RETURNED &&
+             retained_room(c,&r) ? MARVEL_NY_CUT_SPAWN_ORIGINAL_RETURNED :
+@@ -676,3 +682,24 @@
+     if (result==MARVEL_NY_CUT_SPAWN_INCOMPLETE) c->failed=true;
+     return result;
+ }
++
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++/* Distinct #175 inner callback only. No original outer gate or Message17
++ * replay, no marker-position check substitution. R135 owns those calls. */
++bool marvel_stage01_native_ordinary_inner(MarvelStage01NativePlacement*c,MarvelStage01OrdinarySpawnOwner*o,MarvelSourcePlayer*p,Vec3 pos,bool at,bool force)
++{
++ MarvelStage01PlacementRoom r;const MarvelSceneSeat*seat=NULL;
++ if(c&&c->visiting){c->failed=true;return false;}
++ if(!c||c->failed||!o||!o->spawn||!p||!marvel_stage01_ordinary_positive_current(o,p,pos,at,force)||
++    !live_room(c,&r)||r.scene!=o->spawn->room->scene||r.scene_id!=o->spawn->room->scene_id||
++    r.generation!=o->spawn->room_generation||r.participants!=&o->spawn->room->participants||
++    r.ids!=&o->spawn->room->identities||o->spawn->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||
++    !get_seat(&r,p->id,&seat)||seat||!marvel_stage01_ordinary_positive_claim(o,p,pos,at,force))return false;
++ const MarvelSpawnRequest req={.participant=p->id,.position={pos.x,pos.y,pos.z},.at_spawn_point=at,.forced=force};
++ c->captured=r;c->visiting=true;c->pending_actor=0;c->pending_template=0;
++ bool ok=participant_inner(c,&r,&req)&&marvel_stage01_ordinary_positive_current(o,p,pos,at,force);
++ c->visiting=false;c->pending_actor=0;c->pending_template=0;c->captured=(MarvelStage01PlacementRoom){0};
++ if(!ok)c->failed=true;
++ return ok;
++}
++#endif
+--- a/experiments/marvel/marvel_stage01_native_placement.h
++++ b/experiments/marvel/marvel_stage01_native_placement.h
+@@ -134,4 +134,9 @@
+ /* Read actual product PlayerIndex written by this placement, not a
+  * current hero/controller. False means absent/mismatched incarnation. */
+ bool marvel_stage01_native_fixed_index(void *, MarvelSceneIdentity, unsigned *);
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++struct MarvelStage01OrdinarySpawnOwner;
++struct MarvelSourcePlayer;
++bool marvel_stage01_native_ordinary_inner(MarvelStage01NativePlacement*,struct MarvelStage01OrdinarySpawnOwner*,struct MarvelSourcePlayer*,Vec3,bool,bool);
++#endif
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.c
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.c
+@@ -1,5 +1,8 @@
+ #include "marvel_stage01_product_hero_placement.h"
+ #include <math.h>
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++#include "marvel_stage01_ordinary_spawn_source.h"
++#endif
+ 
+ static bool owned(const MarvelStage01ProductHeroPlacement*o)
+ {
+@@ -79,11 +82,9 @@
+     MarvelStage01ProductHeroPlacement*o=u;const MarvelStage01SelectedTemplateOwner*r=original_roster(o);
+     return r&&r->read_default_template&&r->read_default_template(r->ctx,out);
+ }
+-static bool can_spawn(void*u,uint64_t scene,uint64_t id,bool*out)
++static bool supported_selection(MarvelStage01ProductHeroPlacement*o,const MarvelSourcePlayer*p)
+ {
+-    MarvelStage01ProductHeroPlacement*o=u;MarvelStage01PlacementRoom v={0};
+-    if(!out||!current(o,&v)||scene!=v.scene_id)return false;
+-    const MarvelSourcePlayer*p=actual_player(o,id);if(!p)return false;
++    if(!p)return false;
+     /* Both source fixed HeroInfo dispatches must be available before
+        original AddPlayer produces the first body. All 15 native Init
+        classes are retained, but only Nova/Spider virtual Reset is
+@@ -95,8 +96,15 @@
+       const MarvelStage01BodyOwnerSlot*slot=marvel_stage01_body_owner_find(&o->preload->assets,c->character_info,template_id);
+       if(!slot||(slot->input.type!=MARVEL_BODY_TEMPLATE_NOVA&&slot->input.type!=MARVEL_BODY_TEMPLATE_SPIDERMAN))return false;
+     }
+-    /* Original PlayerInfo.CanCurrentlySpawn #10256 literal ldarg absent,
+-       ldc.i4.1 ret. Actual GamePlayerInfo has no virtual override. */
++    return true;
++}
++static bool can_spawn(void*u,uint64_t scene,uint64_t id,bool*out)
++{
++    MarvelStage01ProductHeroPlacement*o=u;MarvelStage01PlacementRoom v={0};
++    if(!out||!current(o,&v)||scene!=v.scene_id)return false;
++    const MarvelSourcePlayer*p=actual_player(o,id);
++    if(!supported_selection(o,p))return false;
++    /* Original PlayerInfo.CanCurrentlySpawn #10256 literal true. */
+     *out=true;return true;
+ }
+ static bool player_id(void*u,uint64_t p,int32_t*out)
+@@ -172,3 +180,17 @@
+ {MarvelStage01ProductHeroPlacement*o=u;return owned(o)&&marvel_stage01_native_owner_floor(&o->native,id,out);}
+ bool marvel_stage01_product_hero_placement_fixed_index(void*u,MarvelSceneIdentity id,unsigned*out)
+ {MarvelStage01ProductHeroPlacement*o=u;return owned(o)&&marvel_stage01_native_owner_fixed_index(&o->native,id,out);}
++
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++bool marvel_stage01_product_hero_placement_ordinary(MarvelStage01ProductHeroPlacement*o,MarvelStage01OrdinarySpawnOwner*s,MarvelSourcePlayer*p,Vec3 pos,bool at,bool force)
++{
++ MarvelStage01PlacementRoom r={0};
++ if(!o||!s||!s->spawn||!p||!owned(o)||!current(o,&r)||s->spawn->room!=o->room||
++    s->spawn->registry!=o->registry||s->spawn->common!=o->preload->common||
++    s->spawn->players!=&o->preload->data->players||actual_player(o,p->id)!=p||
++    !supported_selection(o,p)||!marvel_stage01_ordinary_positive_current(s,p,pos,at,force))return false;
++ bool ok=marvel_stage01_native_ordinary_inner(&o->native.placement,s,p,pos,at,force);
++ if(!ok&&o->native.placement.failed)o->failed=true;
++ return ok;
++}
++#endif
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.h
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.h
+@@ -39,4 +39,8 @@
+ MarvelNYCutSpawnVisit marvel_stage01_product_hero_placement_spawn(void*,MarvelStage01Id,MarvelStage01Id,MarvelNYPosition,bool,bool);
+ bool marvel_stage01_product_hero_placement_floor(void*,MarvelSceneIdentity,float*);
+ bool marvel_stage01_product_hero_placement_fixed_index(void*,MarvelSceneIdentity,unsigned*);
++#ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
++/* R135 positive callback, only actual published current source room. */
++bool marvel_stage01_product_hero_placement_ordinary(MarvelStage01ProductHeroPlacement*,struct MarvelStage01OrdinarySpawnOwner*,MarvelSourcePlayer*,Vec3,bool,bool);
++#endif
+ #endif
