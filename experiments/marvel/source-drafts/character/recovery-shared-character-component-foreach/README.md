@@ -1,0 +1,2 @@
+# Original Character component foreach source occurrences
+Exact Game.exe #5363 IL0443–0476, #5379 IL0006–0039, #5364 IL0000–0033. Actual retained list typed cursor and finally Dispose, genuine resolved base literal lifecycle or actual shared Overlay source described in prior owner. Distortion/Tinted/EnemyMovement actual overrides remain unsupported until their own source bodies; never substitute base. Exact source scope only, not whole Character Init/Reset/Uninit. No live actor/list/asset/native/held.

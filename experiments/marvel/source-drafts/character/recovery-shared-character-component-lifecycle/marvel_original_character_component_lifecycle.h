@@ -5,7 +5,8 @@ typedef struct MarvelOriginalComponentCall { MarvelOriginalAnimatorRef component
 typedef enum MarvelComponentMethod {
     MARVEL_CHARACTER_ADD_COMPONENT=5366,MARVEL_CHARACTER_REMOVE_COMPONENT=5367,
     MARVEL_COMPONENT_GET_OWNER=1182,MARVEL_COMPONENT_SET_OWNER=1183,
-    MARVEL_COMPONENT_ON_ADD=1196,MARVEL_COMPONENT_ON_REMOVE=1197
+    MARVEL_COMPONENT_ON_ADD=1196,MARVEL_COMPONENT_ON_REMOVE=1197,
+    MARVEL_COMPONENT_INIT=1186,MARVEL_COMPONENT_UNINIT=1187,MARVEL_COMPONENT_RESET=1188
 } MarvelComponentMethod;
 typedef enum MarvelComponentStatus { MARVEL_COMPONENT_NOT_STARTED,MARVEL_COMPONENT_INCOMPLETE,MARVEL_COMPONENT_COMPLETE } MarvelComponentStatus;
 typedef struct MarvelComponentLifecycleOps {
@@ -23,4 +24,5 @@ MarvelComponentStatus marvel_original_character_component_lifecycle(const Marvel
 MarvelComponentStatus marvel_original_component_get_owner(const MarvelComponentLifecycleOps *,void *,const MarvelOriginalComponentCall *,MarvelOriginalAnimatorRef *);
 MarvelComponentStatus marvel_original_component_set_owner(const MarvelComponentLifecycleOps *,void *,const MarvelOriginalComponentCall *,MarvelOriginalAnimatorRef);
 MarvelComponentStatus marvel_original_component_event(const MarvelComponentLifecycleOps *,void *,const MarvelOriginalComponentCall *,MarvelComponentMethod);
+MarvelComponentStatus marvel_original_component_base_lifecycle(const MarvelComponentLifecycleOps *,void *,const MarvelOriginalComponentCall *,MarvelComponentMethod);
 #endif

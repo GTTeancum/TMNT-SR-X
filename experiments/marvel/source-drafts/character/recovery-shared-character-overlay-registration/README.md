@@ -1,0 +1,2 @@
+# Original Character overlay registration/removal continuations
+Actual Game #5363 IL0006–0041 after real base Init, #5364 IL0033–004e after actual component foreach. Genuine completed #1271 constructor and full #16842 actual path setter required, same canonical refs and distinct source visits. Direct existing #5366/#5367 owner, actual retained overlay field and fresh read. No actual constructor/loader/asset/actor/list mutations, no native/held or whole Character lifecycle claim.

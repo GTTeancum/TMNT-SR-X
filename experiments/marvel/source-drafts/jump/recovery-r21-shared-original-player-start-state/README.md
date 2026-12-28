@@ -1,0 +1,2 @@
+# Original shared Player.SelectStartState and WaitForGameToLoad
+Game.exe #9596, #9774 nonempty Enter/Tick/Exit. Actual retained FSM init conditional, source context EditorMode then actual playerInfo/cutscene gates and exact original state selection through callback; source wait tick requires actual playerInfo and authority then claims actual child #9596. Original body enable/disable and two fresh actual collision manager invalidation visits. No live source state, actor/body, input/native/held. Source-only abstract host test.

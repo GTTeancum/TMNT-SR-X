@@ -41,3 +41,8 @@ MarvelComponentStatus marvel_original_character_component_lifecycle(const Marvel
     default:return NS;
     }
 }
+
+MarvelComponentStatus marvel_original_component_base_lifecycle(const MarvelComponentLifecycleOps*o,void*c,const MarvelOriginalComponentCall*a,MarvelComponentMethod m){
+    if(m!=MARVEL_COMPONENT_INIT&&m!=MARVEL_COMPONENT_UNINIT&&m!=MARVEL_COMPONENT_RESET)return NS;
+    return own_component(o,c,a,m)?DONE:NS;
+}
