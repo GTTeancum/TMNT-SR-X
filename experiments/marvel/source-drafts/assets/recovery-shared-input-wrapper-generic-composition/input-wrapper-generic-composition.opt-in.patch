@@ -1,0 +1,118 @@
+diff -urN old/experiments/marvel/marvel_source_actionset_constructors.c new/experiments/marvel/marvel_source_actionset_constructors.c
+--- old/experiments/marvel/marvel_source_actionset_constructors.c	2026-12-28 09:01:39.873218621 -0500
++++ new/experiments/marvel/marvel_source_actionset_constructors.c	2026-12-28 09:01:39.895135786 -0500
+@@ -12,8 +12,8 @@
+  * again and exact observable collection / original delegate subscriptions,
+  * scalar before direction. Handler ctor occurs even if actual observable
+  * collection is null, before failed add callvirt. */
+-bool marvel_source_input_action_set_ctor(const MarvelSourceActionSetCtorOps *ops,
+-                                          const MarvelSourceInputActionSet *set)
++bool marvel_source_input_action_set_ctor_with_wrappers(const MarvelSourceActionSetCtorOps *ops,
++    const MarvelSourceInputActionSet *set,void *wrapper_ctx,MarvelSourceConstructActionWrapper construct_actions,MarvelSourceConstructDirectionWrapper construct_directions,MarvelSourceGetActionObservable get_actions,MarvelSourceGetDirectionObservable get_directions)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionLookupOps *lookup;
+@@ -22,24 +22,31 @@
+     const MarvelSourceActionSetScalarObservable *scalar_observable=0;
+     const MarvelSourceActionSetDirectionObservable *direction_observable=0;
+     const MarvelSourceInputCollectionChangedDelegate *handler=0;
+-    if(!s||!set||!ops->construct_actions||!ops->construct_actions(s->ctx,&actions)||!actions||
++    if(!s||!set||!construct_actions||!construct_actions(wrapper_ctx,&actions)||!actions||
+         !ops->write_actions||!ops->write_actions(s->ctx,set,actions)||
+-        !ops->construct_directions||!ops->construct_directions(s->ctx,&directions)||!directions||
++        !construct_directions||!construct_directions(wrapper_ctx,&directions)||!directions||
+         !ops->write_directions||!ops->write_directions(s->ctx,set,directions)||
+         !ops->object_ctor||!ops->object_ctor(s->ctx,set))return false;
+     lookup=ops->membership->lookup;actions=0;
+     if(!lookup->actionset->get_actions||!lookup->actionset->get_actions(s->ctx,set,&actions)||!actions||
+-        !ops->get_actions_observable||!ops->get_actions_observable(s->ctx,actions,&scalar_observable)||
++        !get_actions||!get_actions(wrapper_ctx,actions,&scalar_observable)||
+         !ops->construct_set_collection_handler||!ops->construct_set_collection_handler(s->ctx,set,&handler)||!handler||
+         !scalar_observable||!ops->subscribe_actions||!ops->subscribe_actions(s->ctx,scalar_observable,handler))
+         return false;
+     directions=0;handler=0;
+     return lookup->get_directions&&lookup->get_directions(s->ctx,set,&directions)&&directions&&
+-        ops->get_directions_observable&&ops->get_directions_observable(s->ctx,directions,&direction_observable)&&
++        get_directions&&get_directions(wrapper_ctx,directions,&direction_observable)&&
+         ops->construct_set_collection_handler&&ops->construct_set_collection_handler(s->ctx,set,&handler)&&handler&&
+         direction_observable&&ops->subscribe_directions&&ops->subscribe_directions(s->ctx,direction_observable,handler);
+ }
+ 
++/* Original external source wrapper providers remain compatible. */
++bool marvel_source_input_action_set_ctor(const MarvelSourceActionSetCtorOps *ops,const MarvelSourceInputActionSet *set)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_action_set_ctor_with_wrappers(ops,set,s->ctx,ops->construct_actions,ops->construct_directions,ops->get_actions_observable,ops->get_directions_observable);
++}
++
+ /* #11883 actual literal Name backing-field store, no notification. */
+ bool marvel_source_input_action_set_set_name(const MarvelSourceActionSetCtorOps *ops,
+                                               const MarvelSourceInputActionSet *set,const MarvelSourceInputSetName *name)
+diff -urN old/experiments/marvel/marvel_source_actionset_constructors.h new/experiments/marvel/marvel_source_actionset_constructors.h
+--- old/experiments/marvel/marvel_source_actionset_constructors.h	2026-12-28 09:01:39.873257619 -0500
++++ new/experiments/marvel/marvel_source_actionset_constructors.h	2026-12-28 09:01:39.895164708 -0500
+@@ -30,4 +30,10 @@
+ bool marvel_source_input_action_set_ctor_name(const MarvelSourceActionSetCtorOps *,const MarvelSourceInputActionSet *,const MarvelSourceInputSetName *);
+ bool marvel_source_input_action_set_set_name(const MarvelSourceActionSetCtorOps *,const MarvelSourceInputActionSet *,const MarvelSourceInputSetName *);
+ bool marvel_source_input_action_set_collection_changed(const MarvelSourceActionSetCtorOps *,const MarvelSourceInputActionSet *);
++/* Shared exact constructor adapter boundaries, original owner ctx unchanged. */
++typedef bool (*MarvelSourceConstructActionWrapper)(void *,const MarvelSourceInputActionCollection **);
++typedef bool (*MarvelSourceConstructDirectionWrapper)(void *,const MarvelSourceInputDirectionCollection **);
++typedef bool (*MarvelSourceGetActionObservable)(void *,const MarvelSourceInputActionCollection *,const MarvelSourceActionSetScalarObservable **);
++typedef bool (*MarvelSourceGetDirectionObservable)(void *,const MarvelSourceInputDirectionCollection *,const MarvelSourceActionSetDirectionObservable **);
++bool marvel_source_input_action_set_ctor_with_wrappers(const MarvelSourceActionSetCtorOps *,const MarvelSourceInputActionSet *,void *,MarvelSourceConstructActionWrapper,MarvelSourceConstructDirectionWrapper,MarvelSourceGetActionObservable,MarvelSourceGetDirectionObservable);
+ #endif
+diff -urN old/experiments/marvel/marvel_source_input_action_base_constructors.c new/experiments/marvel/marvel_source_input_action_base_constructors.c
+--- old/experiments/marvel/marvel_source_input_action_base_constructors.c	2026-12-28 09:01:39.871362138 -0500
++++ new/experiments/marvel/marvel_source_input_action_base_constructors.c	2026-12-28 09:01:39.895042418 -0500
+@@ -26,8 +26,8 @@
+  * constructor then stelem.ref (null array would fail only after newobj).
+  * Actual default wrapper setter and getter, get_Collection, original
+  * delegate constructor then CollectionChanged add. No fabricated list. */
+-bool marvel_source_input_action_base_ctor(const MarvelSourceInputActionCtorOps *ops,
+-                                           const MarvelSourceScalarAction *action)
++bool marvel_source_input_action_base_ctor_with_wrapper(const MarvelSourceInputActionCtorOps *ops,
++    const MarvelSourceScalarAction *action,void *wrapper_ctx,MarvelSourceConstructDefaultInputWrapper construct,MarvelSourceGetDefaultInputObservable get_observable)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceActionCustomInputArray *array=0;
+@@ -46,17 +46,25 @@
+             !ops->construct_input_list||!ops->construct_input_list(s->ctx,&list)||!list||
+             !array||!ops->store_custom_at||!ops->store_custom_at(s->ctx,array,i,list))return false;
+     }
+-    if(!ops->construct_default_inputs||!ops->construct_default_inputs(s->ctx,&defaults)||!defaults||
++    if(!construct||!construct(wrapper_ctx,&defaults)||!defaults||
+         !ops->write_default_inputs||!ops->write_default_inputs(s->ctx,action,defaults))return false;
+     defaults=0;
+     /* Original evaluates delegate constructor even for null returned
+      * observable Collection; failed null add is only at callvirt. */
+     return ops->bindings->get_default_inputs&&ops->bindings->get_default_inputs(s->ctx,action,&defaults)&&defaults&&
+-        ops->get_default_collection&&ops->get_default_collection(s->ctx,defaults,&collection)&&
++        get_observable&&get_observable(wrapper_ctx,defaults,&collection)&&
+         ops->construct_collection_changed_delegate&&ops->construct_collection_changed_delegate(s->ctx,action,&handler)&&handler&&
+         collection&&ops->subscribe_collection_changed&&ops->subscribe_collection_changed(s->ctx,collection,handler);
+ }
+ 
++/* Original source-provider entry preserved; direct generic adapter shares
++ * this same ctor traversal without replacing the actual owner context. */
++bool marvel_source_input_action_base_ctor(const MarvelSourceInputActionCtorOps *ops,const MarvelSourceScalarAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_action_base_ctor_with_wrapper(ops,action,s->ctx,ops->construct_default_inputs,ops->get_default_collection);
++}
++
+ /* #11761 original handler ignores event arguments; exact base property
+  * notification literal Inputs on same source receiver. */
+ bool marvel_source_input_action_on_collection_changed(const MarvelSourceInputActionCtorOps *ops,
+diff -urN old/experiments/marvel/marvel_source_input_action_base_constructors.h new/experiments/marvel/marvel_source_input_action_base_constructors.h
+--- old/experiments/marvel/marvel_source_input_action_base_constructors.h	2026-12-28 09:01:39.871393525 -0500
++++ new/experiments/marvel/marvel_source_input_action_base_constructors.h	2026-12-28 09:01:39.895092181 -0500
+@@ -39,4 +39,8 @@
+ bool marvel_source_base_input_action_ctor(const MarvelSourceBaseInputActionCtorOps *,const MarvelSourceBaseInputAction *);
+ bool marvel_source_input_action_base_ctor(const MarvelSourceInputActionCtorOps *,const MarvelSourceScalarAction *);
+ bool marvel_source_input_action_on_collection_changed(const MarvelSourceInputActionCtorOps *,const MarvelSourceScalarAction *);
++/* Shared exact constructor adapter boundaries, original owner ctx unchanged. */
++typedef bool (*MarvelSourceConstructDefaultInputWrapper)(void *,const MarvelSourceActionDefaultInputCollection **);
++typedef bool (*MarvelSourceGetDefaultInputObservable)(void *,const MarvelSourceActionDefaultInputCollection *,const MarvelSourceActionObservableInputCollection **);
++bool marvel_source_input_action_base_ctor_with_wrapper(const MarvelSourceInputActionCtorOps *,const MarvelSourceScalarAction *,void *,MarvelSourceConstructDefaultInputWrapper,MarvelSourceGetDefaultInputObservable);
+ #endif

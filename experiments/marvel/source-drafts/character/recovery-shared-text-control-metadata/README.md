@@ -1,0 +1,5 @@
+# Original shared text-control retained metadata
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Original FloatString #17377, #17379/81/83 typed retained getters; FloatText #14757/59 exact retained child and direct original getter. Original MenuText and FloatText retained typed reference/Int32/Single/Vector2/Boolean fields, direct MenuText #14829/37/43/47/51 setters used by ctor. No actual text formatting, UI, graphics, resource, or original parent continuation. Strict C11 O2 UBSan PASS16 abstract same child lifetime, nullable and typed field values, original unsupported display getter.
+    P=marvel-drafts/character/recovery-shared-text-control-metadata
+    M=marvel-drafts/mission; X=marvel-drafts/max; C=marvel-drafts/character
+    gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all $(for d in "$M"/round* "$X"/recovery-* "$C"/recovery-*; do printf '%s ' "-I$d"; done) "$P/"*.c -o /tmp/root-text-meta && /tmp/root-text-meta
