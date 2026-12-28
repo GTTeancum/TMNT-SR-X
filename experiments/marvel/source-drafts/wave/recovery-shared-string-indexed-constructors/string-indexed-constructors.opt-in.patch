@@ -1,0 +1,152 @@
+--- a/marvel_original_collection_id.h
++++ b/marvel_original_collection_id.h
+@@ -79,7 +79,8 @@
+ }
+ typedef enum MarvelOriginalCollectionStringSetTarget {
+     MARVEL_ORIGINAL_COLLECTION_STRING_SET_BASE,
+-    MARVEL_ORIGINAL_COLLECTION_STRING_SET_GROUP_ID
++    MARVEL_ORIGINAL_COLLECTION_STRING_SET_GROUP_ID,
++    MARVEL_ORIGINAL_COLLECTION_STRING_SET_INDEXED, MARVEL_ORIGINAL_COLLECTION_STRING_SET_NETWORK_CHANNEL_ID
+ } MarvelOriginalCollectionStringSetTarget;
+ typedef struct MarvelOriginalCollectionStringOps {
+     MarvelOriginalGroupIdSetOps setter;
+@@ -89,6 +90,14 @@
+     bool (*virtual_get_id)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
+     bool (*get_empty_string_literal)(void *,MarvelOriginalCollectionValue *);
+     bool (*resolve_virtual_set_target)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalCollectionStringSetTarget *);
++    bool (*owns_indexed_id)(void*,MarvelOriginalRepresentativeRef);
++    bool (*write_index)(void*,MarvelOriginalRepresentativeRef,int32_t);
++    bool (*base_object_ctor)(void*,MarvelOriginalRepresentativeRef);
++    bool (*owns_network_channel_id)(void*,MarvelOriginalRepresentativeRef);
++    bool (*write_channel)(void*,MarvelOriginalRepresentativeRef,uint8_t);
++    const MarvelOriginalCollectionIdEmptyOps *indexed_getter;
++    bool (*source_string_inequality)(void*,MarvelOriginalCollectionValue,MarvelOriginalCollectionValue,bool*);
++    bool (*owns_cosmic_cube_id)(void*,MarvelOriginalRepresentativeRef);
+ } MarvelOriginalCollectionStringOps;
+ static inline bool marvel_original_collection_string_owned(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps *o)
+ {
+@@ -144,6 +153,14 @@
+     const MarvelOriginalCollectionStringDispatch *d=v;const MarvelOriginalCollectionStringOps *o=d->ops;MarvelOriginalRepresentativeRef literal={0};
+     return marvel_original_collection_string_dispatch_owns(v,id)&&o->get_property_literal&&o->get_property_literal(o->setter.collection.ctx,property,&literal)&&marvel_original_collection_string_dispatch_owns(v,id)&&marvel_original_representative_valid(literal)&&marvel_original_collection_string_raise_property_changed(id,o,literal)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&marvel_original_collection_string_dispatch_owns(v,id);
+ }
++static inline MarvelOriginalRepresentativeResult marvel_original_collection_id_string_indexed_get_id(MarvelOriginalRepresentativeRef,const MarvelOriginalCollectionIdEmptyOps*,MarvelOriginalCollectionValue*);
++static inline bool marvel_original_collection_string_indexed_owned(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps *o){return marvel_original_collection_string_owned(id,o)&&o->owns_indexed_id&&o->owns_indexed_id(o->setter.collection.ctx,id);}
++static inline bool marvel_original_collection_string_network_owned(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps *o){return marvel_original_collection_string_indexed_owned(id,o)&&o->owns_network_channel_id&&o->owns_network_channel_id(o->setter.collection.ctx,id);}
++static inline MarvelOriginalRepresentativeResult marvel_original_collection_string_indexed_set_direct(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps *o,MarvelOriginalCollectionStringDispatch *d,const MarvelOriginalCollectionIdSetOps *s,MarvelOriginalCollectionValue value){
++ if(!marvel_original_collection_string_indexed_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ if(!o->write_index||!o->write_index(o->setter.collection.ctx,id,-1)||!marvel_original_collection_string_indexed_owned(id,o)||marvel_original_collection_id_set_id(id,s,value)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!marvel_original_collection_string_indexed_owned(id,o)||!marvel_original_collection_string_dispatch_raise(d,id,MARVEL_ORIGINAL_COLLECTION_PROPERTY_ID)||!marvel_original_collection_string_indexed_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
++}
+ static inline MarvelOriginalRepresentativeResult marvel_original_collection_string_set_id_virtual(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps *o,MarvelOriginalCollectionValue value)
+ {
+     if(!marvel_original_collection_string_owned(id,o)||!marvel_original_representative_valid(value.token))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+@@ -151,10 +168,48 @@
+     if(!o->resolve_virtual_set_target||!o->resolve_virtual_set_target(o->setter.collection.ctx,id,&target)||!marvel_original_collection_string_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+     MarvelOriginalCollectionStringDispatch d={o,id};
+     MarvelOriginalGroupIdSetOps s={.collection={.ctx=&d,.owns_collection_id=marvel_original_collection_string_dispatch_owns,.write_id_value=marvel_original_collection_string_dispatch_write,.virtual_raise_property_changed=marvel_original_collection_string_dispatch_raise},.owns_group_id=marvel_original_collection_string_dispatch_owns_group,.write_cached_group=marvel_original_collection_string_dispatch_cache};
++    bool indexed=marvel_original_collection_string_indexed_owned(id,o),network=marvel_original_collection_string_network_owned(id,o);void *ctx=o->setter.collection.ctx;
++    if(o->owns_network_channel_id&&o->owns_network_channel_id(ctx,id)&&!network)return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++    if((network&&target!=MARVEL_ORIGINAL_COLLECTION_STRING_SET_NETWORK_CHANNEL_ID)||(indexed&&!network&&target!=MARVEL_ORIGINAL_COLLECTION_STRING_SET_INDEXED))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++    if(target==MARVEL_ORIGINAL_COLLECTION_STRING_SET_INDEXED)return marvel_original_collection_string_indexed_set_direct(id,o,&d,&s.collection,value);
++    if(target==MARVEL_ORIGINAL_COLLECTION_STRING_SET_NETWORK_CHANNEL_ID){
++      MarvelOriginalCollectionValue current={0};bool different;
++      if(!network||!o->indexed_getter||o->indexed_getter->ctx!=ctx||marvel_original_collection_id_string_indexed_get_id(id,o->indexed_getter,&current)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!marvel_original_collection_string_network_owned(id,o)||!o->source_string_inequality||!o->source_string_inequality(ctx,current,value,&different)||!marvel_original_collection_string_network_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++      if(!different)return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
++      if(!o->write_channel||!o->write_channel(ctx,id,255)||!marvel_original_collection_string_network_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++      return marvel_original_collection_string_indexed_set_direct(id,o,&d,&s.collection,value)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&marvel_original_collection_string_network_owned(id,o)?MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++    }
+     if(target==MARVEL_ORIGINAL_COLLECTION_STRING_SET_BASE)return marvel_original_collection_id_set_id(id,&s.collection,value);
+     if(target==MARVEL_ORIGINAL_COLLECTION_STRING_SET_GROUP_ID)return marvel_original_group_id_set_id(id,&s,value);
+     return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+ }
++/* Original generic #9677/#9678, #9156/#9157 direct String base calls. */
++static inline MarvelOriginalRepresentativeResult marvel_original_collection_id_ctor_source(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionIdSetOps *o,bool (*object_ctor)(void*,MarvelOriginalRepresentativeRef),bool named,MarvelOriginalCollectionValue value){
++ if(!marvel_original_collection_id_set_owned(id,o)||(named&&!marvel_original_representative_valid(value.token)))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
++ if(!object_ctor||!object_ctor(o->ctx,id)||!marvel_original_collection_id_set_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ if(!named)return marvel_original_collection_id_clear(id,o)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED?MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ return o->virtual_set_id&&o->virtual_set_id(o->ctx,id,value)&&marvel_original_collection_id_set_owned(id,o)?MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++}
++static inline bool marvel_original_collection_string_ctor_object(void*v,MarvelOriginalRepresentativeRef id){const MarvelOriginalCollectionStringDispatch*d=v;const MarvelOriginalCollectionStringOps*o=d->ops;return marvel_original_collection_string_dispatch_owns(v,id)&&o->base_object_ctor&&o->base_object_ctor(o->setter.collection.ctx,id)&&marvel_original_collection_string_dispatch_owns(v,id);}
++static inline bool marvel_original_collection_string_ctor_default(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalCollectionValue*out){const MarvelOriginalCollectionStringDispatch*d=v;const MarvelOriginalCollectionIdSetOps*o=&d->ops->setter.collection;return marvel_original_collection_string_dispatch_owns(v,id)&&o->get_default_value&&o->get_default_value(o->ctx,id,out)&&marvel_original_collection_string_dispatch_owns(v,id);}
++static inline bool marvel_original_collection_string_ctor_virtual_set(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalCollectionValue value){const MarvelOriginalCollectionStringDispatch*d=v;return marvel_original_collection_string_dispatch_owns(v,id)&&marvel_original_collection_string_set_id_virtual(id,d->ops,value)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&marvel_original_collection_string_dispatch_owns(v,id);}
++static inline MarvelOriginalRepresentativeResult marvel_original_collection_string_indexed_ctor(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps*o,bool named,MarvelOriginalCollectionValue value){
++ if(!marvel_original_collection_string_indexed_owned(id,o)||(named&&!marvel_original_representative_valid(value.token)))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
++ if(!o->write_index||!o->write_index(o->setter.collection.ctx,id,-1)||!marvel_original_collection_string_indexed_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ MarvelOriginalCollectionStringDispatch d={o,id};const MarvelOriginalCollectionIdSetOps s={.ctx=&d,.owns_collection_id=marvel_original_collection_string_dispatch_owns,.get_default_value=marvel_original_collection_string_ctor_default,.virtual_set_id=marvel_original_collection_string_ctor_virtual_set};
++ return marvel_original_collection_id_ctor_source(id,&s,marvel_original_collection_string_ctor_object,named,value)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&marvel_original_collection_string_indexed_owned(id,o)?MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++}
++static inline MarvelOriginalRepresentativeResult marvel_original_network_channel_id_ctor(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps*o,bool named,MarvelOriginalCollectionValue value){
++ if(!marvel_original_collection_string_network_owned(id,o)||(named&&!marvel_original_representative_valid(value.token)))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
++ if(!o->write_channel||!o->write_channel(o->setter.collection.ctx,id,255)||!marvel_original_collection_string_network_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ return marvel_original_collection_string_indexed_ctor(id,o,named,value)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&marvel_original_collection_string_network_owned(id,o)?MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++}
++static inline MarvelOriginalRepresentativeResult marvel_original_cosmic_cube_id_ctor(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionStringOps*o,bool named,MarvelOriginalCollectionValue value){
++ if(!marvel_original_collection_string_indexed_owned(id,o)||!o->owns_cosmic_cube_id||!o->owns_cosmic_cube_id(o->setter.collection.ctx,id)||(named&&!marvel_original_representative_valid(value.token)))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
++ if(marvel_original_collection_string_indexed_ctor(id,o,false,(MarvelOriginalCollectionValue){0})!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!o->owns_cosmic_cube_id(o->setter.collection.ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ if(named&&(marvel_original_collection_string_set_id_virtual(id,o,value)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!o->owns_cosmic_cube_id(o->setter.collection.ctx,id)))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
++}
+ static inline MarvelOriginalRepresentativeResult marvel_original_collection_id_get_id(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionIdEmptyOps *o,MarvelOriginalCollectionValue *out)
+ {
+     if(!o||!out||!o->owns_collection_id||!marvel_original_representative_valid(id)||!o->owns_collection_id(o->ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+--- a/verify-original-collection-string-raise.c
++++ b/verify-original-collection-string-raise.c
+@@ -6,7 +6,7 @@
+ static const char id_literal[]="ID",empty_property[]="IsEmpty",empty_string[]="",nonempty_string[]="Group",other_property[]="id",separate_id[]="ID";
+ static MarvelOriginalRepresentativeRef R(const void*p){return(MarvelOriginalRepresentativeRef){p,p?1u:0u};}
+ static bool same(MarvelOriginalRepresentativeRef a,MarvelOriginalRepresentativeRef b){return a.object==b.object&&a.lifetime==b.lifetime;}
+-typedef struct F{char trace[128];size_t n,fail;bool group,deny_raise,deny_group;unsigned clears,writes,gets,equals,targets;MarvelOriginalRepresentativeRef current;const void *written[4];}F;
++typedef struct F{char trace[128];size_t n,fail;bool group,deny_raise,deny_group,indexed,network,cosmic,bad_target;unsigned indexes,channels;unsigned clears,writes,gets,equals,targets;MarvelOriginalRepresentativeRef current;const void *written[4];}F;
+ static bool visit(F*f,char c){assert(f->n+1<sizeof f->trace);f->trace[f->n++]=c;f->trace[f->n]=0;return f->n!=f->fail;}
+ #define FAIL(ch) if(!visit(f,ch))return false
+ #define ID assert(same(id,R(&id_obj)))
+@@ -19,12 +19,41 @@
+ static bool equal(void*v,MarvelOriginalRepresentativeRef a,MarvelOriginalRepresentativeRef b,bool*out){F*f=v;assert(same(b,R(id_literal)));FAIL('e');++f->equals;*out=a.object&&!strcmp(a.object,b.object);return true;}
+ static bool get_id(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalRepresentativeRef*out){F*f=v;ID;FAIL('g');++f->gets;*out=f->current;return true;}
+ static bool empty_literal(void*v,MarvelOriginalCollectionValue*out){F*f=v;FAIL('z');out->token=R(&typed_empty);return true;}
+-static bool target(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalCollectionStringSetTarget*out){F*f=v;ID;FAIL('T');++f->targets;*out=f->group?MARVEL_ORIGINAL_COLLECTION_STRING_SET_GROUP_ID:MARVEL_ORIGINAL_COLLECTION_STRING_SET_BASE;return true;}
++static bool target(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalCollectionStringSetTarget*out){F*f=v;ID;FAIL('T');++f->targets;*out=f->bad_target?MARVEL_ORIGINAL_COLLECTION_STRING_SET_BASE:f->network?MARVEL_ORIGINAL_COLLECTION_STRING_SET_NETWORK_CHANNEL_ID:f->indexed?MARVEL_ORIGINAL_COLLECTION_STRING_SET_INDEXED:f->group?MARVEL_ORIGINAL_COLLECTION_STRING_SET_GROUP_ID:MARVEL_ORIGINAL_COLLECTION_STRING_SET_BASE;return true;}
+ static bool old_raise(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalCollectionProperty p){(void)v;(void)id;(void)p;assert(0&&"composition must use actual shared #9158");return false;}
+ static const MarvelOriginalCollectionStringOps ops={.setter={.collection={.owns_collection_id=owns_collection,.write_id_value=write_id,.virtual_raise_property_changed=old_raise},.owns_group_id=owns_group,.write_cached_group=cache},.owns_string_raise=owns_raise,.get_property_literal=literal,.source_string_equal=equal,.virtual_get_id=get_id,.get_empty_string_literal=empty_literal,.resolve_virtual_set_target=target};
+ static unsigned checks;
+ static void setter_expect(F f,const void*value,const char*trace,MarvelOriginalRepresentativeResult status,unsigned clears,unsigned writes){MarvelOriginalCollectionStringOps o=ops;o.setter.collection.ctx=&f;MarvelOriginalCollectionValue x={R(value)};assert(marvel_original_collection_string_set_id_virtual(R(&id_obj),&o,x)==status);assert(!strcmp(f.trace,trace)&&f.clears==clears&&f.writes==writes);if(writes)assert(f.written[0]==value);if(writes==2)assert(f.written[1]==&typed_empty);++checks;}
+ static void raise_expect(F f,MarvelOriginalRepresentativeRef p,const char*trace,MarvelOriginalRepresentativeResult status){MarvelOriginalCollectionStringOps o=ops;o.setter.collection.ctx=&f;assert(marvel_original_collection_string_raise_property_changed(R(&id_obj),&o,p)==status);assert(!strcmp(f.trace,trace));++checks;}
++static bool owns_indexed(void*v,MarvelOriginalRepresentativeRef id){F*f=v;return f->indexed&&owns_collection(v,id);}
++static bool owns_network(void*v,MarvelOriginalRepresentativeRef id){F*f=v;return f->network&&owns_collection(v,id);}
++static bool owns_cosmic(void*v,MarvelOriginalRepresentativeRef id){F*f=v;return f->cosmic&&owns_collection(v,id);}
++static bool index_write(void*v,MarvelOriginalRepresentativeRef id,int32_t x){F*f=v;ID;assert(x==-1&&f->indexed);FAIL('I');++f->indexes;return true;}
++static bool channel_write(void*v,MarvelOriginalRepresentativeRef id,uint8_t x){F*f=v;ID;assert(x==255&&f->network);FAIL('H');++f->channels;return true;}
++static bool object_ctor(void*v,MarvelOriginalRepresentativeRef id){F*f=v;ID;return visit(f,'O');}
++static bool default_value(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalCollectionValue*out){F*f=v;ID;FAIL('D');out->token=R(&typed_empty);return true;}
++static bool typed_get(void*v,MarvelOriginalRepresentativeRef id,MarvelOriginalCollectionValue*out){F*f=v;ID;FAIL('K');out->token=R(!f->current.object?&typed_null:f->current.object==empty_string?&typed_empty:&typed_nonempty);return true;}
++static bool inequality(void*v,MarvelOriginalCollectionValue a,MarvelOriginalCollectionValue b,bool*out){F*f=v;FAIL('q');*out=!same(a.token,b.token);return true;}
++static void indexed_case(F f,int op,bool named,const void*value,const char*trace,MarvelOriginalRepresentativeResult status,unsigned indexes,unsigned channels,unsigned writes){
++ MarvelOriginalCollectionIdEmptyOps getter={.ctx=&f,.owns_collection_id=owns_collection,.read_id_value=typed_get};MarvelOriginalCollectionStringOps o=ops;o.setter.collection.ctx=&f;o.setter.collection.get_default_value=default_value;o.owns_indexed_id=owns_indexed;o.owns_network_channel_id=owns_network;o.owns_cosmic_cube_id=owns_cosmic;o.write_index=index_write;o.write_channel=channel_write;o.base_object_ctor=object_ctor;o.indexed_getter=&getter;o.source_string_inequality=inequality;
++ MarvelOriginalCollectionValue x={R(value)};MarvelOriginalRepresentativeRef id=R(&id_obj);MarvelOriginalRepresentativeResult got=op==0?marvel_original_collection_string_set_id_virtual(id,&o,x):op==1?marvel_original_collection_string_indexed_ctor(id,&o,named,x):op==2?marvel_original_cosmic_cube_id_ctor(id,&o,named,x):marvel_original_network_channel_id_ctor(id,&o,named,x);
++ if(got!=status||strcmp(f.trace,trace)||f.indexes!=indexes||f.channels!=channels||f.writes!=writes)fprintf(stderr,"actual %d %s %u %u %u expected %d %s %u %u %u\n",got,f.trace,f.indexes,f.channels,f.writes,status,trace,indexes,channels,writes);
++ assert(got==status&&!strcmp(f.trace,trace)&&f.indexes==indexes&&f.channels==channels&&f.writes==writes);++checks;
++}
++static void indexed_tests(void){
++ const MarvelOriginalRepresentativeResult yes=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED,no=MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ F p={.indexed=true},n={.indexed=true,.network=true},c={.indexed=true,.cosmic=true};
++ const char*simple="TIWiiegsieiieg",*nullset="TIWiiegzTIWiiegsieiiegsieiieg",*netset="TKqHIWiiegsieiieg",*netnull="TKqHIWiiegzTKqHIWiiegsieiiegsieiieg";
++ indexed_case(p,0,true,&typed_nonempty,simple,yes,1,0,1);indexed_case(p,0,true,&typed_null,nullset,yes,2,0,2);
++ indexed_case((F){.indexed=true,.bad_target=true},0,true,&typed_nonempty,"T",no,0,0,0);
++ indexed_case((F){.network=true,.bad_target=true},0,true,&typed_nonempty,"T",no,0,0,0);
++ indexed_case(p,1,false,NULL,"IODTIWiiegsieiieg",yes,2,0,1);indexed_case(p,1,true,&typed_nonempty,"IOTIWiiegsieiieg",yes,2,0,1);indexed_case(p,1,true,&typed_null,"IOTIWiiegzTIWiiegsieiiegsieiieg",yes,3,0,2);
++ indexed_case(c,2,false,NULL,"IODTIWiiegsieiieg",yes,2,0,1);indexed_case(c,2,true,&typed_nonempty,"IODTIWiiegsieiiegTIWiiegsieiieg",yes,3,0,2);indexed_case(c,2,true,&typed_null,"IODTIWiiegsieiiegTIWiiegzTIWiiegsieiiegsieiieg",yes,4,0,3);
++ indexed_case(n,0,true,&typed_null,"TKq",yes,0,0,0);n.current=R(nonempty_string);indexed_case(n,0,true,&typed_nonempty,"TKq",yes,0,0,0);indexed_case(n,0,true,&typed_null,netnull,yes,2,2,2);n.current=R(NULL);indexed_case(n,0,true,&typed_nonempty,netset,yes,1,1,1);
++ indexed_case(n,3,false,NULL,"HIODTKqHIWiiegsieiieg",yes,2,2,1);indexed_case(n,3,true,&typed_nonempty,"HIOTKqHIWiiegsieiieg",yes,2,2,1);indexed_case(n,3,true,&typed_null,"HIOTKq",yes,1,1,0);
++ const char*full="IODTIWiiegsieiiegTIWiiegzTIWiiegsieiiegsieiieg";for(size_t i=1;i<=strlen(full);++i){char trace[128]={0};memcpy(trace,full,i);unsigned ix=0,ch=0,w=0;for(size_t j=0;j+1<i;++j){ix+=trace[j]=='I';ch+=trace[j]=='H';w+=trace[j]=='W';}F f=c;f.fail=i;indexed_case(f,2,true,&typed_null,trace,no,ix,ch,w);}
++ full=netnull;for(size_t i=1;i<=strlen(full);++i){char trace[128]={0};memcpy(trace,full,i);unsigned ix=0,ch=0,w=0;for(size_t j=0;j+1<i;++j){ix+=trace[j]=='I';ch+=trace[j]=='H';w+=trace[j]=='W';}F f={.indexed=true,.network=true,.current=R(nonempty_string),.fail=i};indexed_case(f,0,true,&typed_null,trace,no,ix,ch,w);}
++}
+ int main(void){
+     const MarvelOriginalRepresentativeResult yes=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED,no=MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE,unavailable=MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+     const char*full="TCWiiegzTCWiiegsieiiegsieiieg";
+@@ -40,5 +69,6 @@
+     raise_expect((F){.group=true},R(separate_id),"iegzTCWiiegsieiieg",yes);
+     for(size_t i=1;i<=strlen(full);++i){char p[128]={0};memcpy(p,full,i);unsigned c=0,w=0;for(size_t j=0;j+1<i;++j){c+=p[j]=='C';w+=p[j]=='W';}setter_expect((F){.group=true,.fail=i},&typed_null,p,no,c,w);}
+     F f={0};MarvelOriginalCollectionStringOps o=ops;o.setter.collection.ctx=&f;assert(marvel_original_collection_id_raise_property_changed_base(R(&id_obj),&o.setter.collection,R(id_literal))==yes&&f.n==0);assert(marvel_original_collection_id_on_property_changed(R(&id_obj),&o.setter.collection,R(NULL))==yes&&f.n==0);checks+=2;
++    indexed_tests();
+     printf("PASS %u shared CollectionIDString normalization checks\n",checks);return 0;
+ }
