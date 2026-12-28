@@ -1,0 +1,4 @@
+# Original shared Stage runtime queries
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Actual #10661/#10662/#10664 raw retained RoomsByPaths/Scenes/Data; #10665 raw next path then original String.IsNullOrEmpty negated; #10677 genuine single Scene.Active read, null false else actual Scene.Paused inverted. Used after actual Scene.Tick in original Stage.Tick. This is source-only metadata, not actual stage switch, scene collection, time advance or runtime proof. Strict C11 O2 UBSan PASS20 abstract tests, exact nullable/provider distinctions. No live native/held.
+    P=marvel-drafts/wave/recovery-shared-stage-runtime-queries
+    gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I marvel-drafts/mission/round160-shared-original-scene-get-player "$P/"*.c -o /tmp/root-stage-runtime-query && /tmp/root-stage-runtime-query
