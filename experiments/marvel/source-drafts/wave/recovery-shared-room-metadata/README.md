@@ -1,0 +1,4 @@
+# Original shared RoomExit and StageRoom metadata
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Original RoomExit #10627/29/31/33/35/37 raw retained target path, entrance, delay, steps, float deceleration, boolean stop. #10639 false and #10640 true exact actual typed wave predicate only, not general forced behavior. StageRoom #10785/87/89/91 raw scene path/ref and default entrance/entrances list. Actual source receivers and callback qualification, no actual room exit, wave/actor/scene/network/collection, resource access, native/held. Strict C11 O2 UBSan PASS35 abstract ref/float/bool and actual target admission checks. Float raw bits preserved.
+    P=marvel-drafts/wave/recovery-shared-room-metadata
+    gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I marvel-drafts/mission/round160-shared-original-scene-get-player "$P/"*.c -o /tmp/root-room-metadata && /tmp/root-room-metadata

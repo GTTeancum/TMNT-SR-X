@@ -1,0 +1,88 @@
+--- a/marvel_original_registry_collision_construction.h
++++ b/marvel_original_registry_collision_construction.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_ORIGINAL_REGISTRY_COLLISION_CONSTRUCTION_H
+ #define MARVEL_ORIGINAL_REGISTRY_COLLISION_CONSTRUCTION_H
+ #include "marvel_original_scene_get_player.h"
++#include "marvel_original_list_of_unique.h"
+ typedef struct MarvelOriginalRegistryConstructorRef {
+     MarvelOriginalRepresentativeRef registry,actual_constructor_occurrence;
+ } MarvelOriginalRegistryConstructorRef;
+@@ -44,6 +45,13 @@
+ typedef struct MarvelOriginalCollisionConstructorRef {
+     MarvelOriginalRepresentativeRef manager,actual_constructor_occurrence;
+ } MarvelOriginalCollisionConstructorRef;
++typedef struct MarvelOriginalCollisionUniqueCtorBinding {
++    void *ctx;
++    /* Actual newobj receiver and original closed generic type for this
++     * CollisionManager field occurrence, no ctor invoked twice. */
++    bool (*new_receiver)(void *,const MarvelOriginalCollisionConstructorRef*,MarvelOriginalCollisionCtorField,uint32_t,MarvelOriginalListOfUniqueRef*,MarvelOriginalRepresentativeRef*,const MarvelOriginalListOfUniqueCtorOps**);
++    bool (*owns_receiver)(void *,const MarvelOriginalCollisionConstructorRef*,MarvelOriginalCollisionCtorField,uint32_t,const MarvelOriginalListOfUniqueRef*,MarvelOriginalRepresentativeRef);
++} MarvelOriginalCollisionUniqueCtorBinding;
+ typedef struct MarvelOriginalCollisionConstructorOps {
+     void *ctx;
+     bool (*owns_constructor)(void *,const MarvelOriginalCollisionConstructorRef *);
+@@ -58,24 +66,44 @@
+     bool (*new_object_mutex)(void *,MarvelOriginalRepresentativeRef *);
+     bool (*write_field)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalCollisionCtorField,MarvelOriginalRepresentativeRef);
+     bool (*base_object_ctor)(void *,MarvelOriginalRepresentativeRef);
++    /* Explicit typed R231 direct composition. Absent preserves prior
++     * genuine callback; present failure never falls back. */
++    const MarvelOriginalCollisionUniqueCtorBinding*unique_binding;
+ } MarvelOriginalCollisionConstructorOps;
+ static inline bool mccn_owned(const MarvelOriginalCollisionConstructorRef*r,const MarvelOriginalCollisionConstructorOps*o)
+ {return r&&o&&o->owns_constructor&&MRCN_VALID(r->manager)&&MRCN_VALID(r->actual_constructor_occurrence)&&o->owns_constructor(o->ctx,r);}
+ #define MCCN_CALL(op,...) (o->op&&o->op(o->ctx,__VA_ARGS__)&&mccn_owned(r,o))
++static inline bool mccn_new_unique(const MarvelOriginalCollisionConstructorRef*r,const MarvelOriginalCollisionConstructorOps*o,MarvelOriginalCollisionCtorField field,uint32_t type_spec,MarvelOriginalRepresentativeRef*out)
++{
++    const MarvelOriginalCollisionUniqueCtorBinding*b=o->unique_binding;
++    if(!b){
++        if(type_spec==1202u)return MCCN_CALL(new_list_unique_rigid_body,out);
++        return MCCN_CALL(new_list_unique_game_object,out);
++    }
++    MarvelOriginalListOfUniqueRef list={0};MarvelOriginalRepresentativeRef occ={0};const MarvelOriginalListOfUniqueCtorOps*p=NULL;
++    if(b->ctx!=o->ctx||!b->new_receiver||!b->owns_receiver||
++       !b->new_receiver(b->ctx,r,field,type_spec,&list,&occ,&p)||!mccn_owned(r,o)||
++       !p||p->ctx!=o->ctx||!molu_ref(&list)||!MRCN_VALID(occ)||
++       !b->owns_receiver(b->ctx,r,field,type_spec,&list,occ)||!mccn_owned(r,o)||
++       marvel_original_list_of_unique_construct(&list,occ,p)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||
++       !mccn_owned(r,o)||!b->owns_receiver(b->ctx,r,field,type_spec,&list,occ)||!mccn_owned(r,o))
++        return false;
++    *out=list.collection;return true;
++}
+ static inline bool mccn_new_field(const MarvelOriginalCollisionConstructorRef*r,const MarvelOriginalCollisionConstructorOps*o,MarvelOriginalCollisionCtorField field)
+ {
+     MarvelOriginalRepresentativeRef value={0};bool made;
+     switch(field){
+         case MARVEL_ORIGINAL_COLLISION_CTOR_ACTIVE_RIGID_1FBE:
+         case MARVEL_ORIGINAL_COLLISION_CTOR_NEED_TEST_1FC8:
+-            made=MCCN_CALL(new_list_unique_rigid_body,&value);break;
++            made=mccn_new_unique(r,o,field,1202u,&value);break;
+         case MARVEL_ORIGINAL_COLLISION_CTOR_INVALIDATED_RIGID_1FBF:
+             made=MCCN_CALL(new_hash_set_rigid_body,&value);break;
+         case MARVEL_ORIGINAL_COLLISION_CTOR_ATTACKER_1FC2:
+         case MARVEL_ORIGINAL_COLLISION_CTOR_DEFENDER_1FC3:
+         case MARVEL_ORIGINAL_COLLISION_CTOR_ENEMY_1FC4:
+         case MARVEL_ORIGINAL_COLLISION_CTOR_FRIENDLY_1FC5:
+-            made=MCCN_CALL(new_list_unique_game_object,&value);break;
++            made=mccn_new_unique(r,o,field,1205u,&value);break;
+         case MARVEL_ORIGINAL_COLLISION_CTOR_INVALIDATED_OBJECTS_1FC6:
+             made=MCCN_CALL(new_hash_set_game_object,&value);break;
+         case MARVEL_ORIGINAL_COLLISION_CTOR_VICTIM_BOX_DETECTED_1FC7:
+--- a/verify-original-registry-collision-construction.c
++++ b/verify-original-registry-collision-construction.c
+@@ -26,7 +26,7 @@
+ static bool mutex(void*v,Ref*out){F*f=v;if(!made(f,out,'m'))return false;f->mutexes++;return true;}
+ static bool store(void*v,Ref manager,MarvelOriginalCollisionCtorField k,Ref r){F*f=v;assert(eq(manager,ref(f,0))&&(unsigned)k==f->stores&&eq(r,ref(f,2+k))&&!f->base_count);if(!visit(f,(char)('A'+k)))return false;f->fields[k]=r;f->stores++;return true;}
+ static MarvelOriginalRegistryConstructorOps rops(F*f){return(MarvelOriginalRegistryConstructorOps){f,own_registry,base,registry_map,registry_store};}
+-static MarvelOriginalCollisionConstructorOps cops(F*f){return(MarvelOriginalCollisionConstructorOps){f,own_collision,rigid_list,rigid_set,object_list,object_set,ints,dictionary,mutex,store,base};}
++static MarvelOriginalCollisionConstructorOps cops(F*f){return(MarvelOriginalCollisionConstructorOps){f,own_collision,rigid_list,rigid_set,object_list,object_set,ints,dictionary,mutex,store,base,NULL};}
+ static MarvelOriginalRepresentativeResult registry(F*f){
+  MarvelOriginalRegistryConstructorOps o=rops(f);MarvelOriginalRegistryConstructorRef r={ref(f,0),ref(f,1)};return marvel_original_registry_construct(&r,&o);
+ }
+@@ -48,4 +48,5 @@
+  f=(F){.own=true};MarvelOriginalCollisionConstructorOps co=cops(&f);MarvelOriginalCollisionConstructorRef cr={ref(&f,0),ref(&f,1)};cr.manager.lifetime++;
+  assert(marvel_original_collision_manager_construct(&cr,&co)==MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE&&!f.used);n++;
+  printf("PASS %u original registry/collision logical constructor cases\n",n);
++ return 0;
+ }

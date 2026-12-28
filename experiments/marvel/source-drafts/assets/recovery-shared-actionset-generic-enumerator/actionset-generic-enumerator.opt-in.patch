@@ -1,0 +1,105 @@
+--- a/experiments/marvel/marvel_source_input_action_lookup.c
++++ b/experiments/marvel/marvel_source_input_action_lookup.c
+@@ -57,14 +57,14 @@
+  * #11909 source first-match search and #11894 child Init traversal. */
+ typedef bool (*SourceDirectionVisit)(void *,const MarvelSourceDirectionAction *,bool *);
+ static bool visit_directions(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionSet *set,
+-                             void *ctx,SourceDirectionVisit visit)
++                             void *begin_ctx,MarvelSourceDirectionBegin begin,void *ctx,SourceDirectionVisit visit)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputDirectionCollection *collection=0;
+     MarvelSourceInputDirectionEnumerator *enumerator=0;
+     bool completed=false;
+     if (!s || !set || !visit || !ops->get_directions || !ops->get_directions(s->ctx,set,&collection) || !collection ||
+-        !ops->begin_directions || !ops->dispose_directions || !ops->begin_directions(s->ctx,collection,&enumerator) || !enumerator)
++        !begin || !ops->dispose_directions || !begin(begin_ctx,collection,&enumerator) || !enumerator)
+         return false;
+     for (;;) {
+         bool next,stop;
+@@ -96,20 +96,28 @@
+ }
+ 
+ /* #11909 original first-match direction lookup, unchanged source order. */
+-bool marvel_source_input_set_get_direction_by_name(const MarvelSourceInputActionLookupOps *ops,
++bool marvel_source_input_set_get_direction_by_name_with_wrapper(const MarvelSourceInputActionLookupOps *ops,
+                                                    const MarvelSourceInputActionSet *set,
+-                                                   const MarvelSourceInputSetName *query,
++                                                   const MarvelSourceInputSetName *query,void *begin_ctx,MarvelSourceDirectionBegin begin,
+                                                    const MarvelSourceDirectionAction **result)
+ {
+     DirectionNameVisit v={ops,query,0};
+-    if(!result||!visit_directions(ops,set,&v,match_direction_name))return false;
++    if(!result||!visit_directions(ops,set,begin_ctx,begin,&v,match_direction_name))return false;
+     *result=v.match;return true;
+ }
+ 
++bool marvel_source_input_set_get_direction_by_name(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionSet *set,const MarvelSourceInputSetName *query,const MarvelSourceDirectionAction **result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_get_direction_by_name_with_wrapper(ops,set,query,s->ctx,ops->begin_directions,result);
++}
++
+ /* #11894 visits every actual DirectionActions current child, calls its
+  * actual virtual Init, with finally. Scalar Actions are not visited. */
+ typedef struct DirectionInitVisit {
+     const MarvelSourceInputActionInitOps *ops;
++    void *begin_ctx;
++    MarvelSourceDirectionBegin begin;
+     void *child_ctx;
+     MarvelSourceDirectionInitVisit init;
+ } DirectionInitVisit;
+@@ -120,10 +128,15 @@
+     if(!s||!action||!v->init||!v->init(v->child_ctx,action))return false;
+     *stop=false;return true;
+ }
++bool marvel_source_input_action_set_init_with_wrapper(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionSet *set,void *begin_ctx,MarvelSourceDirectionBegin begin,void *child_ctx,MarvelSourceDirectionInitVisit init)
++{
++    DirectionInitVisit v={ops,begin_ctx,begin,child_ctx,init};
++    return ops&&visit_directions(ops->lookup,set,begin_ctx,begin,&v,init_direction);
++}
+ bool marvel_source_input_action_set_init_with_child(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionSet *set,void *child_ctx,MarvelSourceDirectionInitVisit init)
+ {
+-    DirectionInitVisit v={ops,child_ctx,init};
+-    return ops&&visit_directions(ops->lookup,set,&v,init_direction);
++    const MarvelSourceInputScalarOps *s=ops?source_ops(ops->lookup):0;
++    return s&&marvel_source_input_action_set_init_with_wrapper(ops,set,s->ctx,ops->lookup->begin_directions,child_ctx,init);
+ }
+ bool marvel_source_input_action_set_init(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionSet *set)
+ {
+@@ -136,14 +149,19 @@
+ static bool init_set(const void *ctx,const MarvelSourceInputActionSet *set)
+ {
+     const DirectionInitVisit *v=ctx;
+-    return marvel_source_input_action_set_init_with_child(v->ops,set,v->child_ctx,v->init);
++    return marvel_source_input_action_set_init_with_wrapper(v->ops,set,v->begin_ctx,v->begin,v->child_ctx,v->init);
+ }
+-bool marvel_source_input_action_manager_init_with_child(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionManager *manager,void *child_ctx,MarvelSourceDirectionInitVisit init)
++bool marvel_source_input_action_manager_init_with_wrapper(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionManager *manager,void *begin_ctx,MarvelSourceDirectionBegin begin,void *child_ctx,MarvelSourceDirectionInitVisit init)
+ {
+-    const DirectionInitVisit v={ops,child_ctx,init};
++    const DirectionInitVisit v={ops,begin_ctx,begin,child_ctx,init};
+     return ops&&ops->lookup&&
+         marvel_source_input_action_manager_visit_sets(ops->lookup->actionset,manager,&v,init_set);
+ }
++bool marvel_source_input_action_manager_init_with_child(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionManager *manager,void *child_ctx,MarvelSourceDirectionInitVisit init)
++{
++    const MarvelSourceInputScalarOps *s=ops?source_ops(ops->lookup):0;
++    return s&&marvel_source_input_action_manager_init_with_wrapper(ops,manager,s->ctx,ops->lookup->begin_directions,child_ctx,init);
++}
+ bool marvel_source_input_action_manager_init(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionManager *manager)
+ {
+     const MarvelSourceInputScalarOps *s=ops?source_ops(ops->lookup):0;
+--- a/experiments/marvel/marvel_source_input_action_lookup.h
++++ b/experiments/marvel/marvel_source_input_action_lookup.h
+@@ -63,4 +63,10 @@
+ typedef bool (*MarvelSourceIndexDirection)(void *,const MarvelSourceInputDirectionCollection *,int32_t,const MarvelSourceDirectionAction **);
+ bool marvel_source_input_set_get_action_by_index_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionSet *,int32_t,void *,MarvelSourceIndexCount,MarvelSourceIndexScalar,const MarvelSourceScalarAction **);
+ bool marvel_source_input_set_get_direction_by_index_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionSet *,int32_t,void *,MarvelSourceIndexCount,MarvelSourceIndexDirection,const MarvelSourceDirectionAction **);
++/* Exact original direction enumeration with separate wrapper-source begin;
++ * existing actual typed Current/MoveNext/Dispose and Set ownership retained. */
++typedef bool (*MarvelSourceDirectionBegin)(void *,const MarvelSourceInputDirectionCollection *,MarvelSourceInputDirectionEnumerator **);
++bool marvel_source_input_set_get_direction_by_name_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionSet *,const MarvelSourceInputSetName *,void *,MarvelSourceDirectionBegin,const MarvelSourceDirectionAction **);
++bool marvel_source_input_action_set_init_with_wrapper(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionSet *,void *,MarvelSourceDirectionBegin,void *,MarvelSourceDirectionInitVisit);
++bool marvel_source_input_action_manager_init_with_wrapper(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionManager *,void *,MarvelSourceDirectionBegin,void *,MarvelSourceDirectionInitVisit);
+ #endif
