@@ -23,4 +23,22 @@ typedef struct MarvelOriginalCamBlockZoneOps {
 } MarvelOriginalCamBlockZoneOps;
 bool marvel_original_camblock_get_zone(const MarvelOriginalCamBlockZoneOps *,void *,const MarvelOriginalCamBlock *,MarvelOriginalRectangle *);
 bool marvel_original_camblock_get_zone_at_world_pos(const MarvelOriginalCamBlockZoneOps *,void *,const MarvelOriginalCamBlock *,MarvelOriginalRectangle *);
+typedef struct MarvelOriginalWaypointContainer MarvelOriginalWaypointContainer;
+typedef enum MarvelOriginalRectangleEdge {MARVEL_ORIGINAL_EDGE_LEFT,MARVEL_ORIGINAL_EDGE_RIGHT,MARVEL_ORIGINAL_EDGE_TOP,MARVEL_ORIGINAL_EDGE_BOTTOM} MarvelOriginalRectangleEdge;
+typedef struct MarvelOriginalCamBlockLimitsOps {
+    MarvelOriginalCamBlockZoneOps zone;
+    bool (*set_path_min)(void *,const MarvelOriginalCamBlock *,float);
+    bool (*set_path_max)(void *,const MarvelOriginalCamBlock *,float);
+    bool (*get_path_min)(void *,const MarvelOriginalCamBlock *,float *);
+    bool (*get_path_max)(void *,const MarvelOriginalCamBlock *,float *);
+    bool (*source_vector2_multiply)(void *,MarvelOriginalVector2,float,MarvelOriginalVector2 *);
+    bool (*source_rectangle_edge)(void *,MarvelOriginalRectangle,MarvelOriginalRectangleEdge,int32_t *);
+    bool (*source_inset_component)(void *,int32_t,float,bool,float *);
+    bool (*source_vector2_ctor)(void *,float,float,MarvelOriginalVector2 *);
+    bool (*get_waypoint_container)(void *,const MarvelOriginalCamBlock *,const MarvelOriginalWaypointContainer **);
+    bool (*get_closest_pos)(void *,const MarvelOriginalWaypointContainer *,MarvelOriginalVector2,bool,float *,MarvelOriginalVector2 *);
+    bool (*source_math_min)(void *,float,float,float *);
+    bool (*source_math_max)(void *,float,float,float *);
+} MarvelOriginalCamBlockLimitsOps;
+bool marvel_original_camblock_find_zone_limits(const MarvelOriginalCamBlockLimitsOps *,void *,const MarvelOriginalCamBlock *);
 #endif

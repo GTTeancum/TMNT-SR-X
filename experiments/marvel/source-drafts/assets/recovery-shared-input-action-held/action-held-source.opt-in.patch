@@ -1,0 +1,239 @@
+--- a/marvel_source_input_action_edges.c
++++ b/marvel_source_input_action_edges.c
+@@ -16,11 +16,11 @@
+            ops->manager_modifier_pressed(source_ops(ops)->ctx,manager,mod,pressed);
+ }
+ 
+-/* Actual keyboard branch in #11788/#11790: all three source modifier
++/* Actual shared keyboard branch in #11786/#11788/#11790: all three source modifier
+  * queries are reached before actual key edge query, even when a modifier
+  * will reject it. Original source key constants only. */
+-static bool keyboard_edge(const MarvelSourceInputActionEdgeOps *ops,const MarvelSourceDirectionInputData *row,
+-                          MarvelSourceActionEdgeMode mode,bool *hit)
++static bool keyboard_query(const MarvelSourceInputActionEdgeOps *ops,const MarvelSourceInputActionHeldOps *held,
++                           const MarvelSourceDirectionInputData *row,MarvelSourceActionEdgeMode mode,bool *hit)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputManager *manager;
+@@ -30,19 +30,21 @@
+         !read_modifier(ops,MARVEL_SOURCE_ACTION_CTRL,&ctrl) ||
+         !read_modifier(ops,MARVEL_SOURCE_ACTION_ALT,&alt) ||
+         !read_modifier(ops,MARVEL_SOURCE_ACTION_SHIFT,&shift) ||
+-        !input_manager(ops,&manager) || !manager || !ops->manager_key_edge ||
+-        !ops->manager_key_edge(s->ctx,manager,key,false,mode,&edge))return false;
++        !input_manager(ops,&manager) || !manager)return false;
++    if (held) {
++        if (!held->manager_key_pressed || !held->manager_key_pressed(s->ctx,manager,key,false,&edge))return false;
++    } else if (!ops->manager_key_edge || !ops->manager_key_edge(s->ctx,manager,key,false,mode,&edge))return false;
+     *hit=edge && !(ctrl && key!=162 && key!=163) &&
+                 !(alt && key!=164 && key!=165) &&
+                 !(shift && key!=160 && key!=161);
+     return true;
+ }
+ 
+-/* Same original row source branches except #11790 axis case is intentionally
+- * no query/no hit. Actual manager singleton and arguments are visited in
++/* Shared original #11786/#11788/#11790 row source branches, with exact
++ * reached held/edge query and #11790 axis no query/no hit. Actual manager singleton and arguments are visited in
+  * the original callvirt argument order; no raw device state is used here. */
+-static bool row_edge(const MarvelSourceInputActionEdgeOps *ops,const MarvelSourceDirectionInputData *row,
+-                     int32_t type,MarvelSourceActionEdgeMode mode,bool *hit)
++static bool row_query(const MarvelSourceInputActionEdgeOps *ops,const MarvelSourceInputActionHeldOps *held,
++                      const MarvelSourceDirectionInputData *row,int32_t type,MarvelSourceActionEdgeMode mode,bool *hit)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputManager *manager;
+@@ -53,29 +55,36 @@
+     case MARVEL_SOURCE_ACTION_INPUT_BUTTON:
+         if (type==MARVEL_SOURCE_ACTION_KEYBOARD)return true;
+         if (!ops->get_preswapped_input_id || !ops->get_preswapped_input_id(s->ctx,row,type,&id) ||
+-            !input_manager(ops,&manager) || !manager || !ops->manager_button_edge)return false;
+-        return ops->manager_button_edge(s->ctx,manager,type,id,mode,hit);
++            !input_manager(ops,&manager) || !manager)return false;
++        if (held)return held->manager_button_pressed && held->manager_button_pressed(s->ctx,manager,type,id,hit);
++        return ops->manager_button_edge && ops->manager_button_edge(s->ctx,manager,type,id,mode,hit);
+     case MARVEL_SOURCE_ACTION_INPUT_AXIS: {
+         float deadzone,value;
+-        if (mode==MARVEL_SOURCE_ACTION_JUST_RELEASED || type==MARVEL_SOURCE_ACTION_KEYBOARD)return true;
++        if ((!held && mode==MARVEL_SOURCE_ACTION_JUST_RELEASED) || type==MARVEL_SOURCE_ACTION_KEYBOARD)return true;
+         if (!input_manager(ops,&manager) || !ops->get_input_id || !ops->get_input_id(s->ctx,row,&id) ||
+             !ops->get_input_deadzone || !ops->get_input_deadzone(s->ctx,row,&deadzone) || !manager ||
+-            !ops->manager_axis || !ops->manager_axis(s->ctx,manager,type,id,deadzone,true,false,false,&value))return false;
++            !ops->manager_axis || !ops->manager_axis(s->ctx,manager,type,id,deadzone,held==0,false,false,&value))return false;
+         *hit=value!=0.0f;
+         return true;
+     }
+     case MARVEL_SOURCE_ACTION_INPUT_KEY:
+-        return type!=MARVEL_SOURCE_ACTION_KEYBOARD || keyboard_edge(ops,row,mode,hit);
++        return type!=MARVEL_SOURCE_ACTION_KEYBOARD || keyboard_query(ops,held,row,mode,hit);
+     case MARVEL_SOURCE_ACTION_INPUT_MOUSE:
+         if (type!=MARVEL_SOURCE_ACTION_KEYBOARD)return true;
+         if (!input_manager(ops,&manager) || !ops->get_input_id || !ops->get_input_id(s->ctx,row,&id) ||
+-            !manager || !ops->manager_mouse_edge)return false;
+-        return ops->manager_mouse_edge(s->ctx,manager,id,mode,hit);
++            !manager)return false;
++        if (held)return held->manager_mouse_clicked && held->manager_mouse_clicked(s->ctx,manager,id,hit);
++        return ops->manager_mouse_edge && ops->manager_mouse_edge(s->ctx,manager,id,mode,hit);
+     default:
+         return true;
+     }
+ }
+ 
++static uint32_t combo_bit(int32_t group)
++{
++    return UINT32_C(1)<<((uint32_t)group&UINT32_C(31));
++}
++
+ /* #11788 and #11790 share exact guard/priority/list/combo/cleanup source
+  * control. Standalone combo -1 returns true after finally. Other hits OR
+  * source masked group bits, then (AFTER enumeration finally) check actual
+@@ -114,12 +123,12 @@
+         if (!collection->move_next_input || !collection->move_next_input(s->ctx,enumerator,&next))break;
+         if (!next) {completed=true;break;}
+         if (!collection->get_current_input || !collection->get_current_input(s->ctx,enumerator,&row) ||
+-            !row_edge(ops,row,type,mode,&hit))break;
++            !row_query(ops,0,row,type,mode,&hit))break;
+         if (!hit)continue;
+         if (!ops->get_combo_group || !ops->get_combo_group(s->ctx,row,&group))break;
+         if (group==-1) {standalone=true;completed=true;break;}
+         if (!ops->get_combo_group(s->ctx,row,&group))break;
+-        combo_mask|=UINT32_C(1)<<((uint32_t)group&UINT32_C(31));
++        combo_mask|=combo_bit(group);
+     }
+     if (!collection->dispose_inputs(s->ctx,enumerator) || !completed)return false;
+     if (standalone) {*result=true;return true;}
+@@ -222,3 +231,105 @@
+     if (!s || !controller || !id || !result || !s->get_controller_type || !s->get_controller_type(s->ctx,controller,&type))return false;
+     return marvel_source_scalar_id_virtual_is_just_released(ops,id,type,result);
+ }
++
++/* #11786 ordinary held source: exact requested-group filter, independent
++ * reached ComboGroupIndex ref reads for two source masks. Seen bits prevent
++ * reinitializing a previously rejected group; hit standalone(-1) returns
++ * true, miss of grouped row clears active bit. Any final active bit true.
++ * No edge method confirmation here and no guessed group-range restriction. */
++bool marvel_source_action_base_is_triggered(const MarvelSourceInputActionHeldOps *ops,const MarvelSourceScalarAction *action,
++                                              int32_t type,int32_t combo,bool *result)
++{
++    const MarvelSourceInputActionEdgeOps *edge=ops ? ops->edge : 0;
++    const MarvelSourceInputScalarOps *s=source_ops(edge);
++    const MarvelSourceScalarAction *prioritized=0;
++    const MarvelSourceDirectionInputs *inputs=0;
++    MarvelSourceDirectionEnumerator *enumerator=0;
++    const MarvelSourceInputDirectionOps *collection;
++    uint32_t seen=0,active=0;
++    bool reset,completed=false,standalone=false;
++    if (!s || !action || !result || !s->get_was_just_reset || !s->get_was_just_reset(s->ctx,action,&reset))return false;
++    if (reset || type==MARVEL_SOURCE_ACTION_NETWORK || type==MARVEL_SOURCE_ACTION_DEBUG) {*result=false;return true;}
++    if (!edge->read_prioritized_action || !edge->read_prioritized_action(s->ctx,action,&prioritized))return false;
++    if (prioritized) {
++        bool hit;
++        prioritized=0;
++        if (!edge->read_prioritized_action(s->ctx,action,&prioritized) || !prioritized ||
++            !marvel_source_action_virtual_is_triggered(ops,prioritized,type,combo,&hit))return false;
++        if (hit) {*result=false;return true;}
++    }
++    collection=edge->input_collections;
++    if (!edge->get_inputs || !edge->get_inputs(s->ctx,action,type,&inputs) || !inputs ||
++        !collection || collection->ctx!=s->ctx || !collection->begin_inputs || !collection->dispose_inputs ||
++        !collection->begin_inputs(s->ctx,inputs,&enumerator) || !enumerator)return false;
++    for (;;) {
++        bool next,hit;
++        const MarvelSourceDirectionInputData *row=0;
++        int32_t group;
++        if (!collection->move_next_input || !collection->move_next_input(s->ctx,enumerator,&next))break;
++        if (!next) {completed=true;break;}
++        if (!collection->get_current_input || !collection->get_current_input(s->ctx,enumerator,&row) || !row ||
++            !edge->get_combo_group)break;
++        if (combo!=-1) {
++            if (!edge->get_combo_group(s->ctx,row,&group))break;
++            if (group!=combo)continue;
++        }
++        if (!edge->get_combo_group(s->ctx,row,&group))break;
++        if (group!=-1) {
++            if (!edge->get_combo_group(s->ctx,row,&group))break;
++            if (!(seen&combo_bit(group))) {
++                if (!edge->get_combo_group(s->ctx,row,&group))break;
++                seen|=combo_bit(group);
++                if (!edge->get_combo_group(s->ctx,row,&group))break;
++                active|=combo_bit(group);
++            }
++        }
++        if (!row_query(edge,ops,row,type,MARVEL_SOURCE_ACTION_JUST_TRIGGERED,&hit) ||
++            !edge->get_combo_group(s->ctx,row,&group))break;
++        if (hit) {
++            if (group==-1) {standalone=true;completed=true;break;}
++        } else if (group!=-1) {
++            if (!edge->get_combo_group(s->ctx,row,&group))break;
++            active&=~combo_bit(group);
++        }
++    }
++    if (!collection->dispose_inputs(s->ctx,enumerator) || !completed)return false;
++    *result=standalone || active!=0;
++    return true;
++}
++
++/* #11663 actual Recordable override, same actual recorded source owner.
++ * True UseRecordedData reads retained RecordedIsTriggered regardless of
++ * type/group; false invokes actual direct base. */
++bool marvel_source_action_recordable_is_triggered(const MarvelSourceInputActionHeldOps *ops,
++                                                    const MarvelSourceScalarAction *action,int32_t type,int32_t combo,bool *result)
++{
++    const MarvelSourceInputActionEdgeOps *edge=ops ? ops->edge : 0;
++    const MarvelSourceInputScalarOps *s=source_ops(edge);
++    const MarvelSourceRecordedInputData *recorded=0;
++    bool use,hit;
++    if (!s || !action || !result || !edge->get_use_recorded_data || !edge->get_use_recorded_data(s->ctx,action,&use))return false;
++    if (!use)return marvel_source_action_base_is_triggered(ops,action,type,combo,result);
++    if (!edge->get_recorded_data || !edge->get_recorded_data(s->ctx,action,&recorded) || !recorded ||
++        !ops->get_recorded_triggered || !ops->get_recorded_triggered(s->ctx,recorded,&hit))return false;
++    *result=hit;return true;
++}
++
++bool marvel_source_action_virtual_is_triggered(const MarvelSourceInputActionHeldOps *ops,
++                                                 const MarvelSourceScalarAction *action,int32_t type,int32_t combo,bool *result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops ? ops->edge : 0);
++    MarvelSourceActionHeldBody body;
++    if (!s || !action || !result || !ops->resolve_action_held_body || !ops->resolve_action_held_body(s->ctx,action,&body))return false;
++    switch(body) {
++    case MARVEL_SOURCE_ACTION_HELD_BASE:return marvel_source_action_base_is_triggered(ops,action,type,combo,result);
++    case MARVEL_SOURCE_ACTION_HELD_RECORDABLE:return marvel_source_action_recordable_is_triggered(ops,action,type,combo,result);
++    default:return false;
++    }
++}
++/* #11787 one-argument nonvirtual source wrapper. */
++bool marvel_source_action_is_triggered_all(const MarvelSourceInputActionHeldOps *ops,
++                                           const MarvelSourceScalarAction *action,int32_t type,bool *result)
++{
++    return marvel_source_action_virtual_is_triggered(ops,action,type,-1,result);
++}
+--- a/marvel_source_input_action_edges.h
++++ b/marvel_source_input_action_edges.h
+@@ -64,4 +64,26 @@
+ bool marvel_source_scalar_id_standard_is_just_released(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarId *,int32_t,bool *);
+ bool marvel_source_scalar_id_virtual_is_just_released(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarId *,int32_t,bool *);
+ bool marvel_source_scalar_controller_is_just_released(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarController *,const MarvelSourceScalarId *,bool *);
++
++/* Original ordinary held method shares the same source InputData row query
++ * owner and callbacks where identical, but invokes distinct actual held
++ * InputManager methods and literal axis flags. No negated fresh/release. */
++typedef enum MarvelSourceActionHeldBody {
++    MARVEL_SOURCE_ACTION_HELD_BASE=1,       /* #11786 */
++    MARVEL_SOURCE_ACTION_HELD_RECORDABLE=2  /* #11663 */
++} MarvelSourceActionHeldBody;
++typedef struct MarvelSourceInputActionHeldOps {
++    const MarvelSourceInputActionEdgeOps *edge;
++    bool (*resolve_action_held_body)(void *,const MarvelSourceScalarAction *,MarvelSourceActionHeldBody *);
++    bool (*manager_button_pressed)(void *,const MarvelSourceInputManager *,int32_t,int32_t,bool *);
++    bool (*manager_key_pressed)(void *,const MarvelSourceInputManager *,int32_t,bool,bool *);
++    bool (*manager_mouse_clicked)(void *,const MarvelSourceInputManager *,int32_t,bool *);
++    bool (*get_recorded_triggered)(void *,const MarvelSourceRecordedInputData *,bool *);
++} MarvelSourceInputActionHeldOps;
++/* Exact original #11786 and #11663 direct / virtual methods and #11787
++ * one-argument wrapper (-1). Genuine source result distinct from failure. */
++bool marvel_source_action_base_is_triggered(const MarvelSourceInputActionHeldOps *,const MarvelSourceScalarAction *,int32_t,int32_t,bool *);
++bool marvel_source_action_recordable_is_triggered(const MarvelSourceInputActionHeldOps *,const MarvelSourceScalarAction *,int32_t,int32_t,bool *);
++bool marvel_source_action_virtual_is_triggered(const MarvelSourceInputActionHeldOps *,const MarvelSourceScalarAction *,int32_t,int32_t,bool *);
++bool marvel_source_action_is_triggered_all(const MarvelSourceInputActionHeldOps *,const MarvelSourceScalarAction *,int32_t,bool *);
+ #endif
