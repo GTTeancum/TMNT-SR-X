@@ -76,4 +76,21 @@ typedef struct MarvelOriginalCamBlockPathOps {
     bool (*source_vector2_add)(void *,MarvelOriginalVector2,MarvelOriginalVector2,MarvelOriginalVector2 *);
 } MarvelOriginalCamBlockPathOps;
 bool marvel_original_camblock_update_path_trigger_pos(const MarvelOriginalCamBlockPathOps *,void *,const MarvelOriginalCamBlock *);
+typedef struct MarvelOriginalWaveContent MarvelOriginalWaveContent;
+typedef struct MarvelOriginalSourceFSM MarvelOriginalSourceFSM;
+typedef MarvelOriginalWaypointSequence MarvelOriginalGameObjectSequence;
+typedef struct MarvelOriginalCamBlockResetOps {
+    MarvelOriginalCamBlockPathOps path;
+    bool (*base_game_object_reset)(void *,MarvelOriginalCamBlock *);
+    bool (*get_editor_mode)(void *,const MarvelOriginalContextManager *,bool *);
+    bool (*get_auto_scroll_objects)(void *,const MarvelOriginalScene2d *,const MarvelOriginalGameObjectSequence **);
+    bool (*write_is_auto_scroll_level)(void *,MarvelOriginalCamBlock *,bool);
+    bool (*write_intro_played)(void *,MarvelOriginalCamBlock *,bool);
+    bool (*get_post_reset_list)(void *,MarvelOriginalCamBlock *,MarvelOriginalWaveContent **);
+    bool (*clear_object_list)(void *,MarvelOriginalWaveContent *);
+    bool (*handle_multiple_instance_of_groups)(void *,MarvelOriginalCamBlock *);
+    bool (*get_fsm)(void *,MarvelOriginalCamBlock *,MarvelOriginalSourceFSM **);
+    bool (*fsm_set_state)(void *,MarvelOriginalSourceFSM *,int32_t);
+} MarvelOriginalCamBlockResetOps;
+bool marvel_original_camblock_reset(const MarvelOriginalCamBlockResetOps *,void *,MarvelOriginalCamBlock *);
 #endif

@@ -133,3 +133,20 @@ bool marvel_original_camblock_update_path_trigger_pos(const MarvelOriginalCamBlo
     }
     return marvel_original_camblock_find_zone_limits(&o->limits,ctx,self);
 }
+
+bool marvel_original_camblock_reset(const MarvelOriginalCamBlockResetOps *o,void *ctx,MarvelOriginalCamBlock *self)
+{
+    const MarvelOriginalContextManager *cm=NULL;
+    MarvelOriginalWaveContent *post=NULL;
+    MarvelOriginalSourceFSM *fsm=NULL;
+    bool editor;
+    if(!o||!self||!o->base_game_object_reset||!o->base_game_object_reset(ctx,self)||!o->path.get_context_manager||!o->path.get_context_manager(ctx,&cm)||!cm||!o->get_editor_mode||!o->get_editor_mode(ctx,cm,&editor))return false;
+    if(!editor){
+        const MarvelOriginalScene2d *scene=NULL;
+        const MarvelOriginalGameObjectSequence *seq=NULL;
+        const MarvelOriginalGameObject2d *first=NULL;
+        if(!o->path.get_active_scene||!o->path.get_active_scene(ctx,&scene)||!scene||!o->get_auto_scroll_objects||!o->get_auto_scroll_objects(ctx,scene,&seq)||!seq||!o->path.first_or_default||!o->path.first_or_default(ctx,seq,&first)||!o->write_is_auto_scroll_level||!o->write_is_auto_scroll_level(ctx,self,first!=NULL))return false;
+    }
+    if(!o->write_intro_played||!o->write_intro_played(ctx,self,false)||!o->get_post_reset_list||!o->get_post_reset_list(ctx,self,&post)||!post||!o->clear_object_list||!o->clear_object_list(ctx,post)||!marvel_original_camblock_update_path_trigger_pos(&o->path,ctx,self)||!o->handle_multiple_instance_of_groups||!o->handle_multiple_instance_of_groups(ctx,self)||!o->get_fsm||!o->get_fsm(ctx,self,&fsm)||!fsm||!o->fsm_set_state||!o->fsm_set_state(ctx,fsm,0))return false;
+    return true;
+}

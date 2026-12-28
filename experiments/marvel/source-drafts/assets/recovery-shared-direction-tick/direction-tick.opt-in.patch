@@ -1,0 +1,70 @@
+--- a/experiments/marvel/marvel_source_input_direction.c
++++ b/experiments/marvel/marvel_source_input_direction.c
+@@ -269,3 +269,48 @@
+         return false;
+     return marvel_source_direction_id_base_component(ops, id, type, selector, just, smooth, out);
+ }
++
++/* #11819: original nullable property visits Up, Down, Left, Right,
++ * interleaved with actual virtual scalar-ID Tick; no getter reread,
++ * aggregate suppression, duplicate elimination or type guard here. */
++bool marvel_source_direction_action_tick(const MarvelSourceInputDirectionTickOps *ops,
++                                         const MarvelSourceDirectionAction *action,
++                                         int32_t type, uint64_t handle, float dt)
++{
++    static const MarvelSourceDirectionAxis order[] = {
++        MARVEL_SOURCE_DIRECTION_UP, MARVEL_SOURCE_DIRECTION_DOWN,
++        MARVEL_SOURCE_DIRECTION_LEFT, MARVEL_SOURCE_DIRECTION_RIGHT
++    };
++    const MarvelSourceInputDirectionOps *direction;
++    if (!ops || !(direction = ops->direction) || !action ||
++        !direction->get_axis_id)
++        return false;
++    for (unsigned i = 0; i < sizeof order / sizeof order[0]; ++i) {
++        const MarvelSourceDirectionScalarId *axis = 0;
++        if (!direction->get_axis_id(direction->ctx, action, order[i], &axis))
++            return false;
++        if (axis && (!ops->scalar_id_tick ||
++            !ops->scalar_id_tick(direction->ctx, axis, type, handle, dt)))
++            return false;
++    }
++    return true;
++}
++
++/* #11847: actual network source type returns before Action getter.
++ * Non-network reads Action exactly once; null callvirt is failure, not
++ * invalid-ID no-op. #11598 derived platform tail is not implemented here. */
++bool marvel_source_direction_id_base_tick(const MarvelSourceInputDirectionTickOps *ops,
++                                          const MarvelSourceDirectionId *id,
++                                          int32_t type, uint64_t handle, float dt)
++{
++    const MarvelSourceInputDirectionOps *direction;
++    const MarvelSourceDirectionAction *action = 0;
++    if (!ops || !(direction = ops->direction) || !id)
++        return false;
++    if (type == MARVEL_SOURCE_DIRECTION_NETWORK)
++        return true;
++    if (!direction->read_direction_action ||
++        !direction->read_direction_action(direction->ctx, id, &action) || !action)
++        return false;
++    return marvel_source_direction_action_tick(ops, action, type, handle, dt);
++}
+--- a/experiments/marvel/marvel_source_input_direction.h
++++ b/experiments/marvel/marvel_source_input_direction.h
+@@ -72,4 +72,16 @@
+ bool marvel_source_direction_action_component(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionAction *, int32_t, int32_t, bool, bool, float *);
+ bool marvel_source_direction_id_base_component(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionId *, int32_t, int32_t, bool, bool, float *);
+ bool marvel_source_direction_id_virtual_component(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionId *, int32_t, int32_t, bool, bool, float *);
++/* #11819/#11847 use the very same retained direction action/axis refs.
++ * Actual virtual scalar ID Tick must compose the existing shared scalar
++ * lifecycle on the exact returned scalar ID; no second timer or pad query.
++ * The provider owns actual virtual dispatch, including any genuine derived
++ * behavior. Failure never becomes a successful skipped tick. */
++typedef struct MarvelSourceInputDirectionTickOps {
++    const MarvelSourceInputDirectionOps *direction;
++    bool (*scalar_id_tick)(void *, const MarvelSourceDirectionScalarId *, int32_t, uint64_t, float);
++} MarvelSourceInputDirectionTickOps;
++
++bool marvel_source_direction_action_tick(const MarvelSourceInputDirectionTickOps *, const MarvelSourceDirectionAction *, int32_t, uint64_t, float);
++bool marvel_source_direction_id_base_tick(const MarvelSourceInputDirectionTickOps *, const MarvelSourceDirectionId *, int32_t, uint64_t, float);
+ #endif

@@ -1,0 +1,21 @@
+# R175 — shared original engine animation collection ID and cached name resolver
+
+Read-only exact original ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Shared source owner supporting actual typed animation callbacks used by R174, not Character/attack/hero/room limited.
+
+- #16780 BaseAnimationCollectionID.set_Source: actual old _source test then repeated old reference Remove AnimationDataChanged handler (actual delegate receiver ID and #16781 method); store parameter; raise Source property changed; fresh _source test then repeated source reference Add same handler. SourceData assignment is actual parameter Animator.AnimationData, or null if parameter null (not a cached previous getter or fresh mutated field). Then actual virtual InvalidateCache. Same-source assignment still removes/adds, no identity skip.
+- #16783 set_SourceData: actual supplied source data stored, RaisePropertyChanged(SourceData), then old source test/re-read and Remove same handler, source=null, virtual InvalidateCache. #16781 event invokes virtual InvalidateCache. #16785 set_ID invalidates first, actual nonvirtual base string setter, RaisePropertyChanged(ID).
+- Exact named InvalidateCache methods: #16786 common TriggerUpdateListEvent (#9159 actual nullable event invocation; callback external), #17052 AnimationID calls base then writes actual _animIndex=-1, #16800 AnimationTextureID calls base then writes actual _textureID=-1. Resolve actual method through provider, never select by authored name/default unknown class.
+- #16788 GetRootAnimationData tests Source then fresh Source.AnimationData when nonnull; even if that data returns null, do not fallback to SourceData. Only null Source tests SourceData then fresh getter or null.
+- #17053 AnimationID.TryGetAnimID sets output -1; actual IsEmpty returns false immediately without cache read. Otherwise actual _animIndex read; cached value !=-1 uses fresh slot read, true. Uncached actual #16788 root data; if nonnull actual AnimationIndexesByName dictionary then actual virtual ID string, dictionary.TryGetValue with **byref same source _animIndex field**. Provider owns actual dictionary and real slot mutation even on miss. Success reads actual updated slot for output, true. Miss/null root resets cache -1, returns false, output remains -1. #17054 GetAnimID calls same method and discards bool. #17051 IsValid checks IsEmpty, then calls same TryGetAnimID (second IsEmpty inside original).
+- Methods transport bool distinct from genuine found/valid bool, actual cached integer incl unusual authored index preserved. No fabricated dictionary entry, guessed clip, event flag, virtual target or cache clear policy. Actual generic retained ID/source visit and per-body proof required. SourceData/root null legal; callback failure unavailable/partial effects, no invented rollback/retry.
+
+Standalone generic C/H. Existing R174 source/SourceData/setters and GetAnimID callbacks may delegate here when genuine actual typed ID provider and source method qualify; no active root binding. Original parameter/nullable references and independent source property reads preserved. Actual event delegates, property notification, AnimatorData, dictionary, byref storage still external real product providers. No asset format work or new gameplay.
+
+Strict GCC C11 -Wall -Wextra -Werror -pedantic UBSan **47/47 O0 and O2**. Host fixture exact source remove/store/raise/add/data/cache order, unchanged same source write, null source and data, source-data setter, ID setter, exact three virtual cache methods and unknown rejection, root source priority/null, empty/cached/uncached lookup, miss resets actual slot, true cache read, GetAnimID/IsValid call order; failure at every reached callback for full source setter and uncached found path. Opaque numeric test references and trace, no actual ID/Animator, dictionary/object or event/animation execution. Original managed assembly not executed; no native compile, guest, held or root scope.
+
+Reproduce:
+
+    for O in 0 2; do
+      cc -O$O -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
+        marvel_original_animation_id.c test_animation_id.c -o /tmp/animation-id-test && /tmp/animation-id-test
+    done

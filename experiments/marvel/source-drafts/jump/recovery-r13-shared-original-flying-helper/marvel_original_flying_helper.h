@@ -22,7 +22,16 @@ typedef struct {
  bool (*game_settings)(void*,MOJumpSettings**);
  bool (*jump_impulse)(void*,MOJumpSettings*,float*);
  bool (*owns_stop_horizontal)(void*,MOFlyingCharacter*,const MOFlyingOccurrence*,float);
+ bool (*owns_update_flying)(void*,MOFlyingCharacter*,const MOFlyingOccurrence*,float,bool,float);
+ bool (*flying_drag_acceleration)(void*,MOJumpSettings*,float*);
+ bool (*flying_drag_deceleration)(void*,MOJumpSettings*,float*);
+ bool (*iflying_flight_floor_offset_virtual)(void*,MOFlyingInterface*,float*);
+ bool (*floor_height_ignoring_pits)(void*,MOJumpBody*,float*);
+ bool (*position_virtual)(void*,MOFlyingCharacter*,MOJumpVec3*);
+ bool (*flying_z_max_speed)(void*,MOJumpSettings*,float*);
+ bool (*flying_z_acceleration)(void*,MOJumpSettings*,float*);
 } MOOriginalFlyingHelperOps;
 bool marvel_original_flying_helper_setup_speeds(const MOOriginalFlyingHelperOps*,MOFlyingCharacter*,const MOFlyingOccurrence*);
 bool marvel_original_flying_helper_stop_horizontal(const MOOriginalFlyingHelperOps*,MOFlyingCharacter*,const MOFlyingOccurrence*,float);
+bool marvel_original_flying_helper_update_movement_speeds(const MOOriginalFlyingHelperOps*,MOFlyingCharacter*,const MOFlyingOccurrence*,float,bool,float);
 #endif

@@ -3,3 +3,6 @@ Game.exe #8858 generic Character/IFlying source (not Player-only), actual nullab
 
 ## Shared original #8859 StopHorizontalMovement
 224B original static Character+Single helper, actual IFlying cast and genuine class/occurrence. Flying true acceleration=(arg,arg,0), fresh Speed read retains XY/zero Z, zero MaxSpeed. Nonflying actual GravityAcceleration and GravityMaxSpeed, zero horizontal components and Speed; argument ignored. Same retained source body/displacement and genuine setters reused, no new physics. Strict root C11 UBSan PASS35 new abstract cases, prior66 regression. No actual actor/native/root/guest/held.
+
+## Shared original #8860 UpdateFlyingMovementSpeeds
+315 IL bytes, generic Character/IFlying and qualified original occurrence only. Original actual settings drag accel/decel, actual offset and floor height, first position distance then fresh offset denominator, exact reused shared Clamp; actual authored Z maximum/acceleration then fresh Position, strict ordered Speed.Z*dt overshoot, exact repeated body/speed reads and Z setter, fresh MaxSpeed/XY, acceleration writes. Original IEEE zero/NaN and comparisons preserved with no invented guard/integrator. Root strict C11 UBSan PASS74 new callback/failure cases, prior66/35 regressions. Actual runtime source providers unbound, no native/root/guest/held.
