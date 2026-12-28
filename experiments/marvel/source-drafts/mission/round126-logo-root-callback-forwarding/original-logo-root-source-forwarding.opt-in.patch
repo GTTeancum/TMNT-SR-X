@@ -1,0 +1,146 @@
+--- a/experiments/marvel/marvel_product_native_boot_router.h
++++ b/experiments/marvel/marvel_product_native_boot_router.h
+@@ -30,6 +30,13 @@
+     bool (*video_sampler)(void*,uint64_t,bool);
+     bool (*save_loading)(void*,bool*);
+     bool (*read_original_button_type)(void*,unsigned,const TmnxOriginalPadSample*,unsigned*,bool*);
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++    /* Optional whole actual source Logo route; all three or none.
++       Actual source worker/current root is independently qualified. */
++    bool (*construct_actual_logo)(void*,MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,const MarvelStage01NativeBootContextInfo*);
++    bool (*logo_load_context)(void*,uint64_t,const MarvelSourceLogoInfo*);
++    bool (*retire_actual_logo_source)(void*,MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,uint64_t,uint64_t);
++#endif
+ } MarvelProductNativeBootSource;
+ typedef struct MarvelProductNativeBootRouter {
+     const MarvelProductNativeBootSource *source;
+--- a/experiments/marvel/marvel_product_native_boot_router.c
++++ b/experiments/marvel/marvel_product_native_boot_router.c
+@@ -107,6 +107,29 @@
+     return actual_worker(r)&&r->worker_suspended&&current(r,id)&&v&&v->kind==MARVEL_BOOT_LOGO&&!v->loaded&&
+       c==&r->app->boot->logo_content&&r->source->prepare_actual_logo_content(r->source->ctx,c,id);
+ }
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++static bool logo_ctor_source(void*u,MarvelStage01NativeBootRuntime*b,const MarvelBootContextRequest*q,const MarvelStage01NativeBootContextInfo*c){
++ MarvelProductNativeBootRouter*r=u;
++ return actual_worker(r)&&r->worker_suspended&&b==r->app->boot&&q&&c&&c==b->registry.current&&
++   c->content_shell&&c->content_assigned&&!c->registered&&!c->actual_source_object&&c->source_content_manager&&
++   c->ticket==q->ticket&&c->worker==r->current_worker&&c->kind==MARVEL_BOOT_LOGO&&
++   q->initial&&q->target==MARVEL_BOOT_LOGO&&r->source->construct_actual_logo(r->source->ctx,b,q,c);
++}
++static bool logo_context_source(void*u,uint64_t id,const MarvelSourceLogoInfo*l){
++ MarvelProductNativeBootRouter*r=u;
++ if(!current(r,id)||!l)return false;
++ MarvelStage01NativeBootSession*s=&r->app->boot->session;
++ return s->kind==MARVEL_BOOT_LOGO&&s->logo.live&&s->context==id&&s->logo.logo<3&&
++   l==marvel_source_original_logos+s->logo.logo&&r->source->logo_load_context(r->source->ctx,id,l);
++}
++static bool logo_retire_source(void*u,MarvelStage01NativeBootRuntime*b,const MarvelBootContextRequest*q,uint64_t worker,uint64_t old){
++ MarvelProductNativeBootRouter*r=u;
++ return actual_worker(r)&&r->worker_suspended&&b==r->app->boot&&q&&worker==r->current_worker&&
++   q->from==MARVEL_BOOT_LOGO&&q->target==MARVEL_BOOT_VIDEO&&q->source_context==old&&
++   b->registry.current&&b->registry.current->id==old&&b->registry.current->kind==MARVEL_BOOT_LOGO&&
++   r->source->retire_actual_logo_source(r->source->ctx,b,q,worker,old);
++}
++#endif
+ static bool video_source_prepare(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id)
+ {
+     MarvelProductNativeBootRouter*r=u;const MarvelStage01NativeBootContextInfo*v=r&&r->app?r->app->boot->registry.current:NULL;
+@@ -220,6 +243,9 @@
+        !s->tick_dlc||!s->pause_context||!s->loading_animation_visible||!s->tick_cutscene_finished||!s->reload_actual_asset_packs||
+        !s->set_received_game_sync||!s->prepare_actual_logo_content||!s->prepare_actual_video_source||!s->owns_actual_video_source||!s->retire_actual_video_source||!s->finish_source_load||!s->display_shader||!s->video_sampler||!s->save_loading||
+        !s->read_original_button_type||!a||!outer||!render||!workers||!disc||!local||!network||!messages||!audio||!main)return false;
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++    if(!!s->construct_actual_logo!=!!s->logo_load_context||!!s->construct_actual_logo!=!!s->retire_actual_logo_source)return false;
++#endif
+     *r=(MarvelProductNativeBootRouter){.source=s,.app=a,.outer=outer,.render=render,.workers=workers,.disc=disc,.local=local,.network=network,
+        .messages=messages,.audio=audio,.main=main,.prepared=true};
+     if(!root(r)||a->boot_prepared)return false;
+@@ -232,7 +258,13 @@
+        .video_mix=video_mix,.read_original_button_type=input,.owns_texture_update=tex_update,.owns_texture_retired=tex_retire,
+        .logo_geometry=logo_geom,.video_geometry=video_geom,.draw_context_clear=clear,.read_completed_frame=completed,
+        .owns_logo_content_retired=logo_retired,.context_content_retired=retired,.allocate_main=allocate_main,.enter_main=enter_main,
+-       .owns_main_ready=main_ready,.main_fade_in=main_fade,.main_tick=main_tick,.main_draw=main_draw};
++       .owns_main_ready=main_ready,.main_fade_in=main_fade,.main_tick=main_tick,.main_draw=main_draw
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++       ,.construct_actual_logo=s->construct_actual_logo?logo_ctor_source:NULL,
++       .logo_load_context=s->logo_load_context?logo_context_source:NULL,
++       .retire_actual_logo_source=s->retire_actual_logo_source?logo_retire_source:NULL
++#endif
++    };
+     return true;
+ }
+ const MarvelStage01NativeBootRuntimeOps *marvel_product_native_boot_router_ops(const MarvelProductNativeBootRouter*r)
+--- a/experiments/marvel/marvel_product_boot_context_tail_owner.h
++++ b/experiments/marvel/marvel_product_boot_context_tail_owner.h
+@@ -36,6 +36,13 @@
+     bool (*reset_actual_player_ready)(void*,MarvelSourcePlayer*,uint64_t ticket);
+     bool (*set_actual_player_ready)(void*,MarvelSourcePlayer*,uint64_t source_context,MarvelCookedBytes stripped_path);
+     bool (*owns_actual_local_player_tick)(void*,const MarvelSourcePlayerManager*,uint64_t outer,uint64_t fixed,float);
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++    /* Optional whole actual source Logo route; all three or none.
++       Actual source worker/current root is independently qualified. */
++    bool (*construct_actual_logo)(void*,MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,const MarvelStage01NativeBootContextInfo*);
++    bool (*logo_load_context)(void*,uint64_t,const MarvelSourceLogoInfo*);
++    bool (*retire_actual_logo_source)(void*,MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,uint64_t,uint64_t);
++#endif
+ } MarvelProductBootContextTailOps;
+ typedef struct MarvelProductBootContextTailOwner {
+     const MarvelProductBootContextTailOps*source;
+--- a/experiments/marvel/marvel_product_boot_context_tail_owner.c
++++ b/experiments/marvel/marvel_product_boot_context_tail_owner.c
+@@ -116,6 +116,29 @@
+ }
+ static const char*type_name(MarvelSourceBootKind k)
+ {return k==MARVEL_BOOT_LOGO?"LogoScreen":k==MARVEL_BOOT_VIDEO?"VideoContext":k==MARVEL_BOOT_MAIN?"MainMenu":NULL;}
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++static bool logo_ctor_source(void*u,MarvelStage01NativeBootRuntime*b,const MarvelBootContextRequest*q,const MarvelStage01NativeBootContextInfo*c){
++ MarvelProductBootContextTailOwner*t=u;
++ return loader(t,q)&&b==t->app->boot&&c&&c==b->registry.current&&c->content_shell&&c->content_assigned&&
++   !c->registered&&!c->actual_source_object&&c->ticket==q->ticket&&c->kind==MARVEL_BOOT_LOGO&&q->initial&&
++   t->source->construct_actual_logo(t->source->ctx,b,q,c);
++}
++static bool logo_context_source(void*u,uint64_t id,const MarvelSourceLogoInfo*l){
++ MarvelProductBootContextTailOwner*t=u;
++ if(!live(t)||!id||!l)return false;
++ MarvelStage01NativeBootRuntime*b=t->app->boot;const MarvelStage01NativeBootContextInfo*c=b->registry.current;
++ if(!c||c->id!=id||c->kind!=MARVEL_BOOT_LOGO||!c->registered||c->base_uninit||!b->session.logo.live||
++    b->session.logo.logo>=3||l!=marvel_source_original_logos+b->session.logo.logo)return false;
++ if(!(loader(t,&b->worker.request)||fixed(t,t->outer->fixed_dt)))return false;
++ return t->source->logo_load_context(t->source->ctx,id,l);
++}
++static bool logo_retire_source(void*u,MarvelStage01NativeBootRuntime*b,const MarvelBootContextRequest*q,uint64_t worker,uint64_t old){
++ MarvelProductBootContextTailOwner*t=u;
++ return loader(t,q)&&b==t->app->boot&&worker==b->worker.worker&&q->from==MARVEL_BOOT_LOGO&&q->target==MARVEL_BOOT_VIDEO&&q->source_context==old&&
++  b->registry.current&&b->registry.current->id==old&&b->registry.current->kind==MARVEL_BOOT_LOGO&&
++  t->source->retire_actual_logo_source(t->source->ctx,b,q,worker,old);
++}
++#endif
+ static bool logo_content(void*u,MarvelStage01NativeLogoContent*c,uint64_t id)
+ {
+  MarvelProductBootContextTailOwner*t=u;
+@@ -299,13 +322,23 @@
+     !s->set_actual_forced_sampler||!s->owns_actual_forced_sampler||
+ #endif
+     !s->owns_actual_empty_player_tick||!s->prepare_actual_logo_content||!s->prepare_actual_video_source||!s->owns_actual_video_source||!s->retire_actual_video_source||!s->owns_actual_load_tail||!a||!f||!o||!r||!l)return false;
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++ if(!!s->construct_actual_logo!=!!s->logo_load_context||!!s->construct_actual_logo!=!!s->retire_actual_logo_source)return false;
++#endif
+  *t=(MarvelProductBootContextTailOwner){.source=s,.app=a,.outer=f,.overlays=o,.render=r,.local=l,.prepared=true};
+  if(!root(t)||a->boot_prepared)return false;
+  t->ops=(MarvelProductNativeBootSource){.ctx=t,.owns_application=owner,.tick_debug_prefix=debug,.tick_loading_overlays=loading,.tick_popup_gates=popup,
+    .tick_dlc=dlc,.pause_context=pause_,.loading_animation_visible=visible,.tick_cutscene_finished=cutscene_finished,
+    .reload_actual_asset_packs=pack_reload,.set_received_game_sync=sync_,.prepare_actual_logo_content=logo_content,.prepare_actual_video_source=video_source_prepare,
+     .owns_actual_video_source=video_source_owns,.retire_actual_video_source=video_source_retire,.finish_source_load=finish,.display_shader=display,
+-   .video_sampler=sampler,.save_loading=save,.read_original_button_type=button,.before_actual_load=marvel_product_boot_context_tail_before_load};
++   .video_sampler=sampler,.save_loading=save,.read_original_button_type=button,.before_actual_load=marvel_product_boot_context_tail_before_load
++#if defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++   ,.construct_actual_logo=s->construct_actual_logo?logo_ctor_source:NULL,
++   .logo_load_context=s->logo_load_context?logo_context_source:NULL,
++   .retire_actual_logo_source=s->retire_actual_logo_source?logo_retire_source:NULL
++#endif
++ };
++
+  return true;
+ }
+ const MarvelProductNativeBootSource*marvel_product_boot_context_tail_ops(const MarvelProductBootContextTailOwner*t)
