@@ -37,4 +37,13 @@ bool marvel_original_camblock_internal_start_wave(const MarvelOriginalCamBlockWa
 bool marvel_original_camblock_start_wave(const MarvelOriginalCamBlockWaveOps *,MarvelOriginalCamBlock *,bool *);
 bool marvel_original_camblock_complete_wave(const MarvelOriginalCamBlockWaveOps *,MarvelOriginalCamBlock *,const MarvelOriginalWaveInfo *);
 bool marvel_original_camblock_has_next_wave(const MarvelOriginalCamBlockWaveOps *,const MarvelOriginalCamBlock *,bool *);
+typedef struct MarvelOriginalGroupId MarvelOriginalGroupId;
+typedef struct MarvelOriginalSourceString MarvelOriginalSourceString;
+typedef struct MarvelOriginalCamBlockDuplicateOps {
+    MarvelOriginalCamBlockWaveOps wave;
+    bool (*get_group_id)(void *,const MarvelOriginalWaveInfo *,const MarvelOriginalGroupId **);
+    bool (*get_id)(void *,const MarvelOriginalGroupId *,const MarvelOriginalSourceString **);
+    bool (*source_string_equal)(void *,const MarvelOriginalSourceString *,const MarvelOriginalSourceString *,bool *);
+} MarvelOriginalCamBlockDuplicateOps;
+bool marvel_original_camblock_has_duplicate(const MarvelOriginalCamBlockDuplicateOps *,const MarvelOriginalCamBlock *,int32_t,bool,bool *);
 #endif

@@ -98,3 +98,30 @@ bool marvel_original_camblock_has_next_wave(const MarvelOriginalCamBlockWaveOps 
     *out=i<n;
     return true;
 }
+
+static bool duplicate_group_name(const MarvelOriginalCamBlockDuplicateOps *o,const MarvelOriginalWaveInfo *w,const MarvelOriginalSourceString **s)
+{
+    const MarvelOriginalGroupId *id=NULL;
+    return w&&o->get_group_id&&o->get_group_id(o->wave.ctx,w,&id)&&id&&o->get_id&&o->get_id(o->wave.ctx,id,s);
+}
+bool marvel_original_camblock_has_duplicate(const MarvelOriginalCamBlockDuplicateOps *o,const MarvelOriginalCamBlock *b,int32_t selected,bool match_difficulty,bool *out)
+{
+    const MarvelOriginalWaveInfo *original=NULL;
+    if(!o||!b||!out||!item_of_waves(&o->wave,b,selected,&original))return false;
+    for(int32_t i=0;;++i){
+        const MarvelOriginalWaveInfo *candidate=NULL;
+        const MarvelOriginalSourceString *left=NULL,*right=NULL;
+        int32_t count,a,c;
+        bool equal;
+        if(!count_of_waves(&o->wave,b,&count))return false;
+        if(i>=count){*out=false;return true;}
+        if(i==selected)continue;
+        if(!item_of_waves(&o->wave,b,i,&candidate)||!duplicate_group_name(o,candidate,&left)||!duplicate_group_name(o,original,&right)||!o->source_string_equal||!o->source_string_equal(o->wave.ctx,left,right,&equal))return false;
+        if(!equal)continue;
+        if(match_difficulty){
+            if(!o->wave.read_available_difficulty||!o->wave.read_available_difficulty(o->wave.ctx,candidate,&a)||!o->wave.read_available_difficulty(o->wave.ctx,original,&c))return false;
+            if(!((uint32_t)a&(uint32_t)c))continue;
+        }
+        *out=true;return true;
+    }
+}

@@ -1,0 +1,84 @@
+--- a/experiments/marvel/source-drafts/max/recovery-r167-shared-character-start-attack/marvel_original_character_start_attack.h
++++ b/experiments/marvel/source-drafts/max/recovery-r167-shared-character-start-attack/marvel_original_character_start_attack.h
+@@ -10,9 +10,12 @@
+     uint64_t source_visit;
+ } MarvelOriginalCharacterStartCall;
+ typedef struct MarvelOriginalCharacterStartVec3 {float x,y,z;} MarvelOriginalCharacterStartVec3;
++/* Actual source Nullable<Single>, not a zero-duration substitute. */
++typedef struct MarvelOriginalAttackNullableFloat {bool present;float value;} MarvelOriginalAttackNullableFloat;
+ typedef struct MarvelOriginalAttackAnimationInfo {
+     MarvelOriginalCharacterStartRef attack_anim,attack_anim_loop; /* actual source string identities, nullable */
+-    float loop_duration;
++    MarvelOriginalAttackNullableFloat loop_duration;
++    MarvelOriginalCharacterStartRef attack_anim_recovery;
+ } MarvelOriginalAttackAnimationInfo;
+ 
+ /* Original shared Character.StartAttack #5454 / Player.StartAttack #9748.
+@@ -47,7 +50,7 @@
+     /* Actual resolved original virtual animator/animation-info getters. */
+     bool (*attack_animator)(void *,const MarvelOriginalCharacterStartCall *,MarvelOriginalCharacterStartRef,MarvelOriginalCharacterStartRef *);
+     bool (*attack_animation_info)(void *,const MarvelOriginalCharacterStartCall *,MarvelOriginalCharacterStartRef,MarvelOriginalCharacterStartRef,int32_t,MarvelOriginalAttackAnimationInfo *);
+-    bool (*set_attack_loop_timer)(void *,const MarvelOriginalCharacterStartCall *,float);
++    bool (*set_attack_loop_timer)(void *,const MarvelOriginalCharacterStartCall *,MarvelOriginalAttackNullableFloat);
+     bool (*damage_authority)(void *,const MarvelOriginalCharacterStartCall *,bool *);
+     bool (*generate_damage_info)(void *,const MarvelOriginalCharacterStartCall *,MarvelOriginalCharacterStartRef,MarvelOriginalCharacterStartRef *);
+     bool (*set_current_attack_damage_info)(void *,const MarvelOriginalCharacterStartCall *,MarvelOriginalCharacterStartRef);
+--- a/experiments/marvel/source-drafts/max/recovery-r167-shared-character-start-attack/test_character_start_attack.c
++++ b/experiments/marvel/source-drafts/max/recovery-r167-shared-character-start-attack/test_character_start_attack.c
+@@ -10,7 +10,7 @@
+     LOOP,DAMAGE_AUTH,GENERATE_DAMAGE,SET_DAMAGE,AUTH,SETUP_HOMING,REPLICATION,SET_REPLICATE,APPLY_HOMING,PUSHBACK,
+     RESET_PUSHBACK,SET_PHASE,SET_ATTACK,SET_ARMOR,STRING_EMPTY,PLAY_ANIM,MSG_SYSTEM,NEW_MESSAGE,SEND };
+ enum Ref { ACTOR=1,ATTACK=2,BODY_REF=3,DISP_REF=4,ANIMATOR_REF=5,DAMAGE_REF=6,REPL_REF=7,PUSHBACK_REF=8,
+-    ANIM_REF=9,LOOP_REF=10,MSG_REF=11,EXTRA_REF=12 };
++    ANIM_REF=9,LOOP_REF=10,MSG_REF=11,EXTRA_REF=12,RECOVERY_REF=13 };
+ typedef struct Fixture {
+     MarvelOriginalCharacterStartCall call;MarvelOriginalCharacterStartAttackOps ops;
+     int events[90],fail_at,max_writes,speed_writes,vertical_calls,damage_writes,rep_writes,homing_calls,push_reset,
+@@ -19,7 +19,7 @@
+     int32_t counter,data_type,phase,flags,last_phase;
+     bool keep,keep_combo,from_combo,hard_stop,vertical,air,moving,started_moving,started_air,damage_auth,auth,homing_set,
+         check_homing,anim_absent,loop_absent,damage_null,animator_null,wrong_row;
+-    float loop_timer;
++    MarvelOriginalAttackNullableFloat loop_value,loop_timer;
+     MarvelOriginalCharacterStartVec3 max,speed,max_written,speed_written;
+     MarvelOriginalCharacterStartRef animation,damage;
+ } Fixture;
+@@ -55,9 +55,9 @@
+ static bool animator(void*u,const MarvelOriginalCharacterStartCall*c,MarvelOriginalCharacterStartRef r,MarvelOriginalCharacterStartRef*out){E(ANIMATOR);assert(r==ATTACK);*out=f->animator_null?0:ANIMATOR_REF;return true;}
+ static bool animation_info(void*u,const MarvelOriginalCharacterStartCall*c,MarvelOriginalCharacterStartRef a,MarvelOriginalCharacterStartRef r,int32_t flags,MarvelOriginalAttackAnimationInfo*out){
+     E(ANIM_INFO);assert(a==(f->animator_null?0:ANIMATOR_REF)&&r==ATTACK);f->flags=flags;
+-    *out=(MarvelOriginalAttackAnimationInfo){f->anim_absent?0:ANIM_REF,f->loop_absent?0:LOOP_REF,0.125f};return true;
++    *out=(MarvelOriginalAttackAnimationInfo){f->anim_absent?0:ANIM_REF,f->loop_absent?0:LOOP_REF,f->loop_value,RECOVERY_REF};return true;
+ }
+-static bool loop(void*u,const MarvelOriginalCharacterStartCall*c,float x){E(LOOP);f->loop_timer=x;return true;}
++static bool loop(void*u,const MarvelOriginalCharacterStartCall*c,MarvelOriginalAttackNullableFloat x){E(LOOP);f->loop_timer=x;return true;}
+ BOOLGET(damage_auth,DAMAGE_AUTH,damage_auth)
+ static bool gen_damage(void*u,const MarvelOriginalCharacterStartCall*c,MarvelOriginalCharacterStartRef r,MarvelOriginalCharacterStartRef*out){E(GENERATE_DAMAGE);assert(r==ATTACK);*out=f->damage_null?0:DAMAGE_REF;return true;}
+ static bool set_damage(void*u,const MarvelOriginalCharacterStartCall*c,MarvelOriginalCharacterStartRef r){E(SET_DAMAGE);f->damage_writes++;f->damage=r;return true;}
+@@ -94,7 +94,7 @@
+         .set_attack_armor_active=armor,.string_is_null_or_empty=empty,.play_attack_animation=play_anim,
+         .message_system=message_system,.new_player_start_attack_message=new_message,.send_message=send};
+     f->max=(MarvelOriginalCharacterStartVec3){3,-4,5};f->speed=(MarvelOriginalCharacterStartVec3){-2,7,-8};f->counter=1;
+-    f->data_type=2;f->phase=1;f->moving=f->air=f->hard_stop=f->vertical=f->damage_auth=f->auth=f->check_homing=f->homing_set=true;
++    f->loop_value=(MarvelOriginalAttackNullableFloat){true,0.125f};f->data_type=2;f->phase=1;f->moving=f->air=f->hard_stop=f->vertical=f->damage_auth=f->auth=f->check_homing=f->homing_set=true;
+ }
+ static bool run(Fixture*f,MarvelOriginalCharacterStartRef r,bool player){
+     return player?marvel_original_player_start_attack(&f->ops,&f->call,r,f->moving,f->data_type,f->check_homing,f->phase):
+@@ -107,7 +107,7 @@
+     Fixture f;unsigned n=0;
+     init(&f);assert(run(&f,0,false));EXPECT(&f,COWN);n++;
+     init(&f);assert(run(&f,0,true)&&f.msg_calls==1);EXPECT(&f,POWN,COWN,MSG_SYSTEM,NEW_MESSAGE,SEND);n++;
+-    init(&f);assert(run(&f,ATTACK,false)&&f.max_writes==1&&f.max_written.x==0&&f.max_written.y==0&&f.max_written.z==5&&f.speed_writes==1&&f.speed_written.z==-8&&f.vertical_calls==1&&f.counter==2&&f.flags==3&&f.loop_timer==0.125f&&f.damage==DAMAGE_REF&&f.rep_writes==1&&f.homing_calls==1&&f.push_reset==1&&f.last_phase==1&&f.animation==ANIM_REF);
++    init(&f);assert(run(&f,ATTACK,false)&&f.max_writes==1&&f.max_written.x==0&&f.max_written.y==0&&f.max_written.z==5&&f.speed_writes==1&&f.speed_written.z==-8&&f.vertical_calls==1&&f.counter==2&&f.flags==3&&f.loop_timer.present&&f.loop_timer.value==0.125f&&f.damage==DAMAGE_REF&&f.rep_writes==1&&f.homing_calls==1&&f.push_reset==1&&f.last_phase==1&&f.animation==ANIM_REF);
+     EXPECT(&f,FULL);n++;
+     init(&f);assert(run(&f,ATTACK,true)&&f.msg_calls==1);EXPECT(&f,POWN,FULL,MSG_SYSTEM,NEW_MESSAGE,SEND);n++;
+     init(&f);f.keep=true;assert(run(&f,ATTACK,false)&&!f.max_writes&&f.speed_writes==1);n++;
+@@ -124,6 +124,8 @@
+     init(&f);f.anim_absent=f.loop_absent=true;assert(run(&f,ATTACK,false)&&!f.anim_calls);n++;
+     init(&f);f.counter=INT32_MAX;f.air=false;assert(run(&f,ATTACK,false)&&f.counter==INT32_MIN&&f.flags==2);n++;
+     init(&f);f.counter=0;f.air=false;assert(run(&f,ATTACK,false)&&f.flags==0);n++;
++    init(&f);f.loop_value=(MarvelOriginalAttackNullableFloat){false,0.f};assert(run(&f,ATTACK,false)&&!f.loop_timer.present&&f.loop_timer.value==0.f);n++;
++    init(&f);f.loop_value=(MarvelOriginalAttackNullableFloat){true,0.f};assert(run(&f,ATTACK,false)&&f.loop_timer.present&&f.loop_timer.value==0.f);n++;
+     for(unsigned k=0;k<8;k++){assert(marvel_original_character_get_attack_animation_flags(k&1,k&2,k&4)==((k&2?1:0)|(k&4?2:0)));n++;}
+     init(&f);f.wrong_row=true;assert(!run(&f,ATTACK,true)&&!f.msg_calls&&!f.max_writes);EXPECT(&f,POWN,COWN,ROW_OWN);n++;
+     const int full=sizeof((int[]){POWN,FULL,MSG_SYSTEM,NEW_MESSAGE,SEND})/sizeof(int);

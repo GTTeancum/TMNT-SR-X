@@ -12,3 +12,6 @@ cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-reco
 
 ## Original shared #753 HasNextWave extension
 Source exact 46-byte IL0000–002d. Genuine nullable IntroWave and actual retained played flag; unplayed true before any next-wave queries. Otherwise call existing #752 GetNextWaveIndex, genuine negative false, else freshly read Waves/Count and compare, not a stale list count. Root strict C11 UBSan PASS 39 new abstract checks, unchanged prior 67-case fixture passes. No new root/activation or native/guest/held work.
+
+## Original shared #747 HasDuplicate extension
+Original 103-byte IL0000–0066: capture actual selected Wave Item before Count, repeat fresh Waves.Count, skip selected ordinal, read candidate Group.ID then retained original Group.ID and actual source String equality (including nullable strings), optional difficulty-mask intersection candidate then original. No GUID substitution/deduplication or #757 ownership activation. Exact existing shared Count/Item helpers reused; prior ops structure unchanged. Strict root C11 UBSan PASS59 new abstract checks; prior 67 and 39 regression suites PASS. No native/guest/held or root integration.
