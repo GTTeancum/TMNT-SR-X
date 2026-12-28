@@ -1,0 +1,2 @@
+# Shared original Freezable and Character readiness getter family
+ParisEngine #20153/#20154 and Game #5343/#5293/#4383/#4918/#7931/#8554/#5314/#7237. Exact actual retained Freezable field reads; ordered positive timer, independent JustStarted; class-specific original CanHitNewVictim and fire weakness. No actual freeze, hit, damage or creator call, no actual actor or native/root/held work. Strict abstract source fixture.

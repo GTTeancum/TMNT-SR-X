@@ -1,0 +1,2 @@
+# Shared original static combat/readiness predicates
+Actual Game.exe #4990/#4991/#4992, #5213/#5214, #6944/#7125, #4915/#6507. Static nullable isinst Character then original authored bool, literal true for original noncharacter before actual Breakable exclusion. Current damage readiness uses exact virtual KO slot and actual metadata only. No attack generation, actor execution, damage or effects. Strict host source fixture only; no root/native/held.

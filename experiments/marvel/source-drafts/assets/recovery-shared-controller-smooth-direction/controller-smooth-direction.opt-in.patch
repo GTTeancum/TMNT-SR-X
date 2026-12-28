@@ -1,0 +1,82 @@
+--- a/experiments/marvel/marvel_source_input_direction.c
++++ b/experiments/marvel/marvel_source_input_direction.c
+@@ -161,6 +161,24 @@
+     return true;
+ }
+ 
++/* Shared actual virtual vector overload dispatch used by both controller
++ * direction queries. Resolution qualifies exact original method body. */
++static bool direction_id_virtual_get(const MarvelSourceInputDirectionOps *ops,
++                                     const MarvelSourceDirectionId *id,int32_t type,
++                                     bool just,bool smooth,MarvelSourceDirectionVector *direction)
++{
++    MarvelSourceDirectionIdBody body;
++    if(!ops->resolve_id_body||!ops->resolve_id_body(ops->ctx,id,&body))return false;
++    switch(body) {
++    case MARVEL_SOURCE_DIRECTION_ID_BASE:
++        return marvel_source_direction_id_base_get(ops,id,type,just,smooth,direction);
++    case MARVEL_SOURCE_DIRECTION_ID_STANDARD:
++        return marvel_source_direction_id_get(ops,id,type,just,smooth,direction);
++    default:
++        return false;
++    }
++}
++
+ /* #19876: actual validity first, first controller type for eventual virtual
+  * direction call, actual Action reference, second controller type for smooth
+  * lookup, then actual source IsSmooth, then virtual ID GetDirection. The
+@@ -174,7 +192,6 @@
+     const MarvelSourceDirectionAction *action = 0;
+     int32_t direction_type, smooth_type;
+     bool smooth;
+-    MarvelSourceDirectionIdBody body;
+     (void)should_get_mouse_delta;
+     if (!ops || !controller || !id || !direction || !ops->read_direction_action ||
+         !ops->read_direction_action(ops->ctx, id, &action))
+@@ -187,17 +204,26 @@
+     if (!ops->get_controller_type || !ops->get_controller_type(ops->ctx, controller, &direction_type) ||
+         !ops->read_direction_action(ops->ctx, id, &action) ||
+         !ops->get_controller_type(ops->ctx, controller, &smooth_type) || !action ||
+-        !marvel_source_direction_action_is_smooth(ops, action, smooth_type, &smooth) ||
+-        !ops->resolve_id_body || !ops->resolve_id_body(ops->ctx, id, &body))
+-        return false;
+-    switch (body) {
+-    case MARVEL_SOURCE_DIRECTION_ID_BASE:
+-        return marvel_source_direction_id_base_get(ops, id, direction_type, just_pressed, smooth, direction);
+-    case MARVEL_SOURCE_DIRECTION_ID_STANDARD:
+-        return marvel_source_direction_id_get(ops, id, direction_type, just_pressed, smooth, direction);
+-    default:
++        !marvel_source_direction_action_is_smooth(ops, action, smooth_type, &smooth))
+         return false;
+-    }
++    return direction_id_virtual_get(ops,id,direction_type,just_pressed,smooth,direction);
++}
++
++/* #19879 actual IsValid then controller type once, source constants
++ * justPressed=false/smooth=true to same vector virtual overload. No IsSmooth
++ * property scan or direct current vector extraction from controller. */
++bool marvel_source_controller_get_smooth_direction(const MarvelSourceInputDirectionOps *ops,
++                                                   const MarvelSourceDirectionController *controller,
++                                                   const MarvelSourceDirectionId *id,
++                                                   MarvelSourceDirectionVector *direction)
++{
++    const MarvelSourceDirectionAction *action=0;
++    int32_t type;
++    if(!ops||!controller||!id||!direction||!ops->read_direction_action||
++        !ops->read_direction_action(ops->ctx,id,&action))return false;
++    if(!action){*direction=zero_direction;return true;}
++    if(!ops->get_controller_type||!ops->get_controller_type(ops->ctx,controller,&type))return false;
++    return direction_id_virtual_get(ops,id,type,false,true,direction);
+ }
+ 
+ /* #11823 scalar overload. Its source selector differs from the provider axis
+--- a/experiments/marvel/marvel_source_input_direction.h
++++ b/experiments/marvel/marvel_source_input_direction.h
+@@ -84,4 +84,7 @@
+ 
+ bool marvel_source_direction_action_tick(const MarvelSourceInputDirectionTickOps *, const MarvelSourceDirectionAction *, int32_t, uint64_t, float);
+ bool marvel_source_direction_id_base_tick(const MarvelSourceInputDirectionTickOps *, const MarvelSourceDirectionId *, int32_t, uint64_t, float);
++/* #19879 source forced-smooth query, distinct from #19876 which
++ * computes the smooth flag from actual InputDirectionAction.IsSmooth. */
++bool marvel_source_controller_get_smooth_direction(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionController *, const MarvelSourceDirectionId *, MarvelSourceDirectionVector *);
+ #endif

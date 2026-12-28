@@ -1,0 +1,2 @@
+# Original shared Character grab-eligibility queries
+Game.exe #5212/#5215 with original Hela #5845, Klaw #5938, Taskmaster #6819, Worm #8589 and Player #9517 overrides. Shared base and actual class-specific source gates; fresh CurrentAttack reads, original virtual property/actual retained FSM identities, Taskmaster original shield logic. No grab effect, live actor/input/physics or native/root/held. Abstract host fixture.
