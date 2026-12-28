@@ -1,0 +1,2 @@
+# Original shared PlayerSprint.Start #9825
+Actual retained controller MovementAnalog then real #19876 direction provider(true,false), actual saved StaticSprintOnAnalogFlick; original strict horizontal dominance and authored timer, original Math.Sign, then fresh MovementDigital and same shared direction provider, potential original direction overwrite. Same shared #9824 retained field writer. Source-only no actual controller/input, actor or native/held.
