@@ -49,4 +49,14 @@ typedef struct MarvelStatusListAddOps {
     bool (*virtual_on_started)(void *, MarvelOriginalStatusOwner *, MarvelOriginalStatusRow *);
 } MarvelStatusListAddOps;
 MarvelStatusListResult marvel_original_status_list_add(const MarvelStatusListOps *, const MarvelStatusListAddOps *, void *, MarvelOriginalStatusList *, int32_t, MarvelStatusNullableTime);
+/* Original StatusEffect.Tick #3876. Actual row and each fresh Parent field. */
+typedef struct MarvelStatusRowTickOps {
+    bool (*qualify_tick)(void *, MarvelOriginalStatusRow *);
+    bool (*parent)(void *, MarvelOriginalStatusRow *, MarvelOriginalStatusList **);
+    bool (*virtual_can_update)(void *, MarvelOriginalStatusOwner *, MarvelOriginalStatusRow *, bool *);
+    bool (*virtual_on_update)(void *, MarvelOriginalStatusOwner *, MarvelOriginalStatusRow *, float);
+    bool (*time_remaining)(void *, MarvelOriginalStatusRow *, MarvelStatusNullableTime *);
+    bool (*set_time_remaining)(void *, MarvelOriginalStatusRow *, MarvelStatusNullableTime);
+} MarvelStatusRowTickOps;
+MarvelStatusListResult marvel_original_status_effect_tick(const MarvelStatusListOps *, const MarvelStatusRowTickOps *, void *, MarvelOriginalStatusRow *, float);
 #endif

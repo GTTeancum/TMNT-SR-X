@@ -1,0 +1,248 @@
+--- a/marvel_source_input_id_binding.c
++++ b/marvel_source_input_id_binding.c
+@@ -6,41 +6,90 @@
+            ops->lookup->actionset->lifecycle->scalar : 0;
+ }
+ 
+-/* Actual #9158 virtual CollectionIDString.RaisePropertyChanged for the known
+- * exact original literal names. Only ID checks current actual virtual ID
+- * getter; genuine null invokes same actual virtual set_ID with source empty
+- * String. Then #9682 -> #9683 direct base is literal no-op. No event or
+- * readiness is invented. Reentrant null repair is the original source path,
+- * not a guessed null fallback; actual field providers must honor real writes. */
+-static bool raise_property(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
+-                           MarvelSourceInputIdProperty property)
++/* One shared actual CollectionID<String> method body for scalar/direction
++ * receiver kinds. Typed adapters retain the actual supplied receiver and
++ * owner; this private view never casts one source ID kind into the other. */
++typedef struct StringIdView {
++    const void *ctx;
++    bool (*write)(const void *,const MarvelSourceInputSetName *);
++    bool (*read)(const void *,const MarvelSourceInputSetName **);
++    bool (*resolve_raise)(const void *,MarvelSourceInputIdProperty,MarvelSourceInputRaiseBody *);
++    bool (*empty)(const void *,const MarvelSourceInputSetName **);
++    bool (*virtual_set)(const void *,const MarvelSourceInputSetName *);
++} StringIdView;
++
++/* #9158 actual literal ID case, real current ID and virtual null repair.
++ * Direct base #9682 -> #9683 is literal no-op. Same source method for both
++ * receiver kinds, but virtual set_ID body is independently qualified. */
++static bool string_raise(const StringIdView *view,MarvelSourceInputIdProperty property)
+ {
+-    const MarvelSourceInputScalarOps *s=source_ops(ops);
+     MarvelSourceInputRaiseBody body;
+-    if (!s || !id || !ops->resolve_raise_body ||
+-        !ops->resolve_raise_body(s->ctx,id,property,&body) ||
++    if (!view->resolve_raise(view->ctx,property,&body) ||
+         body!=MARVEL_SOURCE_INPUT_RAISE_COLLECTION_STRING)return false;
+     if (property==MARVEL_SOURCE_INPUT_PROPERTY_ID) {
+         const MarvelSourceInputSetName *name=0;
+-        if (!ops->lookup->read_id_name || !ops->lookup->read_id_name(s->ctx,id,&name))return false;
++        if (!view->read(view->ctx,&name))return false;
+         if (!name) {
+             const MarvelSourceInputSetName *empty=0;
+-            if (!ops->get_empty_id_string || !ops->get_empty_id_string(s->ctx,&empty) || !empty ||
+-                !marvel_source_scalar_id_virtual_set_id(ops,id,empty))return false;
++            if (!view->empty(view->ctx,&empty) || !empty || !view->virtual_set(view->ctx,empty))return false;
+         }
+     }
+     return true;
+ }
+ 
+-/* #9673 direct inherited CollectionID<String>.set_ID, field store followed
+- * by actual virtual RaisePropertyChanged("ID") then "IsEmpty". */
++/* #9673 inherited direct base setter, shared actual property order. */
++static bool string_set(const StringIdView *view,const MarvelSourceInputSetName *name)
++{
++    return view->write(view->ctx,name) &&
++           string_raise(view,MARVEL_SOURCE_INPUT_PROPERTY_ID) &&
++           string_raise(view,MARVEL_SOURCE_INPUT_PROPERTY_IS_EMPTY);
++}
++
++typedef struct ScalarStringId {
++    const MarvelSourceInputIdBindingOps *ops;
++    const MarvelSourceScalarId *id;
++} ScalarStringId;
++static bool scalar_write(const void *ctx,const MarvelSourceInputSetName *name)
++{
++    const ScalarStringId *v=ctx;const MarvelSourceInputScalarOps *s=source_ops(v->ops);
++    return s && v->id && v->ops->write_id_name && v->ops->write_id_name(s->ctx,v->id,name);
++}
++static bool scalar_read(const void *ctx,const MarvelSourceInputSetName **name)
++{
++    const ScalarStringId *v=ctx;const MarvelSourceInputScalarOps *s=source_ops(v->ops);
++    return s && v->id && v->ops->lookup->read_id_name && v->ops->lookup->read_id_name(s->ctx,v->id,name);
++}
++static bool scalar_raise(const void *ctx,MarvelSourceInputIdProperty property,MarvelSourceInputRaiseBody *body)
++{
++    const ScalarStringId *v=ctx;const MarvelSourceInputScalarOps *s=source_ops(v->ops);
++    return s && v->id && v->ops->resolve_raise_body && v->ops->resolve_raise_body(s->ctx,v->id,property,body);
++}
++static bool scalar_empty(const void *ctx,const MarvelSourceInputSetName **name)
++{
++    const ScalarStringId *v=ctx;const MarvelSourceInputScalarOps *s=source_ops(v->ops);
++    return s && v->ops->get_empty_id_string && v->ops->get_empty_id_string(s->ctx,name);
++}
++static bool scalar_virtual_set(const void *ctx,const MarvelSourceInputSetName *name)
++{
++    const ScalarStringId *v=ctx;
++    return marvel_source_scalar_id_virtual_set_id(v->ops,v->id,name);
++}
++static StringIdView scalar_view(const ScalarStringId *v)
++{
++    StringIdView view={v,scalar_write,scalar_read,scalar_raise,scalar_empty,scalar_virtual_set};
++    return view;
++}
++static bool raise_property(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
++                           MarvelSourceInputIdProperty property)
++{
++    const ScalarStringId v={ops,id};const StringIdView view=scalar_view(&v);
++    return string_raise(&view,property);
++}
+ static bool collection_set_id(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
+                               const MarvelSourceInputSetName *name)
+ {
+-    const MarvelSourceInputScalarOps *s=source_ops(ops);
+-    return s && id && ops->write_id_name && ops->write_id_name(s->ctx,id,name) &&
+-           raise_property(ops,id,MARVEL_SOURCE_INPUT_PROPERTY_ID) &&
+-           raise_property(ops,id,MARVEL_SOURCE_INPUT_PROPERTY_IS_EMPTY);
++    const ScalarStringId v={ops,id};const StringIdView view=scalar_view(&v);
++    return string_set(&view,name);
+ }
+ 
+ /* #11832 actual Set backing store then actual virtual Set-property visit. */
+@@ -86,3 +135,90 @@
+            body==MARVEL_SOURCE_INPUT_SET_ID_ACTION_BASE &&
+            marvel_source_scalar_id_base_set_id(ops,id,name);
+ }
++
++static const MarvelSourceInputScalarOps *direction_source_ops(const MarvelSourceInputDirectionIdBindingOps *ops)
++{
++    return ops && ops->lookup && ops->lookup->actionset && ops->lookup->actionset->lifecycle ?
++           ops->lookup->actionset->lifecycle->scalar : 0;
++}
++typedef struct DirectionStringId {
++    const MarvelSourceInputDirectionIdBindingOps *ops;
++    const MarvelSourceDirectionId *id;
++} DirectionStringId;
++static bool direction_write(const void *ctx,const MarvelSourceInputSetName *name)
++{
++    const DirectionStringId *v=ctx;const MarvelSourceInputScalarOps *s=direction_source_ops(v->ops);
++    return s && v->id && v->ops->write_id_name && v->ops->write_id_name(s->ctx,v->id,name);
++}
++static bool direction_read(const void *ctx,const MarvelSourceInputSetName **name)
++{
++    const DirectionStringId *v=ctx;const MarvelSourceInputScalarOps *s=direction_source_ops(v->ops);
++    return s && v->id && v->ops->read_id_name && v->ops->read_id_name(s->ctx,v->id,name);
++}
++static bool direction_raise(const void *ctx,MarvelSourceInputIdProperty property,MarvelSourceInputRaiseBody *body)
++{
++    const DirectionStringId *v=ctx;const MarvelSourceInputScalarOps *s=direction_source_ops(v->ops);
++    return s && v->id && v->ops->resolve_raise_body && v->ops->resolve_raise_body(s->ctx,v->id,property,body);
++}
++static bool direction_empty(const void *ctx,const MarvelSourceInputSetName **name)
++{
++    const DirectionStringId *v=ctx;const MarvelSourceInputScalarOps *s=direction_source_ops(v->ops);
++    return s && v->ops->get_empty_id_string && v->ops->get_empty_id_string(s->ctx,name);
++}
++static bool direction_virtual_set(const void *ctx,const MarvelSourceInputSetName *name)
++{
++    const DirectionStringId *v=ctx;
++    return marvel_source_direction_id_virtual_set_id(v->ops,v->id,name);
++}
++
++/* Actual direction ID inherits #9673, not the scalar #11836 override. This
++ * setter changes only its String field and original property visits. */
++bool marvel_source_direction_id_collection_set_id(const MarvelSourceInputDirectionIdBindingOps *ops,
++                                                   const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name)
++{
++    const DirectionStringId v={ops,id};
++    const StringIdView view={&v,direction_write,direction_read,direction_raise,direction_empty,direction_virtual_set};
++    return string_set(&view,name);
++}
++bool marvel_source_direction_id_virtual_set_id(const MarvelSourceInputDirectionIdBindingOps *ops,
++                                               const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name)
++{
++    const MarvelSourceInputScalarOps *s=direction_source_ops(ops);
++    MarvelSourceInputSetIdBody body;
++    return s && id && ops->resolve_set_id_body && ops->resolve_set_id_body(s->ctx,id,&body) &&
++           body==MARVEL_SOURCE_INPUT_SET_ID_COLLECTION_STRING &&
++           marvel_source_direction_id_collection_set_id(ops,id,name);
++}
++
++/* #11843 -> #9156 -> #9677 actual Object constructor, direct Clear #9679
++ * with actual virtual DefaultValue (#9153), then actual virtual set_ID.
++ * No Action write or manager lookup in this original no-argument body. */
++bool marvel_source_direction_id_base_ctor(const MarvelSourceInputDirectionIdBindingOps *ops,
++                                          const MarvelSourceDirectionId *id)
++{
++    const MarvelSourceInputScalarOps *s=direction_source_ops(ops);
++    const MarvelSourceInputSetName *empty=0;
++    MarvelSourceInputDefaultStringBody body;
++    return s && id && ops->object_ctor && ops->object_ctor(s->ctx,id) &&
++           ops->resolve_default_body && ops->resolve_default_body(s->ctx,id,&body) &&
++           body==MARVEL_SOURCE_INPUT_DEFAULT_COLLECTION_STRING &&
++           ops->get_empty_id_string && ops->get_empty_id_string(s->ctx,&empty) && empty &&
++           marvel_source_direction_id_virtual_set_id(ops,id,empty);
++}
++
++/* #11844 -> #9157 -> #9678 actual Object constructor and virtual set_ID;
++ * then actual manager singleton and lookup of ORIGINAL incoming String.
++ * The original null repair can change retained ID to empty, but this lookup
++ * still gets the incoming null. Publish only actual returned Action ref. */
++bool marvel_source_direction_id_base_ctor_string(const MarvelSourceInputDirectionIdBindingOps *ops,
++                                                 const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name)
++{
++    const MarvelSourceInputScalarOps *s=direction_source_ops(ops);
++    const MarvelSourceInputActionManager *manager=0;
++    const MarvelSourceDirectionAction *action=0;
++    return s && id && ops->object_ctor && ops->object_ctor(s->ctx,id) &&
++           marvel_source_direction_id_virtual_set_id(ops,id,name) &&
++           ops->get_action_manager_singleton && ops->get_action_manager_singleton(s->ctx,&manager) && manager &&
++           marvel_source_input_manager_get_direction_by_name(ops->lookup,manager,name,&action) &&
++           ops->write_id_action && ops->write_id_action(s->ctx,id,action);
++}
+--- a/marvel_source_input_id_binding.h
++++ b/marvel_source_input_id_binding.h
+@@ -14,7 +14,8 @@
+     MARVEL_SOURCE_INPUT_RAISE_COLLECTION_STRING=1 /* #9158 */
+ } MarvelSourceInputRaiseBody;
+ typedef enum MarvelSourceInputSetIdBody {
+-    MARVEL_SOURCE_INPUT_SET_ID_ACTION_BASE=1 /* #11836 */
++    MARVEL_SOURCE_INPUT_SET_ID_ACTION_BASE=1,       /* #11836 */
++    MARVEL_SOURCE_INPUT_SET_ID_COLLECTION_STRING=2 /* #9673 */
+ } MarvelSourceInputSetIdBody;
+ 
+ /* Same retained scalar ID, Action, Set, actual names, list and manager as
+@@ -39,4 +40,31 @@
+ bool marvel_source_scalar_id_set_set(const MarvelSourceInputIdBindingOps *,const MarvelSourceScalarId *,const MarvelSourceInputActionSet *);
+ bool marvel_source_scalar_id_base_set_id(const MarvelSourceInputIdBindingOps *,const MarvelSourceScalarId *,const MarvelSourceInputSetName *);
+ bool marvel_source_scalar_id_virtual_set_id(const MarvelSourceInputIdBindingOps *,const MarvelSourceScalarId *,const MarvelSourceInputSetName *);
++
++/* Original InputDirectionActionIDBase uses the same inherited String setter
++ * and property body, but has no scalar set_ID override. Its actual binding
++ * occurs only in the String constructor #11844. */
++typedef enum MarvelSourceInputDefaultStringBody {
++    MARVEL_SOURCE_INPUT_DEFAULT_COLLECTION_STRING=1 /* #9153 */
++} MarvelSourceInputDefaultStringBody;
++typedef struct MarvelSourceInputDirectionIdBindingOps {
++    const MarvelSourceInputActionLookupOps *lookup;
++    bool (*object_ctor)(void *,const MarvelSourceDirectionId *); /* actual reserved receiver */
++    bool (*write_id_name)(void *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *);
++    bool (*read_id_name)(void *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName **);
++    bool (*resolve_raise_body)(void *,const MarvelSourceDirectionId *,MarvelSourceInputIdProperty,MarvelSourceInputRaiseBody *);
++    bool (*get_empty_id_string)(void *,const MarvelSourceInputSetName **); /* source literal */
++    bool (*resolve_set_id_body)(void *,const MarvelSourceDirectionId *,MarvelSourceInputSetIdBody *);
++    bool (*resolve_default_body)(void *,const MarvelSourceDirectionId *,MarvelSourceInputDefaultStringBody *);
++    bool (*get_action_manager_singleton)(void *,const MarvelSourceInputActionManager **);
++    bool (*write_id_action)(void *,const MarvelSourceDirectionId *,const MarvelSourceDirectionAction *);
++} MarvelSourceInputDirectionIdBindingOps;
++
++/* Direct methods on actual qualified source receiver, not allocation or
++ * complete derived constructor. #11843 does not bind Action; #11844 binds
++ * with original incoming String, not the possibly repaired current ID. */
++bool marvel_source_direction_id_collection_set_id(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *);
++bool marvel_source_direction_id_virtual_set_id(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *);
++bool marvel_source_direction_id_base_ctor(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *);
++bool marvel_source_direction_id_base_ctor_string(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *);
+ #endif

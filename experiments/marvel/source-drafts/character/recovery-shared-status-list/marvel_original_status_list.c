@@ -129,3 +129,35 @@ MarvelStatusListResult marvel_original_status_list_add(const MarvelStatusListOps
     if (!add_owner(o,c,l,&owner) || !a->virtual_on_started || !a->virtual_on_started(c,owner,r)) return INC;
     return DONE;
 }
+
+static bool row_owner(const MarvelStatusListOps *o, const MarvelStatusRowTickOps *a, void *c, MarvelOriginalStatusRow *r, MarvelOriginalStatusOwner **owner) {
+    MarvelOriginalStatusList *l;
+    return a->parent && a->parent(c,r,&l) && l && add_owner(o,c,l,owner);
+}
+MarvelStatusListResult marvel_original_status_effect_tick(const MarvelStatusListOps *o, const MarvelStatusRowTickOps *a, void *c, MarvelOriginalStatusRow *r, float dt) {
+    MarvelOriginalStatusOwner *owner;
+    MarvelOriginalStatusList *parent;
+    MarvelStatusNullableTime current, replacement;
+    bool v, ignored;
+    int32_t t;
+    if (!o || !a || !r || !a->qualify_tick || !a->qualify_tick(c,r)) return NS;
+    if (!row_owner(o,a,c,r,&owner) || !a->virtual_can_update || !a->virtual_can_update(c,owner,r,&v)) return INC;
+    if (!v) return DONE;
+    if (!row_owner(o,a,c,r,&owner) || !a->virtual_on_update || !a->virtual_on_update(c,owner,r,dt)) return INC;
+    if (!a->time_remaining || !a->time_remaining(c,r,&current)) return INC;
+    if (!current.has_value) return DONE;
+    if (!a->time_remaining(c,r,&current)) return INC;
+    replacement=(MarvelStatusNullableTime){false,0.0f};
+    if (current.has_value) {
+        replacement.has_value=true;
+        replacement.value=current.value-dt;
+    }
+    if (!a->set_time_remaining || !a->set_time_remaining(c,r,replacement)) return INC;
+    if (!a->time_remaining(c,r,&current)) return INC;
+    if (current.has_value && current.value<=0.0f) {
+        if (!a->parent || !a->parent(c,r,&parent)) return INC;
+        if (!type(o,c,r,&t) || !parent) return INC;
+        if (!remove_type(o,c,parent,t,&ignored)) return INC;
+    }
+    return DONE;
+}
