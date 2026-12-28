@@ -1,0 +1,55 @@
+--- a/experiments/marvel/marvel_stage01_source_boot_frontend.h
++++ b/experiments/marvel/marvel_stage01_source_boot_frontend.h
+@@ -63,6 +63,12 @@
+     bool (*video_fade_tick)(void *,uint64_t,float);
+     bool (*video_fade_start)(void *,uint64_t,float);
+     bool (*video_fade_read)(void *,uint64_t,unsigned *state,float *intensity);
++#ifdef TMNX_MARVEL_LOGO_POSITION_SOURCE
++    /* Original #1834 actual ContextManager singleton getter before Position
++     * store. Root proves same original source invocation and worker, not
++     * another Context or resource selection. */
++    bool (*logo_load_context)(void *,uint64_t,const MarvelSourceLogoInfo *);
++#endif
+ } MarvelSourceBootFrontendOps;
+ typedef struct MarvelSourceLogoOwner {
+     const MarvelSourceBootFrontendOps *ops;
+@@ -70,6 +76,9 @@
+     uint64_t context;
+     size_t logo;
+     float remaining;
++#ifdef TMNX_MARVEL_LOGO_POSITION_SOURCE
++    float logo_pos[2]; /* original _logoPos, distinct from Animator.Position2D */
++#endif
+     bool live,failed,started_sfx,skipped_last,transition_requested;
+ } MarvelSourceLogoOwner;
+ bool marvel_source_logo_enter(MarvelSourceLogoOwner *,const MarvelSourceBootFrontendFields *,const MarvelSourceBootFrontendOps *,uint64_t actual);
+--- a/experiments/marvel/marvel_stage01_source_boot_frontend.c
++++ b/experiments/marvel/marvel_stage01_source_boot_frontend.c
+@@ -37,7 +37,12 @@
+ static bool lfail(MarvelSourceLogoOwner*v){if(v)v->failed=true;return false;}
+ static bool load(MarvelSourceLogoOwner*v){
+     const MarvelSourceBootFrontendOps*o=v->ops;const MarvelSourceLogoInfo*l=marvel_source_original_logos+v->logo;
+-    if(!o->clear_current_logo(o->ctx,v->context)||!o->load_logo(o->ctx,v->context,l,l->animated?0:-1))return false;
++    if(!o->clear_current_logo(o->ctx,v->context))return false;
++#ifdef TMNX_MARVEL_LOGO_POSITION_SOURCE
++    if(!o->logo_load_context||!o->logo_load_context(o->ctx,v->context,l))return false;
++    v->logo_pos[0]=l->position[0];v->logo_pos[1]=l->position[1];
++#endif
++    if(!o->load_logo(o->ctx,v->context,l,l->animated?0:-1))return false;
+     v->started_sfx=false;v->remaining=l->duration;return true;
+ }
+ bool marvel_source_logo_enter(MarvelSourceLogoOwner*v,const MarvelSourceBootFrontendFields*f,const MarvelSourceBootFrontendOps*o,uint64_t id){
+@@ -75,7 +80,12 @@
+                 v->transition_requested=true;
+             }
+         }
+-    }else if(fade==1){
++    }else{
++#ifdef TMNX_MARVEL_LOGO_POSITION_SOURCE
++        /* #1832 second actual Fadestate getter only when first not FadedIn. */
++        if(!o->read_context_fade(o->ctx,v->context,&fade))return lfail(v);
++#endif
++        if(fade!=1)return true;
+         if(v->logo>=2)return lfail(v); /* old context must now transition */
+         ++v->logo;if(!load(v)||!o->fade_in(o->ctx,v->context,v->skipped_last?.3f:.5f))return lfail(v);
+         v->skipped_last=false;
