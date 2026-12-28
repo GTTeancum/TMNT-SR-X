@@ -1,0 +1,5 @@
+# Original shared SelectionMenuControl constructor prefix
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Actual #15327 IL0000–0087 four original distinct Animator children (cursor/off/scroll up/down) directly shared R186, original Vector2.Zero positions, explicit separate empty paths, typed Lists<Int32> and <SelectionItem>, raw OffsetList1 and Ready true fields. No real lists, animations, selection, UI/resources, source path lookup, #9330 completion, or native/held. Strict C11 O2 UBSan PASS8 abstract source order with actual four linked child source bodies, 88 callback visits. 
+    P=marvel-drafts/character/recovery-shared-selection-control-ctor-prefix
+    M=marvel-drafts/mission; X=marvel-drafts/max; C=marvel-drafts/character
+    gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all $(for d in "$M"/round* "$X"/recovery-* "$C"/recovery-*; do printf '%s ' "-I$d"; done) "$P/"*.c "$X/recovery-r186-shared-animation-constructors/marvel_original_animation_constructors.c" -o /tmp/root-selection-prefix && /tmp/root-selection-prefix

@@ -1,0 +1,118 @@
+diff -urN old/experiments/marvel/marvel_source_actionset_membership.c new/experiments/marvel/marvel_source_actionset_membership.c
+--- old/experiments/marvel/marvel_source_actionset_membership.c	2026-12-28 09:20:02.079582781 -0500
++++ new/experiments/marvel/marvel_source_actionset_membership.c	2026-12-28 09:20:02.100739131 -0500
+@@ -24,8 +24,8 @@
+ /* #11900 checks source name duplicate, then current scalar collection Add,
+  * actual set-property event subscription, then exact name notification.
+  * No added Set field assignment in this original scalar path. */
+-bool marvel_source_input_set_add_action(const MarvelSourceActionSetMembershipOps *ops,
+-                                        const MarvelSourceInputActionSet *set,const MarvelSourceScalarAction *action)
++bool marvel_source_input_set_add_action_with_wrapper(const MarvelSourceActionSetMembershipOps *ops,
++    const MarvelSourceInputActionSet *set,const MarvelSourceScalarAction *action,void *wrapper_ctx,MarvelSourceScalarWrapperAdd mutate)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputSetName *name=0;
+@@ -37,15 +37,15 @@
+     if(has)return true;
+     return ops->lookup->actionset->get_actions&&
+         ops->lookup->actionset->get_actions(s->ctx,set,&collection)&&collection&&
+-        ops->add_action&&ops->add_action(s->ctx,collection,action)&&
++        mutate&&mutate(wrapper_ctx,collection,action)&&
+         ops->subscribe_action&&ops->subscribe_action(s->ctx,action,set)&&
+         ops->notify_set_property&&ops->notify_set_property(s->ctx,set,MARVEL_SOURCE_ACTION_SET_ACTIONS);
+ }
+ 
+ /* #11905 direction-specific Set propagation BEFORE collection Add, then
+  * exact original delegate subscription and DirectionActions notification. */
+-bool marvel_source_input_set_add_direction_action(const MarvelSourceActionSetMembershipOps *ops,
+-                                                  const MarvelSourceInputActionSet *set,const MarvelSourceDirectionAction *action)
++bool marvel_source_input_set_add_direction_action_with_wrapper(const MarvelSourceActionSetMembershipOps *ops,
++    const MarvelSourceInputActionSet *set,const MarvelSourceDirectionAction *action,void *wrapper_ctx,MarvelSourceDirectionWrapperAdd mutate)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputSetName *name=0;
+@@ -58,7 +58,7 @@
+     return ops->direction_set&&ops->direction_set->scalar_binding&&ops->direction_set->scalar_binding->lookup==ops->lookup&&
+         marvel_source_direction_action_set_set(ops->direction_set,action,set)&&
+         ops->lookup->get_directions&&ops->lookup->get_directions(s->ctx,set,&collection)&&collection&&
+-        ops->add_direction&&ops->add_direction(s->ctx,collection,action)&&
++        mutate&&mutate(wrapper_ctx,collection,action)&&
+         ops->subscribe_direction&&ops->subscribe_direction(s->ctx,action,set)&&
+         ops->notify_set_property&&ops->notify_set_property(s->ctx,set,MARVEL_SOURCE_ACTION_SET_DIRECTION_ACTIONS);
+ }
+@@ -66,24 +66,52 @@
+ /* #11901/#11906 ignore the original collection Remove result and always
+  * visit notification on successful Remove operation. No source unsubscribe
+  * or Set clearing, including genuine null argument. */
+-bool marvel_source_input_set_remove_action(const MarvelSourceActionSetMembershipOps *ops,
+-                                           const MarvelSourceInputActionSet *set,const MarvelSourceScalarAction *action)
++bool marvel_source_input_set_remove_action_with_wrapper(const MarvelSourceActionSetMembershipOps *ops,
++    const MarvelSourceInputActionSet *set,const MarvelSourceScalarAction *action,void *wrapper_ctx,MarvelSourceScalarWrapperRemove mutate)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionCollection *collection=0;
+     bool ignored;
+     return s&&set&&ops->lookup->actionset->get_actions&&
+         ops->lookup->actionset->get_actions(s->ctx,set,&collection)&&collection&&
+-        ops->remove_action&&ops->remove_action(s->ctx,collection,action,&ignored)&&
++        mutate&&mutate(wrapper_ctx,collection,action,&ignored)&&
+         ops->notify_set_property&&ops->notify_set_property(s->ctx,set,MARVEL_SOURCE_ACTION_SET_ACTIONS);
+ }
+-bool marvel_source_input_set_remove_direction_action(const MarvelSourceActionSetMembershipOps *ops,
+-                                                     const MarvelSourceInputActionSet *set,const MarvelSourceDirectionAction *action)
++bool marvel_source_input_set_remove_direction_action_with_wrapper(const MarvelSourceActionSetMembershipOps *ops,
++    const MarvelSourceInputActionSet *set,const MarvelSourceDirectionAction *action,void *wrapper_ctx,MarvelSourceDirectionWrapperRemove mutate)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputDirectionCollection *collection=0;
+     bool ignored;
+     return s&&set&&ops->lookup->get_directions&&ops->lookup->get_directions(s->ctx,set,&collection)&&collection&&
+-        ops->remove_direction&&ops->remove_direction(s->ctx,collection,action,&ignored)&&
++        mutate&&mutate(wrapper_ctx,collection,action,&ignored)&&
+         ops->notify_set_property&&ops->notify_set_property(s->ctx,set,MARVEL_SOURCE_ACTION_SET_DIRECTION_ACTIONS);
+ }
++
++/* Original qualified source-provider public entry. */
++bool marvel_source_input_set_add_action(const MarvelSourceActionSetMembershipOps *ops,const MarvelSourceInputActionSet *set,const MarvelSourceScalarAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_add_action_with_wrapper(ops,set,action,s->ctx,ops->add_action);
++}
++
++/* Original qualified source-provider public entry. */
++bool marvel_source_input_set_remove_action(const MarvelSourceActionSetMembershipOps *ops,const MarvelSourceInputActionSet *set,const MarvelSourceScalarAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_remove_action_with_wrapper(ops,set,action,s->ctx,ops->remove_action);
++}
++
++/* Original qualified source-provider public entry. */
++bool marvel_source_input_set_add_direction_action(const MarvelSourceActionSetMembershipOps *ops,const MarvelSourceInputActionSet *set,const MarvelSourceDirectionAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_add_direction_action_with_wrapper(ops,set,action,s->ctx,ops->add_direction);
++}
++
++/* Original qualified source-provider public entry. */
++bool marvel_source_input_set_remove_direction_action(const MarvelSourceActionSetMembershipOps *ops,const MarvelSourceInputActionSet *set,const MarvelSourceDirectionAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_remove_direction_action_with_wrapper(ops,set,action,s->ctx,ops->remove_direction);
++}
+diff -urN old/experiments/marvel/marvel_source_actionset_membership.h new/experiments/marvel/marvel_source_actionset_membership.h
+--- old/experiments/marvel/marvel_source_actionset_membership.h	2026-12-28 09:20:02.079605284 -0500
++++ new/experiments/marvel/marvel_source_actionset_membership.h	2026-12-28 09:20:02.100836034 -0500
+@@ -29,4 +29,13 @@
+ bool marvel_source_input_set_remove_action(const MarvelSourceActionSetMembershipOps *,const MarvelSourceInputActionSet *,const MarvelSourceScalarAction *);
+ bool marvel_source_input_set_add_direction_action(const MarvelSourceActionSetMembershipOps *,const MarvelSourceInputActionSet *,const MarvelSourceDirectionAction *);
+ bool marvel_source_input_set_remove_direction_action(const MarvelSourceActionSetMembershipOps *,const MarvelSourceInputActionSet *,const MarvelSourceDirectionAction *);
++/* Shared source membership bodies, qualified wrapper adapter context only. */
++typedef bool (*MarvelSourceScalarWrapperAdd)(void *,const MarvelSourceInputActionCollection *,const MarvelSourceScalarAction *);
++typedef bool (*MarvelSourceScalarWrapperRemove)(void *,const MarvelSourceInputActionCollection *,const MarvelSourceScalarAction *,bool *);
++typedef bool (*MarvelSourceDirectionWrapperAdd)(void *,const MarvelSourceInputDirectionCollection *,const MarvelSourceDirectionAction *);
++typedef bool (*MarvelSourceDirectionWrapperRemove)(void *,const MarvelSourceInputDirectionCollection *,const MarvelSourceDirectionAction *,bool *);
++bool marvel_source_input_set_add_action_with_wrapper(const MarvelSourceActionSetMembershipOps *,const MarvelSourceInputActionSet *,const MarvelSourceScalarAction *,void *,MarvelSourceScalarWrapperAdd);
++bool marvel_source_input_set_remove_action_with_wrapper(const MarvelSourceActionSetMembershipOps *,const MarvelSourceInputActionSet *,const MarvelSourceScalarAction *,void *,MarvelSourceScalarWrapperRemove);
++bool marvel_source_input_set_add_direction_action_with_wrapper(const MarvelSourceActionSetMembershipOps *,const MarvelSourceInputActionSet *,const MarvelSourceDirectionAction *,void *,MarvelSourceDirectionWrapperAdd);
++bool marvel_source_input_set_remove_direction_action_with_wrapper(const MarvelSourceActionSetMembershipOps *,const MarvelSourceInputActionSet *,const MarvelSourceDirectionAction *,void *,MarvelSourceDirectionWrapperRemove);
+ #endif
