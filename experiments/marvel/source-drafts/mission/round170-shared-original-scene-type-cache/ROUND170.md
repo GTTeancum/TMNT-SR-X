@@ -1,0 +1,16 @@
+# Shared original Scene2d.GetGameObjectsOfType<T>
+
+Original ParisEngine.dll MethodDef #13226 (137 IL bytes), SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Shared original runtime type-cache lookup and population, complementary to R168 ResetCache (#13204/#13257). No specific authored class/instance, format work, actual source asset cache activation, native/root/guest/held task.
+
+- IL0000–000a original generic type token and Type.GetTypeFromHandle. Actual Type identity retained locally. Actual Scene._getGameObjectCache field 0x04001f12 ContainsKey(actual Type) IL0012. If absent original GameObjectCache constructor #13258 and dictionary.Add at IL0025. Constructor creates actual retained Objects list, stores field, calls base Object constructor; provider must own real lifecycle, not invent fake list.
+- IL0031 actual dictionary.Item(Type) always, including after Add. Retain actual cache returned, then actual Updated getter (#13253) IL0038. True skips population entirely.
+- If not updated, index loop IL006f fresh Scene.GameObject2dList getter and Count each time. IL0044 fresh actual list getter and Item(index), then genuine GameObjectData.GameObject getter. IL0056 actual isinst generic T (assignability, not exact runtime type or authored role). Null actor is a genuine nonmatch. On match call cache.Objects getter and append **original GameObject reference**, not cast wrapper or copy. No Active/Difficulty/name gate. No Clear in this method; real R168 ResetCache independently sets Updated=false and clears retained Objects before future fill. No speculative dedup.
+- After exhaustion set actual cache.Updated=true IL007d. Final actual cache.Objects getter IL0083 returned unchanged, including when already Updated. This is the retained list, not new result array.
+
+Source callback providers implement exact real Type handle/type, current list/entry and assignability, same original Scene/cache dictionary as R168. Ref qualification is authority only, not extra source reads. Actual cache constructor and dictionary operations preserve genuine lifetimes. Incomplete missing/invalid callback is not original returned value; no auto-replay or rollback of partial appends. Actual live provider unbound, no production changes or selected runtime proof.
+
+Unchanged dependencies: R160 manifest 9e65a59b7df4e9c171d0449b869e26abe0a82ad870e7e9d2fe06a70b04f79c6b and R168 manifest 7bf518794ca2bf53b061484b674c807ac1c64b187a70961e3da2b1d01652a8f1. From this directory:
+  cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -I ../round160-shared-original-scene-get-player -I ../round168-shared-original-scene-cache-reset verify-original-scene-type-cache.c -o /tmp/verify-original-scene-type-cache
+  /tmp/verify-original-scene-type-cache
+
+Host abstract PASS 56 cases: updated cache direct retained return, absent cache constructor/Add then fresh Item (distinct returned identity), empty population sets Updated, existing stale population scans four actual abstract entries with null/nonmatches and two matches, actual fresh getter/count/item order, original object refs appended, no invented Clear, every reached callback failure preserves output, invalid null typed match and stale dictionary rejection. No real Type/provider/native proof.
