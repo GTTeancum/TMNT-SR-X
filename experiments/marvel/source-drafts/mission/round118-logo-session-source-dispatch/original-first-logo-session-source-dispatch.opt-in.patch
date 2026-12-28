@@ -1,0 +1,112 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_session.h
++++ b/experiments/marvel/marvel_stage01_native_boot_session.h
+@@ -25,6 +25,15 @@
+     bool (*prepare_actual_video_source)(void*,uint64_t,const MarvelStage01OriginalVideoSourceLease*);
+     bool (*enter_actual_main_menu)(void*,uint64_t actual,uint64_t original_ticket,MarvelCookedBytes original_type);
+ } MarvelStage01NativeBootAuthority;
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++struct MarvelStage01NativeBootSession;
++typedef struct MarvelStage01NativeBootLogoSourceOps {
++ void*ctx;
++ bool(*load_first)(void*,struct MarvelStage01NativeBootSession*,uint64_t,const MarvelSourceLogoInfo*);
++ bool(*tick_first)(void*,struct MarvelStage01NativeBootSession*,uint64_t,uint64_t,float);
++ bool(*draw_first)(void*,struct MarvelStage01NativeBootSession*,uint64_t);
++} MarvelStage01NativeBootLogoSourceOps;
++#endif
+ typedef struct MarvelStage01NativeBootSession {
+     const MarvelStage01NativeBootAuthority *authority;
+     const MarvelSourceBootFrontendOps *context_ops; /* actual original ContextManager/source global operations */
+@@ -35,6 +44,10 @@
+     MarvelSourceLogoOwner logo;
+     MarvelSourceOpeningVideoOwner opening;
+     MarvelStage01NativeLogoVisual *logo_visual;
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++    const MarvelStage01NativeBootLogoSourceOps *logo_source;
++    bool source_load_inflight,source_tick_inflight,source_draw_inflight;
++#endif
+     MarvelStage01NativeOpeningVideo video;
+     const MarvelStage01OriginalVideoSourceLease *video_source;
+     const MarvelStage01NativeOpeningVideoOps *video_ops;
+@@ -54,6 +67,9 @@
+ bool marvel_stage01_native_boot_session_prepare(MarvelStage01NativeBootSession *,
+     const MarvelStage01NativeBootAuthority *,const MarvelSourceBootFrontendOps *,
+     const MarvelSourceBootFrontendFields *,MarvelCookedBytes engine,uint64_t source_generation);
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++bool marvel_stage01_native_boot_session_bind_logo_source(MarvelStage01NativeBootSession*,const MarvelStage01NativeBootLogoSourceOps*);
++#endif
+ bool marvel_stage01_native_boot_session_enter_logo(MarvelStage01NativeBootSession *,MarvelStage01NativeLogoVisual *,uint64_t actual_context,uint64_t original_source_ticket);
+ bool marvel_stage01_native_boot_session_tick(MarvelStage01NativeBootSession *,uint64_t actual_visit,float dt);
+ bool marvel_stage01_native_boot_session_draw(MarvelStage01NativeBootSession *);
+--- a/experiments/marvel/marvel_stage01_native_boot_session.c
++++ b/experiments/marvel/marvel_stage01_native_boot_session.c
+@@ -23,8 +23,30 @@
+ }
+ static bool shader(void*u,uint64_t id,bool b){MarvelStage01NativeBootSession*s=u;return owns_current(s,id)&&s->context_ops->display_shader(s->context_ops->ctx,id,b);}
+ static bool logo_clear(void*u,uint64_t id){MarvelStage01NativeBootSession*s=u;return current(s,MARVEL_BOOT_LOGO,id)&&marvel_stage01_native_logo_visual_clear(s->logo_visual,id);}
+-static bool logo_load(void*u,uint64_t id,const MarvelSourceLogoInfo*l,int a){MarvelStage01NativeBootSession*s=u;return current(s,MARVEL_BOOT_LOGO,id)&&marvel_stage01_native_logo_visual_load(s->logo_visual,id,l,a);}
+-static bool logo_tick(void*u,uint64_t id,float dt){MarvelStage01NativeBootSession*s=u;return current(s,MARVEL_BOOT_LOGO,id)&&marvel_stage01_native_logo_visual_tick(s->logo_visual,id,dt);}
++#ifdef TMNX_MARVEL_LOGO_POSITION_SOURCE
++static bool logo_load_context(void*u,uint64_t id,const MarvelSourceLogoInfo*l){MarvelStage01NativeBootSession*s=u;return current(s,MARVEL_BOOT_LOGO,id)&&s->context_ops->logo_load_context&&s->context_ops->logo_load_context(s->context_ops->ctx,id,l);}
++#endif
++static bool logo_load(void*u,uint64_t id,const MarvelSourceLogoInfo*l,int a){
++ MarvelStage01NativeBootSession*s=u;if(!current(s,MARVEL_BOOT_LOGO,id))return false;
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++ if(s->logo_source){
++  if(s->source_load_inflight||s->logo.logo||l!=marvel_source_original_logos||a!=0)return false;
++  s->source_load_inflight=true;bool ok=s->logo_source->load_first(s->logo_source->ctx,s,id,l);s->source_load_inflight=false;return ok;
++ }
++#endif
++ return marvel_stage01_native_logo_visual_load(s->logo_visual,id,l,a);
++}
++static bool logo_tick(void*u,uint64_t id,float dt){
++ MarvelStage01NativeBootSession*s=u;if(!current(s,MARVEL_BOOT_LOGO,id))return false;
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++ if(s->logo_source){
++  if(s->source_tick_inflight||s->logo.logo||!s->last_visit||!s->logo.started_sfx||
++     !s->authority->owns_actual_tick(s->authority->ctx,id,s->last_visit,dt))return false;
++  s->source_tick_inflight=true;bool ok=s->logo_source->tick_first(s->logo_source->ctx,s,id,s->last_visit,dt);s->source_tick_inflight=false;return ok;
++ }
++#endif
++ return marvel_stage01_native_logo_visual_tick(s->logo_visual,id,dt);
++}
+ static bool logo_sound_play(void*u,uint64_t id,const char*key,int32_t instance){
+     MarvelStage01NativeBootSession*s=u;if(!current(s,MARVEL_BOOT_LOGO,id)||s->logo_sound_in_flight||!key||
+         strcmp(key,marvel_source_original_logos[s->logo.logo].sound)||instance!=-1)return false;
+@@ -100,9 +122,19 @@
+         .switch_to_video=switch_video,.switch_to_main=switch_main,.video_create=video_create,.video_dispose=video_dispose,
+         .video_sampler=video_sampler,.video_play=video_play,.video_stop=video_stop,.video_state=video_state,.video_volume=video_gain,
+         .video_muted=video_mute,.video_mix=video_mix,.video_a_or_start=video_a_or_start,.video_fade_reset=video_fade_reset,
+-        .video_fade_tick=video_fade_tick,.video_fade_start=video_fade_start,.video_fade_read=video_fade_read};
++        .video_fade_tick=video_fade_tick,.video_fade_start=video_fade_start,.video_fade_read=video_fade_read
++#ifdef TMNX_MARVEL_LOGO_POSITION_SOURCE
++        ,.logo_load_context=logo_load_context
++#endif
++    };
+     return true;
+ }
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++bool marvel_stage01_native_boot_session_bind_logo_source(MarvelStage01NativeBootSession*s,const MarvelStage01NativeBootLogoSourceOps*o){
++ if(!global(s)||s->context||s->logo_source||!o||!o->load_first||!o->tick_first||!o->draw_first)return false;
++ s->logo_source=o;return true;
++}
++#endif
+ bool marvel_stage01_native_boot_session_enter_logo(MarvelStage01NativeBootSession*s,MarvelStage01NativeLogoVisual*v,uint64_t id,uint64_t ticket){
+     if(!global(s)||s->context||!v||!v->prepared||v->context!=id||!id||!ticket||
+        !s->authority->owns_initial_logo_entry(s->authority->ctx,id,ticket))return fail(s);
+@@ -123,8 +155,14 @@
+     const uint8_t black[4]={0,0,0,255};
+     if(s->kind==MARVEL_BOOT_LOGO&&!s->logo_retired&&s->logo.logo<3){
+         const MarvelSourceLogoInfo*l=marvel_source_original_logos+s->logo.logo;
+-        return (s->authority->draw_original_context_base(s->authority->ctx,s->context,l->clear)&&
+-            marvel_stage01_native_logo_visual_draw(s->logo_visual,s->context))||fail(s);
++        if(!s->authority->draw_original_context_base(s->authority->ctx,s->context,l->clear))return fail(s);
++#ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
++        if(s->logo_source){
++            if(s->source_draw_inflight||s->logo.logo)return fail(s);
++            s->source_draw_inflight=true;bool ok=s->logo_source->draw_first(s->logo_source->ctx,s,s->context);s->source_draw_inflight=false;return ok||fail(s);
++        }
++#endif
++        return marvel_stage01_native_logo_visual_draw(s->logo_visual,s->context)||fail(s);
+     }
+     if(s->kind==MARVEL_BOOT_VIDEO&&!s->video_retired){
+         unsigned state;

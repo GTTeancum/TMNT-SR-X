@@ -1,0 +1,11 @@
+# R123 original early CharacterInfo cache read during Popup TitleText
+
+Fresh read-only original IL verified against recovered authorized executable. No native implementation, guest run, input, consent or new asset formats.
+
+Game #1106 source default LoadContent<CharacterInfo> call0x5e, not CharacterInfo.Init. ParisSerializers #911 CharacterInfoReadWriter.Read new actual object0x1a, base Read0x24, AnimationSetPath setter0x14c, Disabled0x31c, InternalName0x5f2, Priority0x672, UnlockCondition0xa84, actual return0xc7d. Game #2477 AnimationSetPath writes field0x0e then actual ContextManager.EditorMode0x18; noneditor false jumps0x50 literal ret. The other four setters are literal field writes. **No hero AnimatorData or texture load is requested by these early fifteen original CharacterInfo reads**; later #2756 owns distinct actual preload. Do not pull forward native assets or initialize source character visuals.
+
+Paris #10502 saves actual prior BinaryContentManager scope0x15, sets2 0x1b, actual read0x22, restores prior scope0x28 before return. Nested from Popup scope1 therefore 1→2→1, not ordinary outer3→2→3. #9777 appends actual CacheItem to original loadingStack0x1a3; Parent=LastOrDefault0x1b0. After future actual Info successful item279 (R106), first CharacterInfo item280 parent279, then subsequent real chained prior stack item unless other authentic nested source dependency changes it. CharacterInfo != GameMenu so actual Obj store0x247, Children prune0x27c, TryAdd0x289, Time0x297, DONE0x2be then Monitor.Exit0x2ce. Preserve caller-held Popup Monitor and nested recursion.
+
+Existing R76 global_data marvel_stage01_product_global_character_manager enumerates fifteen D:\\Marvel\\Characters .zpbn, reads typed native fields, retains sorted canonical catalog and verifies true bytes. R78 root global_load allows exact pending character_keys[count] only under actual first Save ctor. These are raw/typed projection guards, not recovered actual #9777 cache item/scope/object publication. Future narrow original nested route must preserve distinct source item identity, same retained process Monitor and source cache publications; no broad preloading or fabricated rows.
+
+Current R100 Warning prefix stops at actual Info setter. No claim this later constructor path was reached.
