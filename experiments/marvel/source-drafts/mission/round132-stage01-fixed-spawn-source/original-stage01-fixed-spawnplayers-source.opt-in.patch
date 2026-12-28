@@ -1,0 +1,204 @@
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
+@@ -25,6 +25,20 @@
+      * Never use stock scene players or infer an empty map. */
+     bool (*cleanup_removed_players)(void*,MarvelStage01RoomOwner*,const MarvelSceneParticipants*);
+ } MarvelStage01ProductSceneSpawnSource;
++#ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
++struct MarvelStage01ProductSceneSpawnPlayers;
++struct MarvelStage01OriginalFrameOwner;
++typedef struct MarvelStage01ProductSceneSpawnFrameSource {
++ void*ctx;
++ /* Actual current Stage fixed invocation and same source latch/map owner.
++    Pure exact current occurrence proof. No new SpawnPlayers call here,
++    no root mirror or inferred attempted from native frame/participants.
++    Must reject any unowned original #19368 all-player SpawnPlayers or
++    another source write to these same latches. */
++ bool(*owns_actual_fixed)(void*,const struct MarvelStage01ProductSceneSpawnPlayers*,
++     const struct MarvelStage01OriginalFrameOwner*,uint64_t,uint64_t,float);
++} MarvelStage01ProductSceneSpawnFrameSource;
++#endif
+ typedef struct MarvelStage01ProductSceneSpawnPlayers {
+     MarvelStage01RoomOwner *room;
+     MarvelStage01ProductCommonOwner *common;
+@@ -36,6 +50,15 @@
+     unsigned reset_visit,spawn_players_visits,initialization_writes,cleanup_visits;
+     size_t player_visits,early_uninitialized_refusals,joining_refusals,disabled_spawner_refusals,positive_calls,spawned;
+     bool source_initialized,attempted_to_spawn_once,reset_entered,spawn_done,prepared,failed;
++#ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
++    const struct MarvelStage01OriginalFrameOwner*frame;
++    const MarvelStage01ProductSceneSpawnFrameSource*frame_source;
++    uint64_t last_fixed, last_frame, current_fixed,current_frame;
++    size_t fixed_visits,fixed_cleanup_visits,fixed_player_visits,fixed_joining_refusals,
++           fixed_disabled_spawner_refusals,fixed_positive_calls,fixed_spawned;
++    float current_delta;
++    bool fixed_inflight;
++#endif
+ } MarvelStage01ProductSceneSpawnPlayers;
+ bool marvel_stage01_product_scene_spawn_players_prepare(MarvelStage01ProductSceneSpawnPlayers*,MarvelStage01RoomOwner*,
+     MarvelStage01ProductCommonOwner*,MarvelStage01SourceRegistry*,MarvelStage01OriginalRoomLifecycle*,
+@@ -47,4 +70,15 @@
+ bool marvel_stage01_product_scene_spawn_players_init_latch(MarvelStage01ProductSceneSpawnPlayers*);
+ bool marvel_stage01_product_scene_spawn_players_visit(MarvelStage01ProductSceneSpawnPlayers*);
+ bool marvel_stage01_product_scene_spawn_players_verify(const MarvelStage01ProductSceneSpawnPlayers*,MarvelStage01RoomSourcePhase);
++#ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
++/* Bind once before the two actual Reset occurrences. Actual same source
++   FrameOwner remains responsible for precise source Tick invocation. */
++bool marvel_stage01_product_scene_spawn_players_bind_frame(MarvelStage01ProductSceneSpawnPlayers*,
++    const struct MarvelStage01OriginalFrameOwner*,const MarvelStage01ProductSceneSpawnFrameSource*);
++/* Only actual #13205 SpawnPlayers(!attemptedToSpawnPlayersOnce,Zero,false)
++   source phase. Root visit_source must forward exact Stage fixed visit and
++   actual scaled Scene delta, not a manufactured ordinary frame. */
++bool marvel_stage01_product_scene_spawn_players_fixed(MarvelStage01ProductSceneSpawnPlayers*,
++    const struct MarvelStage01OriginalFrameOwner*,uint64_t,float);
+ #endif
++#endif
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
+@@ -1,6 +1,9 @@
+ #include "marvel_stage01_product_scene_spawn_players.h"
+ #include <math.h>
+ #include <limits.h>
++#ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
++#include "marvel_stage01_original_frame_owner.h"
++#endif
+ static bool fail(MarvelStage01ProductSceneSpawnPlayers*o){if(o)o->failed=true;return false;}
+ static bool owner(const MarvelStage01ProductSceneSpawnPlayers*o)
+ {
+@@ -74,13 +77,41 @@
+     BEFORE UpdateCameras/SceneInfo.Init. Never derive from Started. */
+  o->source_initialized=true;++o->initialization_writes;return true;
+ }
+-bool marvel_stage01_product_scene_spawn_players_visit(MarvelStage01ProductSceneSpawnPlayers*o)
+-{
+- unsigned v=o?o->reset_visit:0;
+- if(!v||v>2||!phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||!o->reset_entered||o->spawn_done||
+-    o->source_initialized!=(v==2)||o->original->original_reset_visits!=v-1||
+-    o->spawn_players_visits!=v-1||o->cleanup_visits!=v-1||o->players->count>MARVEL_SOURCE_MAX_PLAYERS||
+-    !dictionary(o))return fail(o);
++#ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
++static bool fixed_scope(const MarvelStage01ProductSceneSpawnPlayers*o)
++{
++ MarvelCommonContext c;
++ const MarvelStage01OriginalFrameOwner*f=o?o->frame:NULL;
++ const MarvelStage01RoomOwner*r=o?o->room:NULL;
++ if(!owner(o)||!f||!o->frame_source||!o->fixed_inflight||!o->current_fixed||!o->current_frame||
++    !o->source_initialized||o->initialization_writes!=1||o->reset_entered||!o->spawn_done||
++    o->reset_visit!=2||o->spawn_players_visits!=2||o->cleanup_visits!=2||
++    o->original->room!=r||!o->original->done||o->original->failed||o->original->original_reset_visits!=2||
++    r->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||r->original_scene_reset_visits!=2||r->repeated_reset_running||
++    f->room!=r||!f->in_frame||!f->wave||f->wave->registry!=o->registry||f->frames_completed==UINT64_MAX||
++    o->current_frame!=f->frames_completed+1||o->current_frame<=o->last_frame||o->current_fixed<=o->last_fixed||
++    !marvel_stage01_original_frame_phase_current(f,r->scene,MARVEL_FRAME_SPAWN_PLAYERS,o->current_delta)||
++    !marvel_stage01_product_common_read_context(o->common,&c)||c.editor||c.network_connected||
++    c.active_scene!=r->scene||c.room_generation!=o->room_generation||
++    !marvel_stage01_source_registry_active_scene(o->registry,r->scene))return false;
++ return o->frame_source->owns_actual_fixed(o->frame_source->ctx,o,f,o->current_fixed,o->current_frame,o->current_delta);
++}
++#define SPAWN_COUNT(name) (++*(v?&o->name:&o->fixed_##name))
++#else
++#define SPAWN_COUNT(name) (++o->name)
++#endif
++static bool spawn_scope(const MarvelStage01ProductSceneSpawnPlayers*o,unsigned v)
++{
++#ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
++ if(!v)return fixed_scope(o);
++#endif
++ return v&&phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v);
++}
++/* Same original #13182 pass used by Reset and the ordinary source frame.
++   Preserve original short-circuits and actual cleanup after enumeration.
++   v==0 is the separately authenticated actual fixed occurrence. */
++static bool spawn_pass(MarvelStage01ProductSceneSpawnPlayers*o,unsigned v,bool at)
++{
+  const Vec3 zero={0};bool any=false;const size_t n=o->players->count;uint64_t ids[MARVEL_SOURCE_MAX_PLAYERS]={0};
+  /* Positively observe original actual PlayerManager list in its retained
+     insertion order, including a genuine empty list if original has none. */
+@@ -90,25 +121,25 @@
+    ids[i]=p->id;
+  }
+  for(size_t i=0;i<n;i++){
+-   if(o->players->count!=n||!phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v))return fail(o);
++   if(o->players->count!=n||!spawn_scope(o,v))return fail(o);
+    for(size_t j=0;j<n;j++)if(o->players->rows[j].id!=ids[j]||!o->players->rows[j].live)return fail(o);
+-   MarvelSourcePlayer*p=o->players->rows+i;++o->player_visits;
++   MarvelSourcePlayer*p=o->players->rows+i;SPAWN_COUNT(player_visits);
+    /* Original SpawnPlayer #13181 returns false before spawner, source
+       template or native actor lookup if original _initialized is false. */
+-   if(!o->source_initialized){++o->early_uninitialized_refusals;continue;}
++   if(!o->source_initialized){if(!v)return fail(o);++o->early_uninitialized_refusals;continue;}
+    bool joining=false;
+    if(!o->source->read_joining_network_game(o->source->ctx,o->room,&joining))return fail(o);
+-   if(joining){++o->joining_refusals;continue;}
++   if(joining){SPAWN_COUNT(joining_refusals);continue;}
+    bool enabled=false;
+    if(!spawner(o->room->scene,&enabled))return fail(o);
+-   if(!enabled){++o->disabled_spawner_refusals;continue;}
++   if(!enabled){SPAWN_COUNT(disabled_spawner_refusals);continue;}
+    /* Actual normal local root; network received-game-sync path has its
+       separate source owner, never converted to a local true outcome. */
+    if(!p->local)return fail(o);
+-   bool spawned=false;++o->positive_calls;
+-   if(!o->source->visit_spawn_after_local_gates(o->source->ctx,o->room,p,true,zero,false,&spawned)||
+-      !phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||!dictionary(o))return fail(o);
+-   if(spawned){any=true;++o->spawned;}
++   bool spawned=false;SPAWN_COUNT(positive_calls);
++   if(!o->source->visit_spawn_after_local_gates(o->source->ctx,o->room,p,at,zero,false,&spawned)||
++      !spawn_scope(o,v)||!dictionary(o))return fail(o);
++   if(spawned){any=true;SPAWN_COUNT(spawned);}
+  }
+  bool enabled=false;
+  if(o->players->count!=n||!dictionary(o)||
+@@ -139,9 +170,52 @@
+       if(!present)return fail(o);
+    }
+  }
++ return v||spawn_scope(o,v)||fail(o);
++}
++#undef SPAWN_COUNT
++bool marvel_stage01_product_scene_spawn_players_visit(MarvelStage01ProductSceneSpawnPlayers*o)
++{
++ unsigned v=o?o->reset_visit:0;
++ if(!v||v>2||!phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||!o->reset_entered||o->spawn_done||
++    o->source_initialized!=(v==2)||o->original->original_reset_visits!=v-1||
++    o->spawn_players_visits!=v-1||o->cleanup_visits!=v-1||o->players->count>MARVEL_SOURCE_MAX_PLAYERS||
++    !dictionary(o))return fail(o);
++ if(!spawn_pass(o,v,true))return fail(o);
+  ++o->cleanup_visits;++o->spawn_players_visits;o->spawn_done=true;o->reset_entered=false;
+  return phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||fail(o);
+ }
++
++#ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
++bool marvel_stage01_product_scene_spawn_players_bind_frame(MarvelStage01ProductSceneSpawnPlayers*o,
++ const MarvelStage01OriginalFrameOwner*f,const MarvelStage01ProductSceneSpawnFrameSource*s)
++{
++ if(!owner(o)||o->frame||o->frame_source||o->reset_visit||o->source_initialized||o->fixed_inflight||
++    !f||!f->configured||f->failed||f->room!=o->room||!f->wave||f->wave->registry!=o->registry||
++    f->in_frame||f->source_phase_in_progress||f->frames_completed||
++    !s||!s->ctx||!s->owns_actual_fixed||
++    (o->room->phase!=MARVEL_STAGE01_ROOM_STAGED&&o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED))return false;
++ o->frame=f;o->frame_source=s;return true;
++}
++bool marvel_stage01_product_scene_spawn_players_fixed(MarvelStage01ProductSceneSpawnPlayers*o,
++ const MarvelStage01OriginalFrameOwner*f,uint64_t fixed,float dt)
++{
++ if(!owner(o)||!f||f!=o->frame||!o->frame_source||o->fixed_inflight||
++    !fixed||fixed<=o->last_fixed||!isfinite(dt)||dt<0||f->active_source_delta!=dt||
++    f->frames_completed==UINT64_MAX||f->frames_completed+1<=o->last_frame||
++    o->fixed_visits==SIZE_MAX||o->fixed_visits!=o->fixed_cleanup_visits||o->players->count>MARVEL_SOURCE_MAX_PLAYERS)return fail(o);
++ o->current_fixed=fixed;o->current_frame=f->frames_completed+1;o->current_delta=dt;o->fixed_inflight=true;
++ /* Source IL0305–030b reads actual retained attempt latch ONCE, before
++    enumeration. Every #13205 occurrence calls #13182, even when true. */
++ bool ok=fixed_scope(o)&&dictionary(o);
++ if(ok){const bool at=!o->attempted_to_spawn_once;ok=spawn_pass(o,0,at);}
++ if(ok){
++    ++o->fixed_visits;++o->fixed_cleanup_visits;
++    o->last_fixed=o->current_fixed;o->last_frame=o->current_frame;
++ }
++ o->fixed_inflight=false;o->current_fixed=0;o->current_frame=0;o->current_delta=0;
++ return ok||fail(o);
++}
++#endif
+ bool marvel_stage01_product_scene_spawn_players_verify(const MarvelStage01ProductSceneSpawnPlayers*o,MarvelStage01RoomSourcePhase p)
+ {
+  if(!owner(o))return false;
