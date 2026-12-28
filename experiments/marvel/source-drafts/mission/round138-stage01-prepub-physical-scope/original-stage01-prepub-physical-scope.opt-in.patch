@@ -1,0 +1,189 @@
+--- a/experiments/marvel/marvel_stage01_native_placement.c
++++ b/experiments/marvel/marvel_stage01_native_placement.c
+@@ -5,6 +5,9 @@
+ #include "marvel_stage01_ordinary_spawn_source.h"
+ #endif
+ #include <limits.h>
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++#include "marvel_stage01_prepub_placement_scope.h"
++#endif
+ #include <string.h>
+ #include "marvel_stage01_publish_placed_player.h"
+ #include "marvel_stage01_spawn_height_provider.h"
+@@ -43,13 +46,23 @@
+ {
+     MarvelStage01PlacementRoom r={0};
+     if (!c || c->failed || !c->ops || !c->ops->active_room || !out ||
+-        !c->ops->active_room(c->ops->ctx,&r) || !valid_room(&r) ||
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++        (c->prepub ? (!c->visiting||!marvel_stage01_prepub_placement_read(c->prepub,&r)) :
++                     !c->ops->active_room(c->ops->ctx,&r)) ||
++#else
++        !c->ops->active_room(c->ops->ctx,&r) ||
++#endif
++        !valid_room(&r) ||
+         (c->visiting && !same_room(&c->captured,&r)))
+         return false;
+     *out=r;
+     return true;
+ }
+ 
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++bool marvel_stage01_native_prepub_body_room(MarvelStage01NativePlacement*c,MarvelSceneIdentity a,MarvelStage01PlacementRoom*out)
++{return c&&c->prepub&&c->visiting&&a&&a==c->pending_actor&&live_room(c,out);}
++#endif
+ static bool retained_room(MarvelStage01NativePlacement *c,
+                           const MarvelStage01PlacementRoom *old)
+ {
+@@ -97,6 +110,9 @@
+     MarvelStage01PlacementRoom r;
+     Player *body=NULL;
+     float pending;
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    if(c&&c->prepub&&(!c->visiting||actor!=c->pending_actor))return false;
++#endif
+     if (!out || !live_player(c,actor,&r,&body)) return false;
+     const MarvelStage01SpawnHeightProvider provider={
+         .active_room=r.scene,.room_ids=r.ids,.native_player=body,
+@@ -116,6 +132,9 @@
+     MarvelStage01NativePlacement *c=ctx;
+     MarvelStage01PlacementRoom r;
+     Player *body;
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    if(c&&c->prepub)return false;
++#endif
+     if (!out || !live_player(c,actor,&r,&body) ||
+         body->marvelPlacementIdentity!=actor ||
+         body->marvelPlayerIndex>=MARVEL_SCENE_HEROES_PER_SEAT)
+@@ -665,6 +684,9 @@
+ {
+     MarvelStage01NativePlacement *c=ctx;
+     MarvelStage01PlacementRoom r;
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    if(c&&c->prepub)return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
++#endif
+     if (c && c->visiting) {
+         /* A second unexpected player visit during source side effects
+          * is not an ordinary source veto and cannot safely resume. */
+@@ -691,9 +713,19 @@
+  MarvelStage01PlacementRoom r;const MarvelSceneSeat*seat=NULL;
+  if(c&&c->visiting){c->failed=true;return false;}
+  if(!c||c->failed||!o||!o->spawn||!p||!marvel_stage01_ordinary_positive_current(o,p,pos,at,force)||
+-    !live_room(c,&r)||r.scene!=o->spawn->room->scene||r.scene_id!=o->spawn->room->scene_id||
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    (c->prepub ? (c->prepub->ordinary!=o||c->prepub->player!=p||!marvel_stage01_prepub_placement_read(c->prepub,&r)||!valid_room(&r)) : !live_room(c,&r)) ||
++#else
++    !live_room(c,&r)||
++#endif
++    r.scene!=o->spawn->room->scene||r.scene_id!=o->spawn->room->scene_id||
+     r.generation!=o->spawn->room_generation||r.participants!=&o->spawn->room->participants||
+-    r.ids!=&o->spawn->room->identities||o->spawn->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||
++    r.ids!=&o->spawn->room->identities||
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    (c->prepub ? o->spawn->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED : o->spawn->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED) ||
++#else
++    o->spawn->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||
++#endif
+     !get_seat(&r,p->id,&seat)||seat||!marvel_stage01_ordinary_positive_claim(o,p,pos,at,force))return false;
+  const MarvelSpawnRequest req={.participant=p->id,.position={pos.x,pos.y,pos.z},.at_spawn_point=at,.forced=force};
+  c->captured=r;c->visiting=true;c->pending_actor=0;c->pending_template=0;
+--- a/experiments/marvel/marvel_stage01_native_placement.h
++++ b/experiments/marvel/marvel_stage01_native_placement.h
+@@ -109,6 +109,9 @@
+ 
+ typedef struct MarvelStage01NativePlacement {
+     const MarvelStage01PlacementOps *ops;
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    const struct MarvelStage01PrepubPlacementScope*prepub;
++#endif
+     bool visiting, failed;
+     MarvelStage01PlacementRoom captured;
+     MarvelSceneIdentity pending_actor, pending_template;
+@@ -137,6 +140,9 @@
+ #ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
+ struct MarvelStage01OrdinarySpawnOwner;
+ struct MarvelSourcePlayer;
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++bool marvel_stage01_native_prepub_body_room(MarvelStage01NativePlacement*,MarvelSceneIdentity,MarvelStage01PlacementRoom*);
++#endif
+ bool marvel_stage01_native_ordinary_inner(MarvelStage01NativePlacement*,struct MarvelStage01OrdinarySpawnOwner*,struct MarvelSourcePlayer*,Vec3,bool,bool);
+ #endif
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.c
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.c
+@@ -1,5 +1,8 @@
+ #include "marvel_stage01_product_hero_placement.h"
+ #include <math.h>
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++#include "marvel_stage01_prepub_placement_scope.h"
++#endif
+ #ifdef TMNX_MARVEL_SCENE_ORDINARY_PHYSICAL_SOURCE
+ #include "marvel_stage01_ordinary_spawn_source.h"
+ #endif
+@@ -21,7 +24,12 @@
+ static bool current(MarvelStage01ProductHeroPlacement*o,MarvelStage01PlacementRoom*v)
+ {
+     MarvelCommonContext c;
+-    return v&&owned(o)&&marvel_stage01_room_active_placement(o->room,v)&&
++    return v&&owned(o)&&
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++      (o->prepub ? marvel_stage01_prepub_placement_read(o->prepub,v) : marvel_stage01_room_active_placement(o->room,v))&&
++#else
++      marvel_stage01_room_active_placement(o->room,v)&&
++#endif
+       marvel_stage01_product_common_read_context(o->preload->common,&c)&&!c.editor&&!c.network_connected&&
+       c.active_scene==v->scene&&c.room_generation==v->generation&&
+       marvel_stage01_source_registry_active_scene(o->registry,v->scene);
+@@ -144,6 +152,9 @@
+ static bool notice(void*u,uint64_t scene,uint64_t id,bool network,bool reliable)
+ {
+     MarvelStage01ProductHeroPlacement*o=u;MarvelStage01PlacementRoom v={0};
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    if(o&&o->prepub)return false;
++#endif
+     if(network||reliable||!current(o,&v)||scene!=v.scene_id)return false;
+     const MarvelSourcePlayer*p=actual_player(o,id);
+     return p&&o->source->send_original_player_spawned17(o->source->ctx,o->room,p,network,reliable);
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.h
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.h
+@@ -27,6 +27,9 @@
+     MarvelStage01NativeBodySpawnServices spawn;
+     MarvelStage01PlacementOps lifecycle;
+     MarvelSpawnNoticeOps notice;
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    const struct MarvelStage01PrepubPlacementScope*prepub;
++#endif
+     bool configured,failed;
+ } MarvelStage01ProductHeroPlacement;
+ /* Bind only after real common source entered the actual Stage and registry
+--- a/experiments/marvel/marvel_stage01_native_body_spawn_services.c
++++ b/experiments/marvel/marvel_stage01_native_body_spawn_services.c
+@@ -1,17 +1,25 @@
+ #include "marvel_stage01_native_body_spawn_services.h"
+ 
++static bool inner_room(MarvelStage01NativePlacementOwner*o,MarvelSceneIdentity a,MarvelStage01PlacementRoom*out)
++{
++#ifdef TMNX_MARVEL_SCENE_PREPUB_PHYSICAL_SOURCE
++    if(o->placement.prepub)return marvel_stage01_native_prepub_body_room(&o->placement,a,out);
++#else
++    (void)a;
++#endif
++    return o->placement.ops->active_room&&o->placement.ops->active_room(o->placement.ops->ctx,out);
++}
+ static bool active_body(MarvelStage01NativeBodySpawnServices *s,MarvelSceneIdentity actor,
+                         MarvelStage01DetachedBody **out)
+ {
+     if (!s || !s->placement || !s->materializer || !actor || !out ||
+         s->materializer->failed || !s->placement->placement.ops)
+         return false;
+-    const MarvelStage01PlacementOps *ops=s->placement->placement.ops;
+     MarvelStage01PlacementRoom a={0},now={0};
+     SceneObject *o=NULL,*confirmed=NULL;
+-    if (!ops->active_room || !ops->active_room(ops->ctx,&a) || !a.scene || !a.ids ||
++    if (!inner_room(s->placement,actor,&a) || !a.scene || !a.ids ||
+         !a.generation || !marvel_scene_identity_resolve(a.ids,actor,&o) ||
+-        !ops->active_room(ops->ctx,&now) || now.scene!=a.scene || now.ids!=a.ids ||
++        !inner_room(s->placement,actor,&now) || now.scene!=a.scene || now.ids!=a.ids ||
+         now.generation!=a.generation || now.scene_id!=a.scene_id ||
+         !marvel_scene_identity_resolve(now.ids,actor,&confirmed) || confirmed!=o)
+         return false;
