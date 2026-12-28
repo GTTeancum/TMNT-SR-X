@@ -1,0 +1,11 @@
+#ifndef MARVEL_ORIGINAL_INDEXED_ID_CTOR_ENTRY_H
+#define MARVEL_ORIGINAL_INDEXED_ID_CTOR_ENTRY_H
+#include "marvel_original_collection_id.h"
+typedef enum MarvelOriginalIndexedCtorClass{MARVEL_ORIGINAL_INDEXED_CTOR_STAGE=0x02000929,MARVEL_ORIGINAL_INDEXED_CTOR_LOC=0x0200098b,MARVEL_ORIGINAL_INDEXED_CTOR_SOUND=0x02000c1f} MarvelOriginalIndexedCtorClass;
+typedef struct MarvelOriginalIndexedCtorEntryOps{const MarvelOriginalCollectionStringOps *shared;bool (*owns_source_ctor_receiver)(void*,MarvelOriginalRepresentativeRef,MarvelOriginalIndexedCtorClass,bool);} MarvelOriginalIndexedCtorEntryOps;
+static inline bool marvel_original_indexed_ctor_entry_owned(MarvelOriginalRepresentativeRef id,const MarvelOriginalIndexedCtorEntryOps*o,MarvelOriginalIndexedCtorClass k,bool named){return o&&o->shared&&o->owns_source_ctor_receiver&&(k==MARVEL_ORIGINAL_INDEXED_CTOR_STAGE||k==MARVEL_ORIGINAL_INDEXED_CTOR_LOC||k==MARVEL_ORIGINAL_INDEXED_CTOR_SOUND)&&marvel_original_collection_string_indexed_owned(id,o->shared)&&o->owns_source_ctor_receiver(o->shared->setter.collection.ctx,id,k,named);}
+static inline MarvelOriginalRepresentativeResult marvel_original_indexed_ctor_entry(MarvelOriginalRepresentativeRef id,const MarvelOriginalIndexedCtorEntryOps*o,MarvelOriginalIndexedCtorClass k,bool named,MarvelOriginalCollectionValue value){
+ if(!marvel_original_indexed_ctor_entry_owned(id,o,k,named)||(named&&!marvel_original_representative_valid(value.token)))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+ return marvel_original_collection_string_indexed_ctor(id,o->shared,named,value)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&marvel_original_indexed_ctor_entry_owned(id,o,k,named)?MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+}
+#endif
