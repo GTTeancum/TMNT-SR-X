@@ -1,0 +1,85 @@
+--- a/experiments/marvel/marvel_source_input_action_lookup.c
++++ b/experiments/marvel/marvel_source_input_action_lookup.c
+@@ -154,7 +154,7 @@
+  * direction overload ALSO checks _actions.Count, not _directionActions.Count.
+  * Preserve that source behavior; never invent a corrected bound. */
+ static bool index_allowed(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionSet *set,
+-                          int32_t index,bool *allowed)
++                          int32_t index,void *ctx,MarvelSourceIndexCount count_source,bool *allowed)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionCollection *collection=0;
+@@ -162,39 +162,50 @@
+     if (!s || !set)return false;
+     if (index<0) {*allowed=false;return true;}
+     if (!ops->actionset->get_actions || !ops->actionset->get_actions(s->ctx,set,&collection) || !collection ||
+-        !ops->get_scalar_count || !ops->get_scalar_count(s->ctx,collection,&count) || count<0)return false;
++        !count_source || !count_source(ctx,collection,&count) || count<0)return false;
+     *allowed=index<count;
+     return true;
+ }
+ 
+-bool marvel_source_input_set_get_action_by_index(const MarvelSourceInputActionLookupOps *ops,
++bool marvel_source_input_set_get_action_by_index_with_wrapper(const MarvelSourceInputActionLookupOps *ops,
+                                                  const MarvelSourceInputActionSet *set,int32_t index,
+-                                                 const MarvelSourceScalarAction **result)
++                                                 void *ctx,MarvelSourceIndexCount count_source,MarvelSourceIndexScalar item_source,const MarvelSourceScalarAction **result)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionCollection *collection=0;
+     const MarvelSourceScalarAction *action=0;
+     bool allowed;
+-    if (!result || !index_allowed(ops,set,index,&allowed))return false;
++    if (!result || !index_allowed(ops,set,index,ctx,count_source,&allowed))return false;
+     if (allowed && (!ops->actionset->get_actions(s->ctx,set,&collection) || !collection ||
+-                    !ops->get_scalar_item || !ops->get_scalar_item(s->ctx,collection,index,&action)))return false;
++                    !item_source || !item_source(ctx,collection,index,&action)))return false;
+     *result=action;return true;
+ }
+ 
+-bool marvel_source_input_set_get_direction_by_index(const MarvelSourceInputActionLookupOps *ops,
++bool marvel_source_input_set_get_direction_by_index_with_wrapper(const MarvelSourceInputActionLookupOps *ops,
+                                                     const MarvelSourceInputActionSet *set,int32_t index,
+-                                                    const MarvelSourceDirectionAction **result)
++                                                    void *ctx,MarvelSourceIndexCount count_source,MarvelSourceIndexDirection item_source,const MarvelSourceDirectionAction **result)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputDirectionCollection *collection=0;
+     const MarvelSourceDirectionAction *action=0;
+     bool allowed;
+-    if (!result || !index_allowed(ops,set,index,&allowed))return false;
++    if (!result || !index_allowed(ops,set,index,ctx,count_source,&allowed))return false;
+     if (allowed && (!ops->get_directions || !ops->get_directions(s->ctx,set,&collection) || !collection ||
+-                    !ops->get_direction_item || !ops->get_direction_item(s->ctx,collection,index,&action)))return false;
++                    !item_source || !item_source(ctx,collection,index,&action)))return false;
+     *result=action;return true;
+ }
+ 
++bool marvel_source_input_set_get_action_by_index(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionSet *set,int32_t index,const MarvelSourceScalarAction **result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_get_action_by_index_with_wrapper(ops,set,index,s->ctx,ops->get_scalar_count,ops->get_scalar_item,result);
++}
++bool marvel_source_input_set_get_direction_by_index(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionSet *set,int32_t index,const MarvelSourceDirectionAction **result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_get_direction_by_index_with_wrapper(ops,set,index,s->ctx,ops->get_scalar_count,ops->get_direction_item,result);
++}
++
+ typedef enum SearchKind {SEARCH_SCALAR,SEARCH_DIRECTION,SEARCH_SET_REFERENCE,SEARCH_SET_NAME} SearchKind;
+ typedef struct SearchResult {
+     const MarvelSourceScalarAction *action;
+--- a/experiments/marvel/marvel_source_input_action_lookup.h
++++ b/experiments/marvel/marvel_source_input_action_lookup.h
+@@ -56,4 +56,11 @@
+ typedef bool (*MarvelSourceDirectionInitVisit)(void *,const MarvelSourceDirectionAction *);
+ bool marvel_source_input_action_set_init_with_child(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionSet *,void *,MarvelSourceDirectionInitVisit);
+ bool marvel_source_input_action_manager_init_with_child(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionManager *,void *,MarvelSourceDirectionInitVisit);
++/* Shared exact index body with independently qualified wrapper providers.
++ * Retained Set getter context is still the actual source owner. */
++typedef bool (*MarvelSourceIndexCount)(void *,const MarvelSourceInputActionCollection *,int32_t *);
++typedef bool (*MarvelSourceIndexScalar)(void *,const MarvelSourceInputActionCollection *,int32_t,const MarvelSourceScalarAction **);
++typedef bool (*MarvelSourceIndexDirection)(void *,const MarvelSourceInputDirectionCollection *,int32_t,const MarvelSourceDirectionAction **);
++bool marvel_source_input_set_get_action_by_index_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionSet *,int32_t,void *,MarvelSourceIndexCount,MarvelSourceIndexScalar,const MarvelSourceScalarAction **);
++bool marvel_source_input_set_get_direction_by_index_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionSet *,int32_t,void *,MarvelSourceIndexCount,MarvelSourceIndexDirection,const MarvelSourceDirectionAction **);
+ #endif
