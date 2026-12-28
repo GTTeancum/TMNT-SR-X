@@ -1,0 +1,38 @@
+--- a/verify-original-stage-constructors.c
++++ b/verify-original-stage-constructors.c
+@@ -1,4 +1,5 @@
+ #include "marvel_original_stage_constructors.h"
++#include "marvel_original_game_stage_data_constructor.h"
+ #include <assert.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -6,7 +7,7 @@
+ static MarvelOriginalRepresentativeRef R(const void*p){return(MarvelOriginalRepresentativeRef){p,p?1u:0u};}
+ static bool same(MarvelOriginalRepresentativeRef a,MarvelOriginalRepresentativeRef b){return a.object==b.object&&a.lifetime==b.lifetime;}
+ static const MarvelOriginalStageRefField fields[]={MARVEL_ORIGINAL_STAGE_FIELD_NAME,MARVEL_ORIGINAL_STAGE_FIELD_LOC_ID,MARVEL_ORIGINAL_STAGE_FIELD_PRE_LIST,MARVEL_ORIGINAL_STAGE_FIELD_NEXT_LIST,MARVEL_ORIGINAL_STAGE_FIELD_SCENE_PATHS,MARVEL_ORIGINAL_STAGE_FIELD_RECOMMENDED,MARVEL_ORIGINAL_STAGE_FIELD_INTRO,MARVEL_ORIGINAL_STAGE_FIELD_ENDING,MARVEL_ORIGINAL_STAGE_FIELD_TITLE_VO,MARVEL_ORIGINAL_STAGE_FIELD_LOCATION,MARVEL_ORIGINAL_STAGE_FIELD_PREREQUISITES,MARVEL_ORIGINAL_STAGE_FIELD_NEXT,MARVEL_ORIGINAL_STAGE_FIELD_TAGS,MARVEL_ORIGINAL_STAGE_FIELD_NAME};
+-typedef struct F{char trace[64];size_t n,fail;unsigned refs,locs,lists,base,stage_set;int loc[2],list[2],sound,strings;MarvelOriginalRepresentativeRef argument,written_items;bool deny_target;}F;
++typedef struct F{char trace[64];size_t n,fail;unsigned refs,locs,lists,base,stage_set;int loc[2],list[2],sound,strings;MarvelOriginalRepresentativeRef argument,written_items;bool deny_target;int challenge_list,cube_id;bool deny_derived,null_new;unsigned derived_writes;}F;
+ static bool visit(F*f,char c){assert(f->n+1<sizeof f->trace);f->trace[f->n++]=c;f->trace[f->n]=0;return f->n!=f->fail;}
+ #define FAIL(ch) if(!visit(f,ch))return false
+ static bool owns_stage(void*v,MarvelOriginalRepresentativeRef o){(void)v;return same(o,R(&stage_obj));}
+@@ -32,6 +33,13 @@
+ static unsigned checks;
+ static void data_expect(F f,bool named,const char*t,MarvelOriginalRepresentativeResult status,unsigned refs){MarvelOriginalStageDataCtorOps o=data_ops;o.lifecycle.ctx=&f;MarvelOriginalRepresentativeResult got=named?marvel_original_stage_data_ctor_name(R(&stage_obj),&o,f.argument):marvel_original_stage_data_ctor(R(&stage_obj),&o);assert(got==status&&!strcmp(f.trace,t)&&f.refs==refs);++checks;}
+ static void list_expect(F f,const char*t,MarvelOriginalRepresentativeResult status,unsigned writes){MarvelOriginalStageListCtorOps o=list_ops;o.editor.ctx=o.lookup.ctx=&f;assert(marvel_original_stage_list_ctor(R(&list_obj),&o)==status&&!strcmp(f.trace,t)&&f.stage_set==writes);++checks;}
++static bool owns_derived(void*v,MarvelOriginalRepresentativeRef o){F*f=v;return !f->deny_derived&&owns_stage(v,o);}
++static bool new_challenges(void*v,MarvelOriginalRepresentativeRef*out){F*f=v;assert(!f->refs&&!f->derived_writes);FAIL('C');*out=R(f->null_new?NULL:&f->challenge_list);return true;}
++static bool new_cube(void*v,MarvelOriginalRepresentativeRef*out){F*f=v;assert(!f->refs&&f->derived_writes==1);FAIL('U');*out=R(f->null_new?NULL:&f->cube_id);return true;}
++static bool write_challenges(void*v,MarvelOriginalRepresentativeRef o,MarvelOriginalRepresentativeRef x){F*f=v;assert(owns_stage(v,o)&&!f->refs&&(!x.object||same(x,R(&f->challenge_list))));FAIL('c');++f->derived_writes;return true;}
++static bool write_cube(void*v,MarvelOriginalRepresentativeRef o,MarvelOriginalRepresentativeRef x){F*f=v;assert(owns_stage(v,o)&&!f->refs&&(!x.object||same(x,R(&f->cube_id))));FAIL('u');++f->derived_writes;return true;}
++static void derived_expect(F f,const char*trace,MarvelOriginalRepresentativeResult status,unsigned writes,bool wrong_base){MarvelOriginalStageDataCtorOps b=data_ops;b.lifecycle.ctx=&f;MarvelOriginalStageDataLifecycleOps other=b.lifecycle;MarvelOriginalGameStageDataLifecycleOps d={.base=wrong_base?&other:&b.lifecycle,.owns_game_stage_data=owns_derived};MarvelOriginalGameStageDataCtorOps o={.base=&b,.derived=&d,.new_challenge_info_list=new_challenges,.new_cosmic_cube_id=new_cube,.write_challenges=write_challenges,.write_cosmic_cube_id=write_cube};assert(marvel_original_game_stage_data_ctor(R(&stage_obj),&o)==status&&!strcmp(f.trace,trace)&&f.derived_writes==writes);++checks;}
++static void derived_tests(void){const MarvelOriginalRepresentativeResult yes=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED,no=MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE,unavailable=MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;const char*full="CcUuewLwPwPwSwewewewdAwLwqewewewB";derived_expect((F){0},full,yes,2,false);derived_expect((F){.deny_derived=true},"",unavailable,0,false);derived_expect((F){0},"",unavailable,0,true);derived_expect((F){.null_new=true},"C",no,0,false);for(size_t i=1;i<=strlen(full);++i){char p[64]={0};memcpy(p,full,i);derived_expect((F){.fail=i},p,no,(i>2)+(i>4),false);}F f={0};MarvelOriginalStageDataCtorOps b=data_ops;b.lifecycle.ctx=&f;MarvelOriginalGameStageDataLifecycleOps d={.base=&b.lifecycle,.owns_game_stage_data=owns_derived};MarvelOriginalGameStageDataCtorOps o={.base=&b,.derived=&d,.new_challenge_info_list=new_challenges,.new_cosmic_cube_id=new_cube,.write_challenges=write_challenges,.write_cosmic_cube_id=write_cube};assert(marvel_original_game_stage_data_set_challenges(R(&stage_obj),&o,R(NULL))==yes&&marvel_original_game_stage_data_set_cosmic_cube_id(R(&stage_obj),&o,R(NULL))==yes&&!strcmp(f.trace,"cu")&&f.derived_writes==2);++checks;}
+ int main(void){
+     const MarvelOriginalRepresentativeResult yes=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED,no=MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE,unavailable=MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+     const char*full="ewLwPwPwSwewewewdAwLwqewewewB";data_expect((F){0},false,full,yes,13);
+@@ -41,5 +49,6 @@
+     for(size_t i=1;i<=5;++i){char p[16]={0};memcpy(p,"ONWIn",i);list_expect((F){.fail=i},p,no,i>3);}
+     F f={0};MarvelOriginalStageListCtorOps o=list_ops;o.editor.ctx=o.lookup.ctx=&f;assert(marvel_original_editor_list_ctor(R(&list_obj),&o.editor)==yes&&!strcmp(f.trace,"ONV")&&!f.stage_set);++checks;
+     f=(F){0};assert(marvel_original_stage_list_set_items(R(&list_obj),&o,R(NULL))==yes&&!strcmp(f.trace,"WIn")&&f.stage_set==1&&!f.written_items.object);++checks;
++    derived_tests();
+     printf("PASS %u shared stage constructor checks\n",checks);return 0;
+ }
