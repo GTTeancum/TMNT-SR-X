@@ -1,0 +1,18 @@
+# Original shared Character constructor source composition
+
+Game.exe SHA256 4042e138d6f03a9f3ab27078d630e7136e79a81f096f055aa49d9c0df30b1f58. Original #4989 exact four coordinated source scopes 0000–00d7, 00d7–02cc, 02cc–03b9, 03b9–0400. Direct actual source prefix, defaults, tail and final dependencies; final directly uses actual R191 Actor2d and R206 MaxHP, shared MinHP/StatusList. Single same source root and actual independent phase visits/adjacent source bounds, same animation ID owner, actual source prior phase seal and real final return required. Tail still needs genuine source SoundID providers; final requires actual original base and source return proof. No root binding/native/actor or complete Character ctor claimed.
+
+Extend already verified Character.Init receipt validator as optional exact 2-file patch, shared sequence descriptor, existing Init wrappers retain exact old behavior and reject CTOR. No separate duplicate receipt owner. Apply zero fuzz to fresh copy of frozen recovery-shared-character-init-receipts C/H. Exact patch replay byte-identical. Host strict GCC C11 O2 UBSan PASS17 new pure receipt checks, prior Init23 regression, 2 new structural source-link missing-provider checks; no positive simulated complete constructor return. All four actual source C scopes and real R186/R191/R206 linked.
+
+Reproduce at workspace root:
+    P=marvel-drafts/character/recovery-shared-character-constructor-composition
+    C=marvel-drafts/character; M=marvel-drafts/max; B=$C/recovery-shared-character-init-receipts
+    T=$(mktemp -d /tmp/char-ctor-receipts.XXXXXX)
+    cp "$B"/marvel_original_character_init_receipts.[ch] "$T"/
+    patch --batch --fuzz=0 -d "$T" -p1 < "$P/character-receipt-ctor.opt-in.patch"
+    I="-I$T -I$M/recovery-r176-shared-animator-query -I$M/recovery-r177-shared-animator-play-request"
+    cc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all $I "$T/marvel_original_character_init_receipts.c" "$P/verify-original-character-constructor-receipts.c" -o /tmp/root-char-ctor-receipt && /tmp/root-char-ctor-receipt
+    cp "$B/verify-original-character-init-receipts.c" "$T"/
+    cc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all $I "$T/marvel_original_character_init_receipts.c" "$T/verify-original-character-init-receipts.c" -o /tmp/root-char-init-receipt && /tmp/root-char-init-receipt
+    R=/tmp/r168-replay/experiments/marvel/source-drafts/max/recovery-r167-shared-character-start-attack
+    cc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$T" -I"$R" $(for d in "$M"/recovery-* "$C"/recovery-*; do printf '%s ' "-I$d"; done) "$P/marvel_original_character_constructor_composition.c" "$P/verify-original-character-constructor-composition.c" "$T/marvel_original_character_init_receipts.c" "$C/recovery-shared-character-constructor-prefix"/marvel_original_character_{child_constructors,constructor_prefix}.c "$C/recovery-shared-character-constructor-defaults/marvel_original_character_constructor_defaults.c" "$C/recovery-shared-character-constructor-tail/marvel_original_character_constructor_tail.c" "$C/recovery-shared-character-constructor-final/marvel_original_character_constructor_final.c" "$C/recovery-shared-character-ctor-dependencies/marvel_original_character_ctor_dependencies.c" "$M/recovery-r206-shared-player-constructor-postbase/marvel_original_player_constructor_postbase.c" "$M/recovery-r191-shared-actor-fsm-constructor/marvel_original_actor_fsm_constructor.c" "$M/recovery-r186-shared-animation-constructors/marvel_original_animation_constructors.c" -o /tmp/root-char-ctor-composition && /tmp/root-char-ctor-composition

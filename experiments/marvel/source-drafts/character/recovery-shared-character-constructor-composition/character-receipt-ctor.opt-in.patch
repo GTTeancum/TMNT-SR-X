@@ -1,0 +1,87 @@
+--- a/marvel_original_character_init_receipts.h
++++ b/marvel_original_character_init_receipts.h
+@@ -2,15 +2,17 @@
+ #define MARVEL_ORIGINAL_CHARACTER_INIT_RECEIPTS_H
+ #include "marvel_original_animator_play_request.h"
+ typedef enum MarvelCharacterInitPhase { MARVEL_CHAR_INIT_BASE=0,MARVEL_CHAR_INIT_OVERLAY,MARVEL_CHAR_INIT_FLASH,MARVEL_CHAR_INIT_ANIMATION_BINDING,MARVEL_CHAR_INIT_COMBAT_SERVICES,MARVEL_CHAR_INIT_SHADOW,MARVEL_CHAR_INIT_POST_SHADOW,MARVEL_CHAR_INIT_COMPONENT_FOREACH,MARVEL_CHAR_INIT_PHASE_COUNT } MarvelCharacterInitPhase;
++typedef enum MarvelCharacterCtorPhase { MARVEL_CHAR_CTOR_PREFIX=0,MARVEL_CHAR_CTOR_DEFAULTS,MARVEL_CHAR_CTOR_TAIL,MARVEL_CHAR_CTOR_FINAL,MARVEL_CHAR_CTOR_PHASE_COUNT } MarvelCharacterCtorPhase;
++typedef enum MarvelCharacterReceiptSequence { MARVEL_CHAR_RECEIPTS_INIT=0,MARVEL_CHAR_RECEIPTS_CTOR } MarvelCharacterReceiptSequence;
+ typedef struct MarvelCharacterInitAdmission {
+  MarvelOriginalAnimatedObjectCall root,source;
+- MarvelCharacterInitPhase phase;
++ unsigned phase;
+  unsigned entry,exit;
+  uint64_t previous_completion,admission_identity;
+ } MarvelCharacterInitAdmission;
+ typedef struct MarvelCharacterInitCompletion {
+  MarvelOriginalAnimatedObjectCall root,source;
+- MarvelCharacterInitPhase phase;
++ unsigned phase;
+  uint64_t admission_identity,completion_identity;
+ } MarvelCharacterInitCompletion;
+ typedef struct MarvelCharacterInitReceiptChain {
+@@ -20,7 +22,16 @@
+  MarvelCharacterInitAdmission active;
+  uint64_t previous_completion;
+  uint64_t source_visits[MARVEL_CHAR_INIT_PHASE_COUNT],admissions[MARVEL_CHAR_INIT_PHASE_COUNT],completions[MARVEL_CHAR_INIT_PHASE_COUNT];
++ MarvelCharacterReceiptSequence sequence;
+ } MarvelCharacterInitReceiptChain;
++typedef MarvelCharacterInitAdmission MarvelCharacterSourceAdmission;
++typedef MarvelCharacterInitCompletion MarvelCharacterSourceCompletion;
++typedef MarvelCharacterInitReceiptChain MarvelCharacterSourceReceiptChain;
++bool marvel_original_character_ctor_boundary(MarvelCharacterCtorPhase,unsigned *,unsigned *);
++bool marvel_original_character_ctor_chain_begin(MarvelCharacterSourceReceiptChain *,const MarvelOriginalAnimatedObjectCall *);
++bool marvel_original_character_source_chain_admit(MarvelCharacterSourceReceiptChain *,const MarvelCharacterSourceAdmission *);
++bool marvel_original_character_source_chain_complete(MarvelCharacterSourceReceiptChain *,const MarvelCharacterSourceCompletion *);
++bool marvel_original_character_source_chain_ready(const MarvelCharacterSourceReceiptChain *);
+ bool marvel_original_character_init_boundary(MarvelCharacterInitPhase,unsigned *,unsigned *);
+ bool marvel_original_character_init_chain_begin(MarvelCharacterInitReceiptChain *,const MarvelOriginalAnimatedObjectCall *);
+ bool marvel_original_character_init_chain_admit(MarvelCharacterInitReceiptChain *,const MarvelCharacterInitAdmission *);
+--- a/marvel_original_character_init_receipts.c
++++ b/marvel_original_character_init_receipts.c
+@@ -1,24 +1,31 @@
+ #include "marvel_original_character_init_receipts.h"
+ static bool same(const MarvelOriginalAnimatedObjectCall*a,const MarvelOriginalAnimatedObjectCall*b){return a->object==b->object&&a->source_visit==b->source_visit;}
+-bool marvel_original_character_init_boundary(MarvelCharacterInitPhase phase,unsigned*entry,unsigned*exit){
+- static const unsigned edges[]={0x0000,0x0006,0x0041,0x0194,0x02e4,0x0314,0x0383,0x0443,0x0476};
+- if(!entry||!exit||(unsigned)phase>=MARVEL_CHAR_INIT_PHASE_COUNT)return false;
+- *entry=edges[(unsigned)phase];*exit=edges[(unsigned)phase+1u];return true;
++static unsigned phase_count(MarvelCharacterReceiptSequence kind){switch(kind){case MARVEL_CHAR_RECEIPTS_INIT:return MARVEL_CHAR_INIT_PHASE_COUNT;case MARVEL_CHAR_RECEIPTS_CTOR:return MARVEL_CHAR_CTOR_PHASE_COUNT;default:return 0;}}
++static bool boundary(MarvelCharacterReceiptSequence kind,unsigned phase,unsigned*entry,unsigned*exit){
++ static const unsigned init_edges[]={0x0000,0x0006,0x0041,0x0194,0x02e4,0x0314,0x0383,0x0443,0x0476};
++ static const unsigned ctor_edges[]={0x0000,0x00d7,0x02cc,0x03b9,0x0400};const unsigned *edges;
++ if(!entry||!exit||phase>=phase_count(kind))return false;
++ edges=kind==MARVEL_CHAR_RECEIPTS_INIT?init_edges:ctor_edges;*entry=edges[phase];*exit=edges[phase+1u];return true;
+ }
+-bool marvel_original_character_init_chain_begin(MarvelCharacterInitReceiptChain*c,const MarvelOriginalAnimatedObjectCall*root){
+- if(!c||!root||!root->object||!root->source_visit)return false;
+- MarvelOriginalAnimatedObjectCall retained=*root;*c=(MarvelCharacterInitReceiptChain){0};c->root=retained;c->initialized=true;return true;
++bool marvel_original_character_init_boundary(MarvelCharacterInitPhase p,unsigned*entry,unsigned*exit){return boundary(MARVEL_CHAR_RECEIPTS_INIT,(unsigned)p,entry,exit);}
++bool marvel_original_character_ctor_boundary(MarvelCharacterCtorPhase p,unsigned*entry,unsigned*exit){return boundary(MARVEL_CHAR_RECEIPTS_CTOR,(unsigned)p,entry,exit);}
++static bool begin(MarvelCharacterSourceReceiptChain*c,const MarvelOriginalAnimatedObjectCall*root,MarvelCharacterReceiptSequence kind){
++ if(!c||!root||!root->object||!root->source_visit||!phase_count(kind))return false;
++ MarvelOriginalAnimatedObjectCall retained=*root;*c=(MarvelCharacterSourceReceiptChain){0};c->root=retained;c->initialized=true;c->sequence=kind;return true;
+ }
+-bool marvel_original_character_init_chain_admit(MarvelCharacterInitReceiptChain*c,const MarvelCharacterInitAdmission*a){
+- unsigned i,entry,exit;
+- if(!c||!a||!c->initialized||c->pending||c->next>=MARVEL_CHAR_INIT_PHASE_COUNT||(unsigned)a->phase!=c->next||!same(&a->root,&c->root)||a->source.object!=c->root.object||!a->source.source_visit||a->source.source_visit==c->root.source_visit||!a->admission_identity||a->previous_completion!=c->previous_completion||!marvel_original_character_init_boundary(a->phase,&entry,&exit)||entry!=a->entry||exit!=a->exit)return false;
++bool marvel_original_character_init_chain_begin(MarvelCharacterInitReceiptChain*c,const MarvelOriginalAnimatedObjectCall*root){return begin(c,root,MARVEL_CHAR_RECEIPTS_INIT);}
++bool marvel_original_character_ctor_chain_begin(MarvelCharacterSourceReceiptChain*c,const MarvelOriginalAnimatedObjectCall*root){return begin(c,root,MARVEL_CHAR_RECEIPTS_CTOR);}
++bool marvel_original_character_source_chain_admit(MarvelCharacterSourceReceiptChain*c,const MarvelCharacterSourceAdmission*a){unsigned i,entry,exit;
++ if(!c||!a||!c->initialized||c->pending||c->next>=phase_count(c->sequence)||a->phase!=c->next||!same(&a->root,&c->root)||a->source.object!=c->root.object||!a->source.source_visit||a->source.source_visit==c->root.source_visit||!a->admission_identity||a->previous_completion!=c->previous_completion||!boundary(c->sequence,a->phase,&entry,&exit)||entry!=a->entry||exit!=a->exit)return false;
+  for(i=0;i<c->next;++i)if(a->source.source_visit==c->source_visits[i]||a->admission_identity==c->admissions[i])return false;
+  c->active=*a;c->pending=true;return true;
+ }
+-bool marvel_original_character_init_chain_complete(MarvelCharacterInitReceiptChain*c,const MarvelCharacterInitCompletion*r){
+- unsigned i;
+- if(!c||!r||!c->initialized||!c->pending||c->next>=MARVEL_CHAR_INIT_PHASE_COUNT||(unsigned)r->phase!=c->next||!same(&r->root,&c->root)||!same(&r->source,&c->active.source)||r->admission_identity!=c->active.admission_identity||!r->completion_identity)return false;
++bool marvel_original_character_source_chain_complete(MarvelCharacterSourceReceiptChain*c,const MarvelCharacterSourceCompletion*r){unsigned i;
++ if(!c||!r||!c->initialized||!c->pending||c->next>=phase_count(c->sequence)||r->phase!=c->next||!same(&r->root,&c->root)||!same(&r->source,&c->active.source)||r->admission_identity!=c->active.admission_identity||!r->completion_identity)return false;
+  for(i=0;i<c->next;++i)if(r->completion_identity==c->completions[i])return false;
+  i=c->next;c->source_visits[i]=c->active.source.source_visit;c->admissions[i]=c->active.admission_identity;c->completions[i]=r->completion_identity;c->previous_completion=r->completion_identity;c->pending=false;++c->next;return true;
+ }
+-bool marvel_original_character_init_chain_ready(const MarvelCharacterInitReceiptChain*c){return c&&c->initialized&&!c->pending&&c->next==MARVEL_CHAR_INIT_PHASE_COUNT&&c->previous_completion&&c->previous_completion==c->completions[MARVEL_CHAR_INIT_PHASE_COUNT-1];}
++bool marvel_original_character_source_chain_ready(const MarvelCharacterSourceReceiptChain*c){unsigned n=c?phase_count(c->sequence):0;return c&&n&&c->initialized&&!c->pending&&c->next==n&&c->previous_completion&&c->previous_completion==c->completions[n-1];}
++bool marvel_original_character_init_chain_admit(MarvelCharacterInitReceiptChain*c,const MarvelCharacterInitAdmission*a){return c&&c->sequence==MARVEL_CHAR_RECEIPTS_INIT&&marvel_original_character_source_chain_admit(c,a);}
++bool marvel_original_character_init_chain_complete(MarvelCharacterInitReceiptChain*c,const MarvelCharacterInitCompletion*r){return c&&c->sequence==MARVEL_CHAR_RECEIPTS_INIT&&marvel_original_character_source_chain_complete(c,r);}
++bool marvel_original_character_init_chain_ready(const MarvelCharacterInitReceiptChain*c){return c&&c->sequence==MARVEL_CHAR_RECEIPTS_INIT&&marvel_original_character_source_chain_ready(c);}
