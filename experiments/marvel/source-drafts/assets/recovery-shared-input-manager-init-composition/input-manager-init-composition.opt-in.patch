@@ -1,0 +1,68 @@
+diff -urN old/experiments/marvel/marvel_source_input_action_lookup.c new/experiments/marvel/marvel_source_input_action_lookup.c
+--- old/experiments/marvel/marvel_source_input_action_lookup.c	2026-12-28 09:08:38.049932417 -0500
++++ new/experiments/marvel/marvel_source_input_action_lookup.c	2026-12-28 09:08:38.070530698 -0500
+@@ -110,31 +110,44 @@
+  * actual virtual Init, with finally. Scalar Actions are not visited. */
+ typedef struct DirectionInitVisit {
+     const MarvelSourceInputActionInitOps *ops;
++    void *child_ctx;
++    MarvelSourceDirectionInitVisit init;
+ } DirectionInitVisit;
+ static bool init_direction(void *ctx,const MarvelSourceDirectionAction *action,bool *stop)
+ {
+     const DirectionInitVisit *v=ctx;
+     const MarvelSourceInputScalarOps *s=source_ops(v->ops->lookup);
+-    if(!s||!action||!v->ops->virtual_direction_init||
+-        !v->ops->virtual_direction_init(s->ctx,action))return false;
++    if(!s||!action||!v->init||!v->init(v->child_ctx,action))return false;
+     *stop=false;return true;
+ }
+-bool marvel_source_input_action_set_init(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionSet *set)
++bool marvel_source_input_action_set_init_with_child(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionSet *set,void *child_ctx,MarvelSourceDirectionInitVisit init)
+ {
+-    DirectionInitVisit v={ops};
++    DirectionInitVisit v={ops,child_ctx,init};
+     return ops&&visit_directions(ops->lookup,set,&v,init_direction);
+ }
++bool marvel_source_input_action_set_init(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionSet *set)
++{
++    const MarvelSourceInputScalarOps *s=ops?source_ops(ops->lookup):0;
++    return s&&marvel_source_input_action_set_init_with_child(ops,set,s->ctx,ops->virtual_direction_init);
++}
+ 
+ /* #11862 same genuine _actionSets list of actual sets, calls #11894 per
+  * actual Current, shared earlier Tick/Reset outer walker. */
+ static bool init_set(const void *ctx,const MarvelSourceInputActionSet *set)
+ {
+-    return marvel_source_input_action_set_init(ctx,set);
++    const DirectionInitVisit *v=ctx;
++    return marvel_source_input_action_set_init_with_child(v->ops,set,v->child_ctx,v->init);
+ }
+-bool marvel_source_input_action_manager_init(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionManager *manager)
++bool marvel_source_input_action_manager_init_with_child(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionManager *manager,void *child_ctx,MarvelSourceDirectionInitVisit init)
+ {
++    const DirectionInitVisit v={ops,child_ctx,init};
+     return ops&&ops->lookup&&
+-        marvel_source_input_action_manager_visit_sets(ops->lookup->actionset,manager,ops,init_set);
++        marvel_source_input_action_manager_visit_sets(ops->lookup->actionset,manager,&v,init_set);
++}
++bool marvel_source_input_action_manager_init(const MarvelSourceInputActionInitOps *ops,const MarvelSourceInputActionManager *manager)
++{
++    const MarvelSourceInputScalarOps *s=ops?source_ops(ops->lookup):0;
++    return s&&marvel_source_input_action_manager_init_with_child(ops,manager,s->ctx,ops->virtual_direction_init);
+ }
+ 
+ /* Exact common prefix for index overloads #11903 and #11908. Original
+diff -urN old/experiments/marvel/marvel_source_input_action_lookup.h new/experiments/marvel/marvel_source_input_action_lookup.h
+--- old/experiments/marvel/marvel_source_input_action_lookup.h	2026-12-28 09:08:38.049948371 -0500
++++ new/experiments/marvel/marvel_source_input_action_lookup.h	2026-12-28 09:08:38.070646559 -0500
+@@ -51,4 +51,9 @@
+ } MarvelSourceInputActionInitOps;
+ bool marvel_source_input_action_set_init(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionSet *);
+ bool marvel_source_input_action_manager_init(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionManager *);
++/* Shared original traversal with qualified child source adapter context.
++ * Actual list/collection owner context is not replaced. */
++typedef bool (*MarvelSourceDirectionInitVisit)(void *,const MarvelSourceDirectionAction *);
++bool marvel_source_input_action_set_init_with_child(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionSet *,void *,MarvelSourceDirectionInitVisit);
++bool marvel_source_input_action_manager_init_with_child(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionManager *,void *,MarvelSourceDirectionInitVisit);
+ #endif
