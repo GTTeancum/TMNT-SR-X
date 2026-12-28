@@ -1,0 +1,7 @@
+# Independent original InputAction retained metadata
+Original user-provided ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805, exact methods #11763–72. No actual device, input, selection or native/held work. 
+- #11763/#11764 direct retained DefaultInputs backing field read/write; actual prior InputAction constructor and bindings provider, including null; no collection allocation, callback or subscription replay.
+- #11765/#11767 actual DefaultInputs getter then get_Collection / get_List exact view. Null wrapper fails callvirt; actual null returned view succeeds. #11766/#11768 original setters always construct NotImplementedException and throw; no fake normal-return setter supplied.
+- #11769/#11770 exact WasJustReset field read/write through same existing shared scalar/repeat lifecycle owner, no reset/timer inference. #11771/#11772 exact PrioritizedAction reference read/write using existing edge owner, no synthetic priority, no additional null/self-reference rejection.
+- Strict C99/UBSan PASS18 compact actual source method boundary checks with abstract source refs: null wrapper/view, raw bool and nullable/self priority ref, failure preserves outputs/fields. No actual input/device/consent/event/native/root/held.
+- Reproduction: compile only C+fixture, includes from recovery-shared- input-action-base-constructors input-action-edges action-input-bindings controller-actionset-lifecycle input-direction-source input-scalar-source input-repeat-lifecycle. Base headers sufficient; no prior C link.
