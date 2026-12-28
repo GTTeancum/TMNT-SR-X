@@ -1,0 +1,127 @@
+--- a/experiments/marvel/marvel_source_action_input_bindings.c
++++ b/experiments/marvel/marvel_source_action_input_bindings.c
+@@ -88,3 +88,96 @@
+         ops->owner->lifecycle->set_was_just_reset &&
+         ops->owner->lifecycle->set_was_just_reset(scalar->ctx,action,true);
+ }
++
++/* #10332 PlayerManager.GetLocalHost, original indexed scan. Count and item
++ * independently retrieve actual Players; first true _local qualifies the
++ * ordinal but source rereads Players[index] for the actual returned object. */
++bool marvel_source_player_manager_get_local_host(const MarvelSourceActionDefaultControllerOps *ops,
++                                               const MarvelSourceInputPlayerManager *manager,
++                                               const MarvelSourceInputPlayerInfo **out)
++{
++    const MarvelSourceInputScalarOps *scalar = ops ? scalar_ops(ops->bindings) : 0;
++    if (!scalar || !manager || !out || !ops->get_players || !ops->players_count)
++        return false;
++    for (int32_t index = 0; ; ++index) {
++        const MarvelSourceInputPlayerList *players = 0;
++        const MarvelSourceInputPlayerInfo *player = 0;
++        int32_t count;
++        bool local;
++        if (!ops->get_players(scalar->ctx,manager,&players) || !players ||
++            !ops->players_count(scalar->ctx,players,&count))
++            return false;
++        if (index >= count) {
++            *out = 0;
++            return true;
++        }
++        players = 0;
++        if (!ops->get_players(scalar->ctx,manager,&players) || !players ||
++            !ops->players_item || !ops->players_item(scalar->ctx,players,index,&player) || !player ||
++            !ops->get_is_local || !ops->get_is_local(scalar->ctx,player,&local))
++            return false;
++        if (!local)
++            continue;
++        players = 0;
++        player = 0;
++        if (!ops->get_players(scalar->ctx,manager,&players) || !players ||
++            !ops->players_item(scalar->ctx,players,index,&player))
++            return false;
++        *out = player;
++        return true;
++    }
++}
++
++/* #11793 actual singleton -> GetLocalHost -> actual returned player's
++ * Controller getter; a genuine null host or controller remains null. */
++bool marvel_source_action_get_default_controller(const MarvelSourceActionDefaultControllerOps *ops,
++                                                const MarvelSourceScalarController **out)
++{
++    const MarvelSourceInputScalarOps *scalar = ops ? scalar_ops(ops->bindings) : 0;
++    const MarvelSourceInputPlayerManager *manager = 0;
++    const MarvelSourceInputPlayerInfo *host = 0;
++    const MarvelSourceScalarController *controller = 0;
++    if (!scalar || !out || !ops->get_player_manager ||
++        !ops->get_player_manager(scalar->ctx,&manager) || !manager ||
++        !marvel_source_player_manager_get_local_host(ops,manager,&host))
++        return false;
++    if (host && (!ops->get_controller || !ops->get_controller(scalar->ctx,host,&controller)))
++        return false;
++    *out = controller;
++    return true;
++}
++
++/* #11774: exact default controller result, including null, flows to existing
++ * #11775 controller overload (literal 11 only on actual null). */
++bool marvel_source_action_get_inputs_default(const MarvelSourceActionDefaultControllerOps *ops,
++                                            const MarvelSourceScalarAction *action,
++                                            const MarvelSourceDirectionInputs **out)
++{
++    const MarvelSourceScalarController *controller = 0;
++    if (!action || !out || !marvel_source_action_get_default_controller(ops,&controller))
++        return false;
++    return marvel_source_action_get_inputs_controller(ops->bindings,action,controller,out);
++}
++
++/* #11778: actual default controller; null is genuine no-op. Otherwise
++ * original controller type BEFORE input manager and virtual GetButtonType,
++ * then existing direct clear/reset body #11779. */
++bool marvel_source_action_clear_custom_inputs_default(const MarvelSourceActionDefaultControllerOps *ops,
++                                                     const MarvelSourceScalarAction *action)
++{
++    const MarvelSourceInputScalarOps *scalar = ops ? scalar_ops(ops->bindings) : 0;
++    const MarvelSourceScalarController *controller = 0;
++    const MarvelSourceInputManager *manager = 0;
++    int32_t type,button_type;
++    if (!scalar || !action || !marvel_source_action_get_default_controller(ops,&controller))
++        return false;
++    if (!controller)
++        return true;
++    if (!scalar->get_controller_type || !scalar->get_controller_type(scalar->ctx,controller,&type) ||
++        !ops->bindings->owner->get_manager_singleton ||
++        !ops->bindings->owner->get_manager_singleton(scalar->ctx,&manager) || !manager ||
++        !ops->bindings->get_button_type ||
++        !ops->bindings->get_button_type(scalar->ctx,manager,type,&button_type))
++        return false;
++    return marvel_source_action_clear_custom_inputs(ops->bindings,action,button_type);
++}
+--- a/experiments/marvel/marvel_source_action_input_bindings.h
++++ b/experiments/marvel/marvel_source_action_input_bindings.h
+@@ -29,4 +29,25 @@
+ bool marvel_source_action_get_inputs_type(const MarvelSourceActionInputBindingsOps *,const MarvelSourceScalarAction *,int32_t,const MarvelSourceDirectionInputs **);
+ bool marvel_source_action_get_inputs_controller(const MarvelSourceActionInputBindingsOps *,const MarvelSourceScalarAction *,const MarvelSourceScalarController *,const MarvelSourceDirectionInputs **);
+ bool marvel_source_action_clear_custom_inputs(const MarvelSourceActionInputBindingsOps *,const MarvelSourceScalarAction *,int32_t);
++/* These are real existing player manager/list/info identities. No separate
++ * player roster, seat index, local flag, controller or singleton is created. */
++typedef struct MarvelSourceInputPlayerManager MarvelSourceInputPlayerManager;
++typedef struct MarvelSourceInputPlayerList MarvelSourceInputPlayerList;
++typedef struct MarvelSourceInputPlayerInfo MarvelSourceInputPlayerInfo;
++typedef struct MarvelSourceActionDefaultControllerOps {
++    const MarvelSourceActionInputBindingsOps *bindings;
++    /* Qualified actual PlayerManager.Singleton result; no singleton creation
++     * or startup replay here. A missing/unqualified owner is failure. */
++    bool (*get_player_manager)(void *,const MarvelSourceInputPlayerManager **);
++    bool (*get_players)(void *,const MarvelSourceInputPlayerManager *,const MarvelSourceInputPlayerList **);
++    bool (*players_count)(void *,const MarvelSourceInputPlayerList *,int32_t *);
++    bool (*players_item)(void *,const MarvelSourceInputPlayerList *,int32_t,const MarvelSourceInputPlayerInfo **);
++    bool (*get_is_local)(void *,const MarvelSourceInputPlayerInfo *,bool *);
++    bool (*get_controller)(void *,const MarvelSourceInputPlayerInfo *,const MarvelSourceScalarController **);
++} MarvelSourceActionDefaultControllerOps;
++
++bool marvel_source_player_manager_get_local_host(const MarvelSourceActionDefaultControllerOps *,const MarvelSourceInputPlayerManager *,const MarvelSourceInputPlayerInfo **);
++bool marvel_source_action_get_default_controller(const MarvelSourceActionDefaultControllerOps *,const MarvelSourceScalarController **);
++bool marvel_source_action_get_inputs_default(const MarvelSourceActionDefaultControllerOps *,const MarvelSourceScalarAction *,const MarvelSourceDirectionInputs **);
++bool marvel_source_action_clear_custom_inputs_default(const MarvelSourceActionDefaultControllerOps *,const MarvelSourceScalarAction *);
+ #endif
