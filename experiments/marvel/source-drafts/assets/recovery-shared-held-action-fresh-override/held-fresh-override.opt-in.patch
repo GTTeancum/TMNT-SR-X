@@ -1,0 +1,88 @@
+--- a/experiments/marvel/marvel_source_input_action_edges.c
++++ b/experiments/marvel/marvel_source_input_action_edges.c
+@@ -158,6 +158,33 @@
+     *result=hit;return true;
+ }
+ 
++/* #11803 HeldInputAction.IsJustTriggered calls the direct InputAction
++ * base body, returns its exact bool. No second repeat test or virtual loop. */
++bool marvel_source_held_action_just_triggered(const MarvelSourceInputActionEdgeOps *ops,
++                                             const MarvelSourceScalarAction *action,int32_t type,bool *result)
++{
++    return marvel_source_action_base_edge(ops,action,type,MARVEL_SOURCE_ACTION_JUST_TRIGGERED,result);
++}
++
++/* #11683 RecordableHeldInputAction own IsRecorded flag; true reads its
++ * distinct actual RecordedHeldInputActionData, false calls direct #11803.
++ * No base reset/type checks on true branch, no fallback for missing data. */
++bool marvel_source_recordable_held_action_just_triggered(const MarvelSourceInputActionEdgeOps *ops,
++                                                        const MarvelSourceScalarAction *action,int32_t type,bool *result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    const MarvelSourceRecordedHeldInputData *recorded=0;
++    bool is_recorded,hit;
++    if(!s||!action||!result||!ops->get_held_is_recorded||
++        !ops->get_held_is_recorded(s->ctx,action,&is_recorded))return false;
++    if(!is_recorded)return marvel_source_held_action_just_triggered(ops,action,type,result);
++    if(!ops->get_held_recorded_data||
++        !ops->get_held_recorded_data(s->ctx,action,&recorded)||!recorded||
++        !ops->get_held_recorded_just_triggered||
++        !ops->get_held_recorded_just_triggered(s->ctx,recorded,&hit))return false;
++    *result=hit;return true;
++}
++
+ bool marvel_source_action_virtual_edge(const MarvelSourceInputActionEdgeOps *ops,const MarvelSourceScalarAction *action,
+                                         int32_t type,MarvelSourceActionEdgeMode mode,bool *result)
+ {
+@@ -168,6 +195,10 @@
+     if (body==MARVEL_SOURCE_ACTION_EDGE_BASE)return marvel_source_action_base_edge(ops,action,type,mode,result);
+     if (mode==MARVEL_SOURCE_ACTION_JUST_TRIGGERED && body==MARVEL_SOURCE_ACTION_EDGE_RECORDABLE)
+         return marvel_source_action_recordable_just_triggered(ops,action,type,result);
++    if (mode==MARVEL_SOURCE_ACTION_JUST_TRIGGERED && body==MARVEL_SOURCE_ACTION_EDGE_HELD)
++        return marvel_source_held_action_just_triggered(ops,action,type,result);
++    if (mode==MARVEL_SOURCE_ACTION_JUST_TRIGGERED && body==MARVEL_SOURCE_ACTION_EDGE_RECORDED_HELD)
++        return marvel_source_recordable_held_action_just_triggered(ops,action,type,result);
+     return false;
+ }
+ 
+--- a/experiments/marvel/marvel_source_input_action_edges.h
++++ b/experiments/marvel/marvel_source_input_action_edges.h
+@@ -4,13 +4,16 @@
+ #include "marvel_source_input_direction.h"
+ 
+ typedef struct MarvelSourceRecordedInputData MarvelSourceRecordedInputData;
++typedef struct MarvelSourceRecordedHeldInputData MarvelSourceRecordedHeldInputData;
+ typedef enum MarvelSourceActionEdgeMode {
+     MARVEL_SOURCE_ACTION_JUST_TRIGGERED,
+     MARVEL_SOURCE_ACTION_JUST_RELEASED
+ } MarvelSourceActionEdgeMode;
+ typedef enum MarvelSourceActionEdgeBody {
+     MARVEL_SOURCE_ACTION_EDGE_BASE=1,     /* #11788 or #11790 */
+-    MARVEL_SOURCE_ACTION_EDGE_RECORDABLE=2 /* #11664, just-triggered only */
++    MARVEL_SOURCE_ACTION_EDGE_RECORDABLE=2, /* #11664, just-triggered only */
++    MARVEL_SOURCE_ACTION_EDGE_HELD=3,       /* #11803, just-triggered only */
++    MARVEL_SOURCE_ACTION_EDGE_RECORDED_HELD=4 /* #11683, just-triggered only */
+ } MarvelSourceActionEdgeBody;
+ typedef enum MarvelSourceActionModifier {
+     MARVEL_SOURCE_ACTION_CTRL, MARVEL_SOURCE_ACTION_ALT, MARVEL_SOURCE_ACTION_SHIFT
+@@ -52,6 +55,11 @@
+     bool (*get_recorded_data)(void *,const MarvelSourceScalarAction *,const MarvelSourceRecordedInputData **);
+     bool (*get_recorded_just_triggered)(void *,const MarvelSourceRecordedInputData *,bool *);
+     bool (*resolve_id_just_released_body)(void *,const MarvelSourceScalarId *,MarvelSourceScalarIdBody *);
++    /* Actual RecordableHeldInputAction has distinct IsRecorded/data field
++     * and RecordedHeldInputActionData runtime type, not RecordableInputAction. */
++    bool (*get_held_is_recorded)(void *,const MarvelSourceScalarAction *,bool *);
++    bool (*get_held_recorded_data)(void *,const MarvelSourceScalarAction *,const MarvelSourceRecordedHeldInputData **);
++    bool (*get_held_recorded_just_triggered)(void *,const MarvelSourceRecordedHeldInputData *,bool *);
+ } MarvelSourceInputActionEdgeOps;
+ 
+ /* True operational status writes exact source result, even false; failure
+@@ -59,6 +67,8 @@
+  * and receiver qualification, no unsupported virtual fallback. */
+ bool marvel_source_action_base_edge(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarAction *,int32_t,MarvelSourceActionEdgeMode,bool *);
+ bool marvel_source_action_virtual_edge(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarAction *,int32_t,MarvelSourceActionEdgeMode,bool *);
++bool marvel_source_held_action_just_triggered(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarAction *,int32_t,bool *);
++bool marvel_source_recordable_held_action_just_triggered(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarAction *,int32_t,bool *);
+ bool marvel_source_action_recordable_just_triggered(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarAction *,int32_t,bool *);
+ bool marvel_source_scalar_id_base_is_just_released(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarId *,int32_t,bool *);
+ bool marvel_source_scalar_id_standard_is_just_released(const MarvelSourceInputActionEdgeOps *,const MarvelSourceScalarId *,int32_t,bool *);
