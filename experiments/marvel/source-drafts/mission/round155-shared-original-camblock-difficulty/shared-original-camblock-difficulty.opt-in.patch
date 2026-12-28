@@ -1,0 +1,60 @@
+--- a/experiments/marvel/marvel_stage01_class_camblocks.c
++++ b/experiments/marvel/marvel_stage01_class_camblocks.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_class_camblocks.h"
+ #include "marvel_stage01_camera_group_writer.h"
++#include "marvel_original_camblock_difficulty.h"
+ #include "camera_handoff.h"
+ #include <string.h>
+ #include <math.h>
+@@ -297,8 +298,7 @@
+     bool authority=false,custom=false;size_t n=0;int max=0;int32_t value=0;
+     if(!o->ops->read_original_authority(o->ops->ctx,body,&authority)||!authority||
+        !o->ops->read_original_difficulty_inputs(o->ops->ctx,&n,&max,&custom,&value)||max<0||n>INT32_MAX)return fail(o);
+-    int count=(int)n>max?max:(int)n;int difficulty=count<=1?1:count<=3?2:4;
+-    if(custom&&value>=1&&value<=3)difficulty=1<<(value-1);
++    int difficulty=marvel_original_camblock_difficulty((int32_t)n,max,custom,value);
+     CamBlock*a=&b->body;a->contentCount=0;a->currentWaveIndex=0;a->difficulty=difficulty;
+     for(int i=0;i<a->data->waveCount;++i){const LvlWave*v=a->waves+i;a->disabled[i]=false;
+       if(v->startActive&&!(v->availableDifficulty&difficulty)){a->disabled[i]=true;bool duplicate=false;
+--- a/experiments/marvel/marvel_stage01_original_starting_wave.c
++++ b/experiments/marvel/marvel_stage01_original_starting_wave.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_original_starting_wave.h"
+ #include "marvel_stage01_product_level_format.h"
++#include "marvel_original_camblock_difficulty.h"
+ #include <math.h>
+ #include <string.h>
+ #include <limits.h>
+@@ -126,9 +127,7 @@
+     const int zone[4]={b->data->zone.x+(int)b->obj.pos.x,b->data->zone.y+(int)b->obj.pos.y,b->data->zone.w,b->data->zone.h};
+     cameraSetBlock(s->camera,zone,b->data->pathMin,b->data->pathMax);
+     if(!change(o,CAMBLOCK_ACTIVATING))return false;
+-    const int count=(int)players>max?max:(int)players;
+-    b->difficulty=count<=1?1:count<=3?2:4;
+-    if(custom&&value>=1&&value<=3)b->difficulty=1<<(value-1);
++    b->difficulty=marvel_original_camblock_difficulty((int32_t)players,max,custom,value);
+     if(!o->wave->native.wander_offsets(o->wave->native.ctx,s,b->data->wanderScreenOffsetPositionTop,
+         b->data->wanderScreenOffsetPositionMiddle,b->data->wanderScreenOffsetPositionBottom))return false;
+     b->localTimer=b->data->delayStart;
+--- /dev/null
++++ b/experiments/marvel/marvel_original_camblock_difficulty.h
+@@ -0,0 +1,18 @@
++#ifndef MARVEL_ORIGINAL_CAMBLOCK_DIFFICULTY_H
++#define MARVEL_ORIGINAL_CAMBLOCK_DIFFICULTY_H
++#include <stdbool.h>
++#include <stdint.h>
++/* Pure result of Game.exe CameraBlockTrigger.GetCurrentDifficulty #760.
++ * Callers must retain the actual PlayerManager/EngineSettings/custom
++ * profile reads and their source owner checks; no substitute roster. */
++static inline int32_t marvel_original_camblock_difficulty(int32_t players,int32_t max_players,
++    bool custom_active,int32_t custom_value)
++{
++    if(custom_active){
++        switch(custom_value){case 1:return 1;case 2:return 2;case 3:return 4;default:break;}
++    }
++    /* Original clamp to [0, MaxPlayers]; callers qualify nonnegative max. */
++    int32_t count=players<0?0:players>max_players?max_players:players;
++    return count<=1?1:count<=3?2:4;
++}
++#endif
