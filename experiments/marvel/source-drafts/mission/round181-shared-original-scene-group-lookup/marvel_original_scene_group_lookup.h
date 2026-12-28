@@ -1,6 +1,7 @@
 #ifndef MARVEL_ORIGINAL_SCENE_GROUP_LOOKUP_H
 #define MARVEL_ORIGINAL_SCENE_GROUP_LOOKUP_H
 #include "marvel_original_scene_object_lookup.h"
+#include "marvel_original_collection_id.h"
 typedef struct MarvelOriginalSceneGroupLookupOps {
     MarvelOriginalSceneObjectLookupOps shared;
     bool (*get_groups)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
@@ -31,11 +32,15 @@ typedef struct MarvelOriginalGroupIdLookupOps {
     bool (*get_id)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
     bool (*write_cached_group)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef);
 } MarvelOriginalGroupIdLookupOps;
-static inline MarvelOriginalRepresentativeResult marvel_original_group_id_get_group(MarvelOriginalRepresentativeRef id,const MarvelOriginalGroupIdLookupOps *o,MarvelOriginalRepresentativeRef *out)
+static inline MarvelOriginalRepresentativeResult marvel_original_group_id_get_group_source(MarvelOriginalRepresentativeRef id,const MarvelOriginalGroupIdLookupOps *o,const MarvelOriginalCollectionIdEmptyOps *empty_ops,MarvelOriginalRepresentativeRef *out)
 {
     if(!o||!out||!o->owns_group_id||!marvel_original_representative_valid(id)||!o->owns_group_id(o->scene.shared.ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
     void *ctx=o->scene.shared.ctx;bool empty;MarvelOriginalRepresentativeRef group={0};
-    if(!o->source_is_empty||!o->source_is_empty(ctx,id,&empty)||!o->owns_group_id(ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+    if(empty_ops){
+        MarvelOriginalRepresentativeResult status=marvel_original_collection_id_is_empty(id,empty_ops,&empty);
+        if(status!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED)return status;
+        if(!o->owns_group_id(ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+    }else if(!o->source_is_empty||!o->source_is_empty(ctx,id,&empty)||!o->owns_group_id(ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
     if(empty){*out=group;return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;}
     if(!o->read_cached_group||!o->read_cached_group(ctx,id,&group)||!o->owns_group_id(ctx,id)||!marvel_original_representative_nullable(group))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
     if(!group.object){
@@ -45,5 +50,14 @@ static inline MarvelOriginalRepresentativeResult marvel_original_group_id_get_gr
     }
     if(!o->read_cached_group(ctx,id,&group)||!o->owns_group_id(ctx,id)||!marvel_original_representative_nullable(group))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
     *out=group;return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
+}
+static inline MarvelOriginalRepresentativeResult marvel_original_group_id_get_group(MarvelOriginalRepresentativeRef id,const MarvelOriginalGroupIdLookupOps *o,MarvelOriginalRepresentativeRef *out)
+{
+    return marvel_original_group_id_get_group_source(id,o,NULL,out);
+}
+static inline MarvelOriginalRepresentativeResult marvel_original_group_id_get_group_composed(MarvelOriginalRepresentativeRef id,const MarvelOriginalGroupIdLookupOps *o,const MarvelOriginalCollectionIdEmptyOps *empty_ops,MarvelOriginalRepresentativeRef *out)
+{
+    if(!o||!empty_ops||!out||!marvel_original_representative_valid(id)||empty_ops->ctx!=o->scene.shared.ctx||!o->owns_group_id||!empty_ops->owns_collection_id||!o->owns_group_id(o->scene.shared.ctx,id)||!empty_ops->owns_collection_id(empty_ops->ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+    return marvel_original_group_id_get_group_source(id,o,empty_ops,out);
 }
 #endif

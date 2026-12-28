@@ -33,4 +33,48 @@ static inline MarvelOriginalRepresentativeResult marvel_original_collection_id_i
     *out=compare==0;return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
 }
 #undef MCID_CALL
+typedef enum MarvelOriginalCollectionProperty {
+    MARVEL_ORIGINAL_COLLECTION_PROPERTY_ID,
+    MARVEL_ORIGINAL_COLLECTION_PROPERTY_IS_EMPTY
+} MarvelOriginalCollectionProperty;
+typedef struct MarvelOriginalCollectionIdSetOps {
+    void *ctx;
+    bool (*owns_collection_id)(void *,MarvelOriginalRepresentativeRef);
+    bool (*write_id_value)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalCollectionValue);
+    bool (*virtual_raise_property_changed)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalCollectionProperty);
+    bool (*get_default_value)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalCollectionValue *);
+    bool (*virtual_set_id)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalCollectionValue);
+} MarvelOriginalCollectionIdSetOps;
+static inline bool marvel_original_collection_id_set_owned(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionIdSetOps *o)
+{
+    return o&&o->owns_collection_id&&marvel_original_representative_valid(id)&&o->owns_collection_id(o->ctx,id);
+}
+#define MCIS_CALL(op,...) (o->op&&o->op(o->ctx,id,__VA_ARGS__)&&o->owns_collection_id(o->ctx,id))
+static inline MarvelOriginalRepresentativeResult marvel_original_collection_id_set_id(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionIdSetOps *o,MarvelOriginalCollectionValue value)
+{
+    if(!marvel_original_collection_id_set_owned(id,o)||!marvel_original_representative_valid(value.token))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+    if(!MCIS_CALL(write_id_value,value)||!MCIS_CALL(virtual_raise_property_changed,MARVEL_ORIGINAL_COLLECTION_PROPERTY_ID)||!MCIS_CALL(virtual_raise_property_changed,MARVEL_ORIGINAL_COLLECTION_PROPERTY_IS_EMPTY))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+    return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
+}
+static inline MarvelOriginalRepresentativeResult marvel_original_collection_id_clear(MarvelOriginalRepresentativeRef id,const MarvelOriginalCollectionIdSetOps *o)
+{
+    if(!marvel_original_collection_id_set_owned(id,o))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+    MarvelOriginalCollectionValue value={0};
+    if(!MCIS_CALL(get_default_value,&value)||!marvel_original_representative_valid(value.token)||!MCIS_CALL(virtual_set_id,value))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+    return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
+}
+#undef MCIS_CALL
+typedef struct MarvelOriginalGroupIdSetOps {
+    MarvelOriginalCollectionIdSetOps collection;
+    bool (*owns_group_id)(void *,MarvelOriginalRepresentativeRef);
+    bool (*write_cached_group)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef);
+} MarvelOriginalGroupIdSetOps;
+static inline MarvelOriginalRepresentativeResult marvel_original_group_id_set_id(MarvelOriginalRepresentativeRef id,const MarvelOriginalGroupIdSetOps *o,MarvelOriginalCollectionValue value)
+{
+    if(!o||!o->owns_group_id||!marvel_original_collection_id_set_owned(id,&o->collection)||!marvel_original_representative_valid(value.token)||!o->owns_group_id(o->collection.ctx,id))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
+    void *ctx=o->collection.ctx;
+    if(!o->write_cached_group||!o->write_cached_group(ctx,id,(MarvelOriginalRepresentativeRef){0})||!o->owns_group_id(ctx,id)||!marvel_original_collection_id_set_owned(id,&o->collection))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+    if(marvel_original_collection_id_set_id(id,&o->collection,value)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!o->owns_group_id(ctx,id)||!o->collection.virtual_raise_property_changed||!o->collection.virtual_raise_property_changed(ctx,id,MARVEL_ORIGINAL_COLLECTION_PROPERTY_ID)||!o->owns_group_id(ctx,id)||!marvel_original_collection_id_set_owned(id,&o->collection))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+    return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
+}
 #endif

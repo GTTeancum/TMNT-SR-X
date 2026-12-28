@@ -1,0 +1,2 @@
+# Original shared SetupRoomExitStep #9627
+Authentic source room-exit list getters, fresh count/item visits and actual retained authored Rectangle.Zone, source RNG callback (no generated randomness). Last item skips position gate; other ordered candidates after current X. Original zero-step target uses real PlayfieldSize.X+100 and preserves source Y. Retains exact selected source step/index and optional prior Y preservation. Shared ShouldJump room-exit provider reused; no actual actor, input, motion, native or held.
