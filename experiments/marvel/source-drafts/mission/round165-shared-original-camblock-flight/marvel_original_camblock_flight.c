@@ -56,3 +56,15 @@ bool marvel_original_camblock_on_enemy_started_flying(const MarvelOriginalCamBlo
     }
     return o->write_allowed_to_fly_timer&&o->write_allowed_to_fly_timer(ctx,self,timer);
 }
+
+bool marvel_original_camblock_tick(const MarvelOriginalCamBlockTickOps *o,void *ctx,MarvelOriginalCamBlock *self,float elapsed)
+{
+    float timer,result;
+    MarvelOriginalSourceFSM *fsm=NULL;
+    if(!o||!self||!o->base_game_object_tick||!o->base_game_object_tick(ctx,self,elapsed)||!o->flight.read_allowed_to_fly_timer||!o->flight.read_allowed_to_fly_timer(ctx,self,&timer))return false;
+    /* IL ble.un skips decrement for <=0 or unordered; no clamping. */
+    if(timer>0.0f){
+        if(!o->flight.read_allowed_to_fly_timer(ctx,self,&timer)||!o->source_subtract_single_store||!o->source_subtract_single_store(ctx,timer,elapsed,&result)||!o->write_allowed_to_fly_timer||!o->write_allowed_to_fly_timer(ctx,self,result))return false;
+    }
+    return o->get_fsm&&o->get_fsm(ctx,self,&fsm)&&fsm&&o->fsm_tick&&o->fsm_tick(ctx,fsm,elapsed);
+}

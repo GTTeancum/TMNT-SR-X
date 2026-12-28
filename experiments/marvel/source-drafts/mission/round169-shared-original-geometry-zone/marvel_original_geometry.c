@@ -1,4 +1,5 @@
 #include "marvel_original_geometry.h"
+#include "marvel_original_camblock_wave.h"
 #include <stddef.h>
 #include <limits.h>
 static int32_t unchecked_add_i4(int32_t a,int32_t b)
@@ -134,7 +135,7 @@ bool marvel_original_camblock_update_path_trigger_pos(const MarvelOriginalCamBlo
     return marvel_original_camblock_find_zone_limits(&o->limits,ctx,self);
 }
 
-bool marvel_original_camblock_reset(const MarvelOriginalCamBlockResetOps *o,void *ctx,MarvelOriginalCamBlock *self)
+static bool camblock_reset_source(const MarvelOriginalCamBlockResetOps *o,const MarvelOriginalWaveDuplicateGroupOps *duplicates,void *ctx,MarvelOriginalCamBlock *self)
 {
     const MarvelOriginalContextManager *cm=NULL;
     MarvelOriginalWaveContent *post=NULL;
@@ -147,6 +148,20 @@ bool marvel_original_camblock_reset(const MarvelOriginalCamBlockResetOps *o,void
         const MarvelOriginalGameObject2d *first=NULL;
         if(!o->path.get_active_scene||!o->path.get_active_scene(ctx,&scene)||!scene||!o->get_auto_scroll_objects||!o->get_auto_scroll_objects(ctx,scene,&seq)||!seq||!o->path.first_or_default||!o->path.first_or_default(ctx,seq,&first)||!o->write_is_auto_scroll_level||!o->write_is_auto_scroll_level(ctx,self,first!=NULL))return false;
     }
-    if(!o->write_intro_played||!o->write_intro_played(ctx,self,false)||!o->get_post_reset_list||!o->get_post_reset_list(ctx,self,&post)||!post||!o->clear_object_list||!o->clear_object_list(ctx,post)||!marvel_original_camblock_update_path_trigger_pos(&o->path,ctx,self)||!o->handle_multiple_instance_of_groups||!o->handle_multiple_instance_of_groups(ctx,self)||!o->get_fsm||!o->get_fsm(ctx,self,&fsm)||!fsm||!o->fsm_set_state||!o->fsm_set_state(ctx,fsm,0))return false;
-    return true;
+    if(!o->write_intro_played||!o->write_intro_played(ctx,self,false)||!o->get_post_reset_list||!o->get_post_reset_list(ctx,self,&post)||!post||!o->clear_object_list||!o->clear_object_list(ctx,post)||!marvel_original_camblock_update_path_trigger_pos(&o->path,ctx,self))return false;
+    if(duplicates){
+        if(!marvel_original_camblock_handle_multiple_instance_groups(duplicates,self))return false;
+    }else if(!o->handle_multiple_instance_of_groups||!o->handle_multiple_instance_of_groups(ctx,self))return false;
+    return o->get_fsm&&o->get_fsm(ctx,self,&fsm)&&fsm&&o->fsm_set_state&&o->fsm_set_state(ctx,fsm,0);
+}
+bool marvel_original_camblock_reset(const MarvelOriginalCamBlockResetOps *o,void *ctx,MarvelOriginalCamBlock *self)
+{
+    return camblock_reset_source(o,NULL,ctx,self);
+}
+bool marvel_original_camblock_reset_composed(const MarvelOriginalCamBlockResetOps *o,const MarvelOriginalWaveDuplicateGroupOps *duplicates,void *ctx,MarvelOriginalCamBlock *self)
+{
+    if(!o||!duplicates||!self||duplicates->duplicate.wave.ctx!=ctx||
+       !o->path.get_context_manager||duplicates->get_context_manager!=o->path.get_context_manager||
+       !o->get_editor_mode||duplicates->get_editor_mode!=o->get_editor_mode)return false;
+    return camblock_reset_source(o,duplicates,ctx,self);
 }

@@ -93,4 +93,7 @@ typedef struct MarvelOriginalCamBlockResetOps {
     bool (*fsm_set_state)(void *,MarvelOriginalSourceFSM *,int32_t);
 } MarvelOriginalCamBlockResetOps;
 bool marvel_original_camblock_reset(const MarvelOriginalCamBlockResetOps *,void *,MarvelOriginalCamBlock *);
+typedef struct MarvelOriginalWaveDuplicateGroupOps MarvelOriginalWaveDuplicateGroupOps;
+/* Composes #742 with concrete shared #736 under same retained source receiver/context/services. */
+bool marvel_original_camblock_reset_composed(const MarvelOriginalCamBlockResetOps *,const MarvelOriginalWaveDuplicateGroupOps *,void *,MarvelOriginalCamBlock *);
 #endif

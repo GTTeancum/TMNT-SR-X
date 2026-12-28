@@ -1,0 +1,23 @@
+# R178 — shared original Animator2d CurrentAnimationID/CurrentFrameID setters and current frame queries
+
+Exact original ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Generic source lifecycle methods, no actual playback, music, renderer, actor, authored animation, or asset-format work. R177's actual setter/current-frame callback contracts and R176 actual query owners used throughout.
+
+- #16872 CurrentAnimationFrameCount tests actual AnimationData; absent yields zero, otherwise actual #16855 CurrentAnimation then Frames.Count. #16873 CurrentFrame tests actual CurrentAnimation, then actual CurrentFrameID negative, then independent CurrentFrameID and fresh CurrentAnimation.Frames.Count. Valid path independently reads actual CurrentAnimation.Frames then fresh CurrentFrameID and actual frame index; invalid/null returns null, not first frame.
+- #16871 CurrentFrameID setter computes source #12377 signed Clamp(value,0,CurrentAnimationFrameCount-1); exact max<min collapse to minimum=0. Direct _currentFrame field store then TimeToCurrentFrame=0. Loop reads fresh actual _currentFrame bound each iteration, actual TimeToCurrentFrame, actual AnimationData.Animations[_currentAnimationID].Frames[i].Duration, and actual setter of accumulated value. No Delay/Finished update here, no frame timeline tick, no optimized aggregate substitute.
+- #16854 CurrentAnimationID: negative writes actual ID0 and reads actual ContextManager.Singleton.EditorMode, logs original negative diagnostic via source path when not editor, returns (does not unpause/reset). Nonnegative null AnimationData returns. Data present sets Paused=false, Visible=true, then actual DebugSettings.Singleton.LogOutput.Enabled; if true independently repeats Singleton/LogOutput/GameObject.Enabled, then again Singleton/LogOutput/GameObject.Animation. Only all true and current ID>=0 query original CurrentAnimationName; else original interned empty string. Fresh actual current ID compare equal returns without reset.
+- Changed ID compares actual AnimationData.Animations.Count directly (not #16858 wrapper); requested >= count stores zero, checks EditorMode, and when not editor gets actual AnimationSetPath, GetFolderSafe and fresh count for the original diagnostic. Valid stores requested. Then direct _playReversed=false, _currentFrame=0, _loopedOnce=false, _loopingSound=null field write, TimeToCurrentFrame=0, Finished=false. No audio playback, stop, or content retrieval. Independently fresh actual AnimationData.Animations[_currentAnimationID] for each original CycleOnLastFrame, FreezeOnAllowedFrames, LoopFrame getter and matching setter. Actual #16873 CurrentFrame.Duration to Delay, HasJustChangedFrame=true.
+- Repeat entire original debug gate, all true logs original old name, requested ID's actual Animation.Name (not fallback index), requested integer and actual #16856 CurrentAnimationName. Source may fault on invalid requested index with debug enabled after earlier actual mutations; retain failure, no substitute. Original generic logging providers stay external; exact source diagnostic severity not guessed. #16853/#16870 backing-field getter identities verified.
+
+Standalone C/H reuses R177 field/state callbacks, R176 CurrentAnimation/CurrentAnimationName and actual retained typed-list callback contract. No active binding; actual receiver/source occurrences required. C false means unavailable source callback or failed original access, including partial effects; never fake source result or retry permission.
+
+Strict GCC C11 -Wall -Wextra -Werror -pedantic UBSan **83/83 O0 and O2**, actual R176 C linked, R177 common header included. Host fixture checks negative ID editor/diagnostic order, null data, equal ID only unpause/visible, complete changed ID source chronology and all state writes, upper fallback and debug branch/error, exact frame ID clamp/accumulated time and independent bounds, current frame null negative/out-of-range and failure at every full changed-ID callback. Opaque reference tokens/scalar state and trace, no actual Animator, model, frame, actor, effects, music, asset or playback. Original assembly not executed. No active root, native compile, guest or held verification.
+
+Reproduce:
+
+    P=../recovery-r177-shared-animator-play-request
+    Q=../recovery-r176-shared-animator-query
+    for O in 0 2; do
+      cc -O$O -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -I "$P" -I "$Q" \
+        marvel_original_animator_setters.c test_animator_setters.c "$Q/marvel_original_animator_query.c" \
+        -o /tmp/animator-setters-test && /tmp/animator-setters-test
+    done

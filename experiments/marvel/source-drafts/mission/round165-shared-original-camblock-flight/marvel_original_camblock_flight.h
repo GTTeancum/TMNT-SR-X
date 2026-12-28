@@ -34,4 +34,15 @@ typedef struct MarvelOriginalCamBlockFlightStartOps {
     bool (*write_allowed_to_fly_timer)(void *,const MarvelOriginalCamBlock *,float);
 } MarvelOriginalCamBlockFlightStartOps;
 bool marvel_original_camblock_on_enemy_started_flying(const MarvelOriginalCamBlockFlightStartOps *,void *,const MarvelOriginalCamBlock *,const MarvelOriginalGameObject2d *);
+typedef struct MarvelOriginalSourceFSM MarvelOriginalSourceFSM;
+typedef struct MarvelOriginalCamBlockTickOps {
+    MarvelOriginalCamBlockFlightOps flight;
+    bool (*base_game_object_tick)(void *,MarvelOriginalCamBlock *,float);
+    /* Original #749 IL001c–001d sub/stfld float, genuine precision owner. */
+    bool (*source_subtract_single_store)(void *,float,float,float *);
+    bool (*write_allowed_to_fly_timer)(void *,MarvelOriginalCamBlock *,float);
+    bool (*get_fsm)(void *,MarvelOriginalCamBlock *,MarvelOriginalSourceFSM **);
+    bool (*fsm_tick)(void *,MarvelOriginalSourceFSM *,float);
+} MarvelOriginalCamBlockTickOps;
+bool marvel_original_camblock_tick(const MarvelOriginalCamBlockTickOps *,void *,MarvelOriginalCamBlock *,float);
 #endif

@@ -6,3 +6,6 @@ Original field0x040001cf metadata TypeSpec List<int>, not a set. Existing opaque
 
 ## Original shared #765 OnEnemyStartedFlying
 142B original method, shares exact prior #766 identity/list lookup prefix; if absent from actual List<int>, fresh list Add, then Max/Min original getters. Ordered Max>Min creates actual new source Random and calls actual NextDouble, then fresh Max/Min and actual source internal-F IL0074–0077 scale (random*(max-min), no +min), otherwise fresh Max timer. No synthetic RNG/precision; source Random and arithmetic provider contracts unqualified, no actual activation. Original partial Add remains even if later delay provider fails. Root strict C11 UBSan PASS26 new abstract checks, old21/17 regression pass.
+
+## Original #749 CameraBlockTrigger.Tick
+The original nonvirtual base Tick precedes the actual allowedToFlyTimer read. Ordered positive rereads the field, then the genuine source internal-F subtraction/store provider receives that exact value and elapsed; no clamp. The actual retained FSM receives the same elapsed even when the timer is nonpositive or NaN. Source-only, no actual FSM or root activation. Strict host UBSan 15 new checks with prior 17/26/21 regressions.

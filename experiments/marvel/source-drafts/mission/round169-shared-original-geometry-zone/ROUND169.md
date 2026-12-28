@@ -9,3 +9,6 @@ ParisEngine #12400 ToOriginRectangle actual source conv.i4 and Rectangle ctor; #
 
 ## Original shared CameraBlockTrigger.Reset #742
 85B source: exact nonvirtual base GameObject2d.Reset then actual ContextManager.EditorMode; noneditor actual Scene.Active generic GetGameObjectsOfType<AutoScrollController> and FirstOrDefault, nonnull sets _isAutoScrollLevel; editor preserves. Intro played false, genuine retained post-reset list.Clear, direct shared #734 UpdatePathTriggerPos, actual #736 HandleMultipleInstanceOfGroups (required external source owner), fresh actual FSM.SetState(0). Not ChangeState or raw state field. Strict root C11 UBSan PASS21 new abstract checks, prior23/64/135 regression. No source root activation, no native/guest or held.
+
+## Composed original Reset #742 with original duplicate group #736
+The composed entry calls the actual shared duplicate-group implementation directly with the identical source context and ContextManager/EditorMode providers. Both original editor reads remain fresh; the previous callback-only direct entry remains available and guards are unchanged. No pool or live scene provider is bound. Link geometry.c with the existing round157 wave.c and include both directories. Strict host UBSan 43 new checks, original geometry/path/limits/reset 23/135/64/21 regressions passed.
