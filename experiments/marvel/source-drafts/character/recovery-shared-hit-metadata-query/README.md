@@ -1,0 +1,2 @@
+# Shared original read-only hit-history metadata predicates
+ParisEngine #9527 GameObject2d.ShouldIgnoreAttack base body, #20172/#20182 original HitEvent and MultiHitEvent query and #9433 base CanHitNewVictim. Uses actual retained dictionary and fresh AttackID/Owner references; original virtual slot provider qualifies actual method. Directly links original attack metadata and Freezable readiness source owners. No actor, hit, damage, dictionary mutation, native/guest/root/held operation. Host abstract fixture only.
