@@ -36,4 +36,5 @@ bool marvel_original_camblock_get_current_wave(const MarvelOriginalCamBlockWaveO
 bool marvel_original_camblock_internal_start_wave(const MarvelOriginalCamBlockWaveOps *,MarvelOriginalCamBlock *,bool *);
 bool marvel_original_camblock_start_wave(const MarvelOriginalCamBlockWaveOps *,MarvelOriginalCamBlock *,bool *);
 bool marvel_original_camblock_complete_wave(const MarvelOriginalCamBlockWaveOps *,MarvelOriginalCamBlock *,const MarvelOriginalWaveInfo *);
+bool marvel_original_camblock_has_next_wave(const MarvelOriginalCamBlockWaveOps *,const MarvelOriginalCamBlock *,bool *);
 #endif

@@ -81,3 +81,20 @@ bool marvel_original_camblock_complete_wave(const MarvelOriginalCamBlockWaveOps 
     if(started)return true;
     return o->change_source_state&&o->change_source_state(o->ctx,b,3);
 }
+
+bool marvel_original_camblock_has_next_wave(const MarvelOriginalCamBlockWaveOps *o,const MarvelOriginalCamBlock *b,bool *out)
+{
+    const MarvelOriginalWaveInfo *intro=NULL;
+    bool played;
+    int32_t i,n;
+    if(!o||!b||!out||!o->get_intro_wave||!o->get_intro_wave(o->ctx,b,&intro))return false;
+    if(intro){
+        if(!o->read_intro_played||!o->read_intro_played(o->ctx,b,&played))return false;
+        if(!played){*out=true;return true;}
+    }
+    if(!marvel_original_camblock_get_next_wave_index(o,b,&i))return false;
+    if(i<0){*out=false;return true;}
+    if(!count_of_waves(o,b,&n))return false;
+    *out=i<n;
+    return true;
+}

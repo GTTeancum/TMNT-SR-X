@@ -1,0 +1,129 @@
+--- a/marvel_source_controller_actionset_lifecycle.c
++++ b/marvel_source_controller_actionset_lifecycle.c
+@@ -121,10 +121,42 @@
+            marvel_source_scalar_action_tick_base(life,action,delta_time);
+ }
+ 
+-/* #11899 actual Actions collection -> enumerator, actual MoveNext/Current,
+- * actual virtual InputAction.Tick, source finally Dispose if nonnull. */
+-bool marvel_source_input_action_set_tick(const MarvelSourceControllerActionSetOps *ops,
+-                                        const MarvelSourceInputActionSet *set,float delta_time)
++/* #11773: direct original setter(true), no preceding getter or repeat-map
++ * mutation. This body requires the actual InputAction.Reset receiver. */
++bool marvel_source_input_action_base_reset(const MarvelSourceInputActionSetResetOps *ops,
++                                           const MarvelSourceScalarAction *action)
++{
++    const MarvelSourceControllerActionSetOps *owner=ops ? ops->actionset : 0;
++    const MarvelSourceInputScalarOps *s=source_ops(owner);
++    return s && action && owner->lifecycle->set_was_just_reset &&
++           owner->lifecycle->set_was_just_reset(s->ctx,action,true);
++}
++
++/* Reset and Tick have identical original list/collection traversal and
++ * finally bodies. Share those source-owned iterations; only the actual
++ * reached Action virtual method differs. No caller-selected source order. */
++typedef bool (*SourceActionVisit)(const void *,const MarvelSourceScalarAction *,float);
++static bool tick_visit(const void *ctx,const MarvelSourceScalarAction *action,float delta_time)
++{
++    return action_tick(ctx,action,delta_time);
++}
++static bool reset_visit(const void *ctx,const MarvelSourceScalarAction *action,float delta_time)
++{
++    const MarvelSourceInputActionSetResetOps *ops=ctx;
++    const MarvelSourceInputScalarOps *s=source_ops(ops ? ops->actionset : 0);
++    MarvelSourceInputActionResetBody body;
++    (void)delta_time;
++    return s && action && ops->resolve_action_reset_body &&
++           ops->resolve_action_reset_body(s->ctx,action,&body) &&
++           body==MARVEL_SOURCE_INPUT_ACTION_RESET_BASE &&
++           marvel_source_input_action_base_reset(ops,action);
++}
++
++/* #11899 Tick and #11895 Reset: actual Actions collection -> enumerator,
++ * actual MoveNext/Current, actual Action virtual visit, finally Dispose. */
++static bool visit_actions(const MarvelSourceControllerActionSetOps *ops,
++                          const MarvelSourceInputActionSet *set,float delta_time,
++                          const void *method_ctx,SourceActionVisit visit)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionCollection *actions=0;
+@@ -139,15 +171,16 @@
+         if (!ops->move_next_action || !ops->move_next_action(s->ctx,enumerator,&next))break;
+         if (!next) {completed=true;break;}
+         if (!ops->current_action || !ops->current_action(s->ctx,enumerator,&action) ||
+-            !action_tick(ops,action,delta_time))break;
++            !visit(method_ctx,action,delta_time))break;
+     }
+     return ops->dispose_actions(s->ctx,enumerator) && completed;
+ }
+ 
+-/* #11864 actual retained list of sets; original list enumerator finally must
+- * dispose after all successfully acquired iterations, including failure. */
+-bool marvel_source_input_action_manager_tick(const MarvelSourceControllerActionSetOps *ops,
+-                                             const MarvelSourceInputActionManager *manager,float delta_time)
++/* #11864 Tick and #11863 Reset: actual retained list of sets, same original
++ * enumerator finally after all acquired iterations including failure. */
++static bool visit_sets(const MarvelSourceControllerActionSetOps *ops,
++                       const MarvelSourceInputActionManager *manager,float delta_time,
++                       const void *method_ctx,SourceActionVisit visit)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionSetList *sets=0;
+@@ -162,7 +195,28 @@
+         if (!ops->move_next_set || !ops->move_next_set(s->ctx,enumerator,&next))break;
+         if (!next) {completed=true;break;}
+         if (!ops->current_set || !ops->current_set(s->ctx,enumerator,&set) ||
+-            !marvel_source_input_action_set_tick(ops,set,delta_time))break;
++            !visit_actions(ops,set,delta_time,method_ctx,visit))break;
+     }
+     return ops->dispose_sets(s->ctx,enumerator) && completed;
+ }
++
++bool marvel_source_input_action_set_tick(const MarvelSourceControllerActionSetOps *ops,
++                                        const MarvelSourceInputActionSet *set,float delta_time)
++{
++    return visit_actions(ops,set,delta_time,ops,tick_visit);
++}
++bool marvel_source_input_action_manager_tick(const MarvelSourceControllerActionSetOps *ops,
++                                             const MarvelSourceInputActionManager *manager,float delta_time)
++{
++    return visit_sets(ops,manager,delta_time,ops,tick_visit);
++}
++bool marvel_source_input_action_set_reset(const MarvelSourceInputActionSetResetOps *ops,
++                                          const MarvelSourceInputActionSet *set)
++{
++    return ops && visit_actions(ops->actionset,set,0.0f,ops,reset_visit);
++}
++bool marvel_source_input_action_manager_reset(const MarvelSourceInputActionSetResetOps *ops,
++                                              const MarvelSourceInputActionManager *manager)
++{
++    return ops && visit_sets(ops->actionset,manager,0.0f,ops,reset_visit);
++}
+--- a/marvel_source_controller_actionset_lifecycle.h
++++ b/marvel_source_controller_actionset_lifecycle.h
+@@ -54,6 +54,16 @@
+     bool (*dispose_actions)(void *, MarvelSourceInputActionEnumerator *);
+ } MarvelSourceControllerActionSetOps;
+ 
++/* Original Action.Reset has its own virtual body; retain the very same
++ * controller/actionset owner and actual WasJustReset setter callback. */
++typedef enum MarvelSourceInputActionResetBody {
++    MARVEL_SOURCE_INPUT_ACTION_RESET_BASE=1 /* #11773 */
++} MarvelSourceInputActionResetBody;
++typedef struct MarvelSourceInputActionSetResetOps {
++    const MarvelSourceControllerActionSetOps *actionset;
++    bool (*resolve_action_reset_body)(void *, const MarvelSourceScalarAction *, MarvelSourceInputActionResetBody *);
++} MarvelSourceInputActionSetResetOps;
++
+ /* Direct method bodies presume actual source method and receiver qualified.
+  * Successful legitimate no-op returns true; unavailable/failed owner returns
+  * false. Prior actual writes remain committed. No platform input or derived
+@@ -66,4 +76,8 @@
+ bool marvel_source_controller_base_reset(const MarvelSourceControllerActionSetOps *,const MarvelSourceScalarController *);
+ bool marvel_source_input_action_set_tick(const MarvelSourceControllerActionSetOps *,const MarvelSourceInputActionSet *,float);
+ bool marvel_source_input_action_manager_tick(const MarvelSourceControllerActionSetOps *,const MarvelSourceInputActionManager *,float);
++/* Action.Reset is not InputActionID.Reset and does not clear repeat maps. */
++bool marvel_source_input_action_base_reset(const MarvelSourceInputActionSetResetOps *,const MarvelSourceScalarAction *);
++bool marvel_source_input_action_set_reset(const MarvelSourceInputActionSetResetOps *,const MarvelSourceInputActionSet *);
++bool marvel_source_input_action_manager_reset(const MarvelSourceInputActionSetResetOps *,const MarvelSourceInputActionManager *);
+ #endif

@@ -9,3 +9,6 @@ Reproduce:
 cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all marvel_original_camblock_wave.c verify-original-camblock-wave.c -o /tmp/verify-camblock-wave
 /tmp/verify-camblock-wave
 \`\`\`
+
+## Original shared #753 HasNextWave extension
+Source exact 46-byte IL0000–002d. Genuine nullable IntroWave and actual retained played flag; unplayed true before any next-wave queries. Otherwise call existing #752 GetNextWaveIndex, genuine negative false, else freshly read Waves/Count and compare, not a stale list count. Root strict C11 UBSan PASS 39 new abstract checks, unchanged prior 67-case fixture passes. No new root/activation or native/guest/held work.
