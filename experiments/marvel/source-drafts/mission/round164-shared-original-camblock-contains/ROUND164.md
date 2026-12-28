@@ -1,0 +1,2 @@
+# Original shared CamBlock.ContainsObjectInAnyWave
+Game.exe #733 IL0000–0069. Null candidate false w/o getter; actual Waves enumeration skips null wave, null GroupID, null resolved group; actual Members then candidate object.Id and retained dictionary ContainsKey, first true exits with actual Dispose. No IntroWave pass, synthetic GUID scan, or actor state. Actual getter/dictionary/collection sources remain external, source false vs unavailable distinct. Root strict C11 warnings-as-errors UBSan isolated PASS58. No native execution, guest, root or held work.
