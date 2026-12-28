@@ -1,0 +1,93 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_session.h
++++ b/experiments/marvel/marvel_stage01_native_boot_session.h
+@@ -40,6 +40,17 @@
+ #endif
+ } MarvelStage01NativeBootLogoSourceOps;
+ #endif
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++struct MarvelStage01NativeBootSession;
++typedef struct MarvelStage01NativeBootVideoLogicalOps {
++ void*ctx;
++ bool(*begin)(void*,struct MarvelStage01NativeBootSession*,uint64_t);
++ /* Always balanced after begin, even failed original physical proof. */
++ bool(*finish)(void*,struct MarvelStage01NativeBootSession*,uint64_t,bool);
++ bool(*dispose_before)(void*,struct MarvelStage01NativeBootSession*,uint64_t);
++ bool(*dispose_after)(void*,struct MarvelStage01NativeBootSession*,uint64_t);
++} MarvelStage01NativeBootVideoLogicalOps;
++#endif
+ typedef struct MarvelStage01NativeBootSession {
+     const MarvelStage01NativeBootAuthority *authority;
+     const MarvelSourceBootFrontendOps *context_ops; /* actual original ContextManager/source global operations */
+@@ -53,6 +64,9 @@
+ #ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
+     const MarvelStage01NativeBootLogoSourceOps *logo_source;
+     bool source_load_inflight,source_tick_inflight,source_draw_inflight;
++#endif
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++    const MarvelStage01NativeBootVideoLogicalOps*video_logical;
+ #endif
+     MarvelStage01NativeOpeningVideo video;
+     const MarvelStage01OriginalVideoSourceLease *video_source;
+@@ -76,6 +90,9 @@
+ #ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
+ bool marvel_stage01_native_boot_session_bind_logo_source(MarvelStage01NativeBootSession*,const MarvelStage01NativeBootLogoSourceOps*);
+ #endif
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++bool marvel_stage01_native_boot_session_bind_video_logical(MarvelStage01NativeBootSession*,const MarvelStage01NativeBootVideoLogicalOps*);
++#endif
+ bool marvel_stage01_native_boot_session_enter_logo(MarvelStage01NativeBootSession *,MarvelStage01NativeLogoVisual *,uint64_t actual_context,uint64_t original_source_ticket);
+ bool marvel_stage01_native_boot_session_tick(MarvelStage01NativeBootSession *,uint64_t actual_visit,float dt);
+ bool marvel_stage01_native_boot_session_draw(MarvelStage01NativeBootSession *);
+--- a/experiments/marvel/marvel_stage01_native_boot_session.c
++++ b/experiments/marvel/marvel_stage01_native_boot_session.c
+@@ -86,6 +86,16 @@
+     MarvelStage01NativeBootSession*s=u;
+     if(!current(s,MARVEL_BOOT_VIDEO,id)||key.data!=s->fields->opening_video.data||
+        key.size!=s->fields->opening_video.size||!s->video_source)return false;
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++    if(s->video_logical){
++        const MarvelStage01NativeBootVideoLogicalOps*o=s->video_logical;
++        bool ok=o->begin(o->ctx,s,id);
++        if(ok)ok=!s->video_source->verified&&s->authority->prepare_actual_video_source&&
++             s->authority->prepare_actual_video_source(s->authority->ctx,id,s->video_source);
++        bool finished=o->finish(o->ctx,s,id,ok);
++        if(!ok||!finished)return false;
++    }else
++#endif
+     if(!s->video_source->verified&&(!s->authority->prepare_actual_video_source||
+        !s->authority->prepare_actual_video_source(s->authority->ctx,id,s->video_source)))return false;
+     return s->video_source->verified&&!s->video_source->failed&&s->video_source->generation==s->generation&&
+@@ -104,7 +114,19 @@
+ #define MEDIA(name,n,fn) static bool name(void*u,uint64_t id){MarvelStage01NativeBootSession*s=u; if(!current(s,MARVEL_BOOT_VIDEO,id)||s->media_call)return false; s->media_call=n;bool ok=fn(&s->video);s->media_call=0;return ok;}
+ MEDIA(video_play,3,marvel_stage01_native_opening_video_play)
+ MEDIA(video_stop,4,marvel_stage01_native_opening_video_stop)
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++static bool video_dispose(void*u,uint64_t id){
++ MarvelStage01NativeBootSession*s=u;
++ if(!current(s,MARVEL_BOOT_VIDEO,id)||s->media_call)return false;
++ s->media_call=5;
++ const MarvelStage01NativeBootVideoLogicalOps*o=s->video_logical;
++ bool ok=(!o||o->dispose_before(o->ctx,s,id))&&marvel_stage01_native_opening_video_dispose(&s->video);
++ if(ok&&o)ok=o->dispose_after(o->ctx,s,id);
++ s->media_call=0;return ok;
++}
++#else
+ MEDIA(video_dispose,5,marvel_stage01_native_opening_video_dispose)
++#endif
+ #undef MEDIA
+ static bool video_mix(void*u,bool*m,float*music,float*factor,float*app){
+     MarvelStage01NativeBootSession*s=u;return global(s)&&s->context_ops->video_mix(s->context_ops->ctx,m,music,factor,app)&&*factor==s->video_factor;
+@@ -145,6 +167,13 @@
+  s->logo_source=o;return true;
+ }
+ #endif
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++bool marvel_stage01_native_boot_session_bind_video_logical(MarvelStage01NativeBootSession*s,const MarvelStage01NativeBootVideoLogicalOps*o){
++ if(!global(s)||s->video_logical||s->video_context||s->video.prepared||!s->authority->prepare_actual_video_source||
++    !o||!o->begin||!o->finish||!o->dispose_before||!o->dispose_after)return false;
++ s->video_logical=o;return true;
++}
++#endif
+ bool marvel_stage01_native_boot_session_enter_logo(MarvelStage01NativeBootSession*s,MarvelStage01NativeLogoVisual*v,uint64_t id,uint64_t ticket){
+     if(!global(s)||s->context||!v||!v->prepared||v->context!=id||!id||!ticket||
+        !s->authority->owns_initial_logo_entry(s->authority->ctx,id,ticket))return fail(s);

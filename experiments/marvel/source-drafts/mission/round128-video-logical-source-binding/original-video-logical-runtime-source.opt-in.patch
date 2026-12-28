@@ -1,0 +1,63 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -77,6 +77,13 @@
+     bool (*retire_actual_logo_source)(void*,struct MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,uint64_t,uint64_t);
+ #endif
+ #endif
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++    /* #19868 source constructor before registry.Context publication. */
++    bool (*construct_actual_video_logical)(void*,struct MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,const MarvelStage01NativeBootContextInfo*);
++    /* After same existing physical proof release, exact R112 source
++       Context=null and two Unloads, no duplicate legacy registry retire. */
++    bool (*retire_actual_video_logical)(void*,struct MarvelStage01NativeBootRuntime*,const MarvelBootContextRequest*,uint64_t,uint64_t,uint64_t);
++#endif
+ } MarvelStage01NativeBootRuntimeOps;
+ typedef struct MarvelStage01NativeBootRuntimeConfig {
+     const char *logo_anim_manifest,*logo_texture_manifest,*video_manifest;
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -164,6 +164,24 @@
+                 r->audio.video_proof=NULL;r->session.video_source=NULL;r->session.video.source=NULL;
+                 r->session.video_ops=NULL;r->session.video.ops=NULL;r->session.audio_endpoint=NULL;r->session.video_audio_ops=NULL;
+                 if(!r->ops->retire_actual_video_source(r->ops->ctx,&r->video_proof,old,frame))return false;
++#ifdef TMNX_MARVEL_VIDEO_LOGICAL_SOURCE
++                if(r->session.video_logical){
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++                    const MarvelStage01NativeBootContextInfo*old_row=r->registry.current;
++                    if(!old_row||old_row->id!=old||old_row->actual_source_object!=&r->session.opening||
++                       !old_row->source_content_manager||!old_row->content_assigned||
++                       !r->ops->retire_actual_video_logical||
++                       !r->ops->retire_actual_video_logical(r->ops->ctx,r,q,worker,old,frame)||
++                       r->registry.current||!r->registry.count||old_row!=&r->registry.records[r->registry.count-1]||
++                       !old_row->retired||old_row->registered||old_row->source_context_disposed!=1||
++                       old_row->actual_source_object||old_row->source_retiring_object!=&r->session.opening||
++                       old_row->source_content_manager||old_row->source_content_manager_identity||old_row->content_assigned)return false;
++                    source_retired=true;
++#else
++                    return false;
++#endif
++                }
++#endif
+             }
+         }else return false;
+         SDL_AtomicSet(&r->source_loader_progress,15);
+@@ -192,6 +210,19 @@
+     }
+ #elif defined(TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE)
+     if(q->target==MARVEL_BOOT_LOGO&&r->ops->construct_actual_logo)return false;
++#endif
++#if defined(TMNX_MARVEL_VIDEO_LOGICAL_SOURCE) && defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_RETIRE_SOURCE)
++    if(q->target==MARVEL_BOOT_VIDEO&&r->session.video_logical){
++        const MarvelStage01NativeBootContextInfo*shell=r->registry.current;
++        if(!r->ops->construct_actual_video_logical||!r->ops->retire_actual_video_source||!r->ops->retire_actual_video_logical||
++           !shell||!shell->content_shell||!shell->content_assigned||shell->registered||shell->actual_source_object||
++           !shell->source_content_manager||!shell->source_content_manager_identity||shell->ticket!=q->ticket||
++           shell->worker!=worker||shell->kind!=MARVEL_BOOT_VIDEO||shell->source_content_path.data!=q->type.data||
++           shell->source_content_path.size!=q->type.size||q->from!=MARVEL_BOOT_LOGO||!q->source_context||
++           !worker_identity(r,worker,q)||!r->ops->construct_actual_video_logical(r->ops->ctx,r,q,shell))return false;
++    }
++#elif defined(TMNX_MARVEL_VIDEO_LOGICAL_SOURCE)
++    if(q->target==MARVEL_BOOT_VIDEO&&r->session.video_logical)return false;
+ #endif
+     if(q->target==MARVEL_BOOT_MAIN&&(!r->ops->allocate_main(r->ops->ctx,&main)||!main))return false;
+     SDL_AtomicSet(&r->source_loader_progress,24);
