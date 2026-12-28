@@ -1,0 +1,20 @@
+# R174 — shared original Character.GetAttackAnimationInfo and AttackAnimationGroup.GetLoopDuration
+
+Exact original Game.exe SHA256 4042e138d6f03a9f3ab27078d630e7136e79a81f096f055aa49d9c0df30b1f58; original #5458 (1066-byte body), #861 (168-byte body). Original metadata confirms #853 LoopRepeatCount Int32, #855 LoopDuration Single, #861 Nullable<Single> result, and corrected four-field AttackAnimationInfo struct (R168). Generic Character and AttackAnimationGroup source, no specific hero/clip/room.
+
+#5458 constructs a zero-initialized local result and selects its start ID string, loop ID string, nullable loop duration, and recovery ID string in that exact order. Each field has independent original flag and typed group/ID reads. For each phase property, flags&1 selects actual Aerial only if actual primary Aerial property's ID is nonempty; otherwise normal branch. Original moving flag test is literally flags&0, so the moving branch is unreachable; do not infer nonzero movement. In chosen aerial or normal family, flags&2 probes alternate group's ID and chooses alternate only if nonempty. Finally fresh group's phase ID getter and actual ID string, not the cached probed name. Start/loop/recovery can genuinely resolve differently. Duration independently repeats *loop* ID availability checks and reads chosen fresh group then #861 with actual Animator. Original metadata lists only one Character.GetAttackAnimationInfo named method; still require actual source body proof, no guessed virtual fallback.
+
+#861 actual group LoopSetting switch: 0 or any default returns absent; 2 returns present actual authored LoopDuration (including zero or unusual value); 1 reads actual AnimLoop.Source and fresh AnimLoop.SourceData separately, fresh AnimLoop.SetSource(actual Animator, even if null), fresh AnimLoop.GetAnimID integer; restores previous nonnull Source preferentially, else previous nonnull SourceData, else neither. Only after those writes does original test Animator != null and integer ID >=0, otherwise absent. Given actual valid ID, call actual Animator.GetAnimationDuration and actual group LoopRepeatCount, convert signed repeat to Single and multiply (no clamp), return present. Callback transport failure stops, possibly after temporary real mutation; no synthetic rollback, retry or false nullable value. Provider must qualify actual source receiver and corresponding typed IDs with every reached access.
+
+Standalone optional C/H reuse corrected R168 result and R167 actual same Character lease, typed row and String.IsNullOrEmpty provider. Group property enum maps exact original virtual typed getters (Normal #992, Normal2 #994, Moving #996, Moving2 #998, Aerial #1000, Aerial2 #1002); phase ID properties map group #845/#847/#849. Actual retained group, AnimationID, strings, Animator and source/data refs required. This is no animation simulation, clip substitution, authored asset or provider invention. R167/R170 animation info virtual callback can delegate here only when actual source method resolves; no integration or active root.
+
+Strict GCC C11 -Wall -Wextra -Werror -pedantic UBSan **69/69 O0 and O2**. Abstract host fixture covers independent phase fallback and group read counts, literal zero movement bit, exact callback order of all four phases and separate duration branch, nonnull prior Source vs SourceData vs neither restoration, null Animator and negative ID after restoration, unknown setting, signed repeat and present negative zero, every reached callback failure in full original path, no partial valid result. Opaque reference tokens/trace only, no actual actor/Animator/animation or mutation in product. No native compile, guest, held or root work, original binaries never executed.
+
+Reproduce:
+
+    C=/path/to/R168-corrected-R167
+    for O in 0 2; do
+      cc -O$O -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
+        -I "$C" marvel_original_attack_animation_info.c test_attack_animation_info.c \
+        -o /tmp/attack-animation-info-test && /tmp/attack-animation-info-test
+    done

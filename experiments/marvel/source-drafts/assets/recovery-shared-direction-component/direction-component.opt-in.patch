@@ -1,0 +1,90 @@
+--- a/experiments/marvel/marvel_source_input_direction.c
++++ b/experiments/marvel/marvel_source_input_direction.c
+@@ -199,3 +199,73 @@
+         return false;
+     }
+ }
++
++/* #11823 scalar overload. Its source selector differs from the provider axis
++ * enum. Unknown selector leaves the original initialized zero, but still
++ * visits ActionType and the common digital rounding body. */
++bool marvel_source_direction_action_component(const MarvelSourceInputDirectionOps *ops,
++                                              const MarvelSourceDirectionAction *action,
++                                              int32_t type, int32_t selector,
++                                              bool just, bool smooth, float *out)
++{
++    float value = 0.0f;
++    int32_t action_type;
++    MarvelSourceDirectionAxis axis;
++    if (!ops || !action || !out)
++        return false;
++    switch (selector) {
++    case 0: axis = MARVEL_SOURCE_DIRECTION_UP; break;
++    case 1: axis = MARVEL_SOURCE_DIRECTION_DOWN; break;
++    case 2: axis = MARVEL_SOURCE_DIRECTION_LEFT; break;
++    case 3: axis = MARVEL_SOURCE_DIRECTION_RIGHT; break;
++    default: goto action_type_lookup;
++    }
++    if (!get_axis_value(ops, action, axis, type, just, smooth, &value))
++        return false;
++action_type_lookup:
++    if (!ops->get_action_type ||
++        !ops->get_action_type(ops->ctx, action, &action_type))
++        return false;
++    if (action_type == MARVEL_SOURCE_DIRECTION_DIGITAL &&
++        !digital_component(value, &value))
++        return false;
++    *out = value;
++    return true;
++}
++
++/* #11849 actual validity field then distinct action reread; source null
++ * validity returns zero before reading the selector or querying any input. */
++bool marvel_source_direction_id_base_component(const MarvelSourceInputDirectionOps *ops,
++                                                const MarvelSourceDirectionId *id,
++                                                int32_t type, int32_t selector,
++                                                bool just, bool smooth, float *out)
++{
++    const MarvelSourceDirectionAction *action = 0;
++    if (!ops || !id || !out || !ops->read_direction_action ||
++        !ops->read_direction_action(ops->ctx, id, &action))
++        return false;
++    if (!action) {
++        *out = 0.0f;
++        return true;
++    }
++    action = 0;
++    if (!ops->read_direction_action(ops->ctx, id, &action) || !action)
++        return false;
++    return marvel_source_direction_action_component(ops, action, type, selector, just, smooth, out);
++}
++
++/* #11600 derived override throws NotSupportedException, for every input
++ * type/selector. No invented extraction from its vector or base fallback. */
++bool marvel_source_direction_id_virtual_component(const MarvelSourceInputDirectionOps *ops,
++                                                   const MarvelSourceDirectionId *id,
++                                                   int32_t type, int32_t selector,
++                                                   bool just, bool smooth, float *out)
++{
++    MarvelSourceDirectionIdBody body;
++    if (!ops || !id || !out || !ops->resolve_id_body ||
++        !ops->resolve_id_body(ops->ctx, id, &body))
++        return false;
++    if (body != MARVEL_SOURCE_DIRECTION_ID_BASE)
++        return false;
++    return marvel_source_direction_id_base_component(ops, id, type, selector, just, smooth, out);
++}
+--- a/experiments/marvel/marvel_source_input_direction.h
++++ b/experiments/marvel/marvel_source_input_direction.h
+@@ -65,4 +65,11 @@
+ bool marvel_source_direction_id_base_get(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionId *, int32_t, bool, bool, MarvelSourceDirectionVector *);
+ bool marvel_source_direction_id_get(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionId *, int32_t, bool, bool, MarvelSourceDirectionVector *);
+ bool marvel_source_controller_get_direction(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionController *, const MarvelSourceDirectionId *, bool, bool, MarvelSourceDirectionVector *);
++/* Source InputDirection selector ordinal (Up=0, Down=1, Left=2,
++ * Right=3, Count=4); keep distinct from provider axis enum. Other values
++ * follow the original switch default. Standard override throws unsupported,
++ * represented as false without any scalar/action operation or result write. */
++bool marvel_source_direction_action_component(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionAction *, int32_t, int32_t, bool, bool, float *);
++bool marvel_source_direction_id_base_component(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionId *, int32_t, int32_t, bool, bool, float *);
++bool marvel_source_direction_id_virtual_component(const MarvelSourceInputDirectionOps *, const MarvelSourceDirectionId *, int32_t, int32_t, bool, bool, float *);
+ #endif

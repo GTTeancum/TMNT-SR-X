@@ -20,4 +20,31 @@ typedef struct MarvelStatusUtilityOps {
 } MarvelStatusUtilityOps;
 MarvelStatusListResult marvel_original_status_link_offset(const MarvelStatusUtilityOps *,void *,MarvelOriginalStatusOwner *,MarvelStatusUtilityMethod,MarvelStatusStartVector3 *);
 MarvelStatusListResult marvel_original_status_is_cosmic_hold(const MarvelStatusUtilityOps *,const MarvelStatusListOps *,void *,MarvelOriginalStatusOwner *,MarvelStatusUtilityMethod,bool *);
+typedef struct MarvelStatusMovementSettings MarvelStatusMovementSettings;
+typedef struct MarvelStatusMovementConfig MarvelStatusMovementConfig;
+typedef enum MarvelStatusMovementMethod {
+    MARVEL_STATUS_MOVEMENT_CHARACTER=5310, MARVEL_STATUS_MOVEMENT_ENEMY=7199,
+    MARVEL_STATUS_MOVEMENT_BOSS=7599, MARVEL_STATUS_MOVEMENT_HELA=5844,
+    MARVEL_STATUS_MOVEMENT_DRONE=7794
+} MarvelStatusMovementMethod;
+typedef struct MarvelStatusMovementOps {
+    bool (*qualify)(void *,MarvelOriginalStatusOwner *,MarvelStatusMovementMethod);
+    bool (*settings_singleton)(void *,MarvelStatusMovementSettings **);
+    bool (*slowed_movement_factor)(void *,MarvelStatusMovementSettings *,float *);
+    bool (*enemy_fsm_is_in_state)(void *,MarvelOriginalStatusOwner *,int32_t,bool *);
+    bool (*strafe_attack_move_speed)(void *,MarvelOriginalStatusOwner *,float *);
+    bool (*custom_config_singleton)(void *,MarvelStatusMovementConfig **);
+    bool (*config_is_active)(void *,MarvelStatusMovementConfig *,int32_t,bool *);
+    bool (*faster_enemies_factor)(void *,MarvelOriginalStatusOwner *,float *);
+    bool (*boss_is_enraged)(void *,MarvelOriginalStatusOwner *,bool *);
+    bool (*enraged_factor)(void *,MarvelOriginalStatusOwner *,float *);
+    bool (*character_animator)(void *,MarvelOriginalStatusOwner *,MarvelStatusEndAnimator **);
+    bool (*current_animation_id)(void *,MarvelStatusEndAnimator *,int32_t *);
+    bool (*jump_up_animation)(void *,MarvelOriginalStatusOwner *,const MarvelStatusStartAnimationID **);
+    bool (*animation_get_id)(void *,const MarvelStatusStartAnimationID *,int32_t *);
+    bool (*fly_away_factor)(void *,MarvelOriginalStatusOwner *,float *);
+    bool (*drone_is_alert)(void *,MarvelOriginalStatusOwner *,bool *);
+    bool (*alert_move_speed_factor)(void *,MarvelOriginalStatusOwner *,float *);
+} MarvelStatusMovementOps;
+MarvelStatusListResult marvel_original_status_movement_factor(const MarvelStatusUtilityOps *,const MarvelStatusListOps *,const MarvelStatusMovementOps *,void *,MarvelOriginalStatusOwner *,MarvelStatusMovementMethod,float *);
 #endif

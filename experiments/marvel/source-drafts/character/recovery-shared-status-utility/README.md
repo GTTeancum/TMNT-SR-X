@@ -1,2 +1,5 @@
 # Original shared status attachment offsets and CosmicHold queries
 Game.exe #5309 Character zero vector, #7215 Enemy authored DefaultStatusEffectLinkOffset, #9452 Player actual CurrentHeroInfo→CharacterInfo→authored offset. #5304 actual retained StatusEffectList and shared Has(4), original Breakable #4919 and MasterMoldHand #6510 exact false overrides. No substituted roster or default actor type. Actual provider qualification required. Root C11 strict UBSan PASS22 abstract cases, actual prior StatusEffectList C linked. No native/root/guest/held.
+
+## Original shared CurrentMovementSpeedFactor family
+Game.exe #5310 Character actual retained StatusEffectList.Has(Slowed=0) then authored settings; #7199 Enemy base then actual FSM StrafeAttack=20 and authored FasterEnemies setting6, #7599 Boss actual enraged factor, #5844 Hela actual current animation ID vs actual JumpUpAnim ID, #7794 Drone reads alert BEFORE Enemy base then conditionally multiplies. Exact original scalar multiplication and actual original inheritance, no actual movement/actor physics. Root strict C11 UBSan PASS51 new checks, old22 unchanged. No native/root/guest/held.
