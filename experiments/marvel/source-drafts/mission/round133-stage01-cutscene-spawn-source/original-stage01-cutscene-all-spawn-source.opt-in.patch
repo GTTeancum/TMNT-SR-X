@@ -1,0 +1,421 @@
+--- a/experiments/marvel/cooked_cutscene_actions_live.c
++++ b/experiments/marvel/cooked_cutscene_actions_live.c
+@@ -367,6 +367,23 @@
+     }
+     return o->set_position(o->ctx,q->caster,q->hop_position);
+ }
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++bool marvel_ny_cut_all_spawn_current(const MarvelNYCutProgram*p,const MarvelNYCutAction*q,uint64_t serial)
++{
++ return p&&q&&serial&&p->initialized&&!p->failed&&!p->class_reset_only&&p->begun&&!p->exhausted&&p->owner&&
++    p->actions&&(!p->cast_count||p->casts)&&p->source_iterator_start&&
++    p->source_iterator_index<p->action_count&&p->cursor==p->source_iterator_index+1&&
++    q==p->actions+p->source_iterator_index&&q==p->all_spawn_action&&serial==p->all_spawn_serial&&
++    p->reset_count==p->all_spawn_reset_count&&q->started&&!q->caster&&
++    q->authored.kind==MARVEL_COOKED_CUT_SPAWN_PLAYER&&!lookup(p,q->authored.base_cast)&&
++    all_zero(q->authored.u.place.target_cast);
++}
++bool marvel_ny_cut_all_spawn_claim(MarvelNYCutProgram*p,const MarvelNYCutAction*q,uint64_t serial)
++{
++ if(!marvel_ny_cut_all_spawn_current(p,q,serial)||p->all_spawn_claimed)return false;
++ p->all_spawn_claimed=true;return true;
++}
++#endif
+ static bool do_start(MarvelNYCutProgram *p,const MarvelNYCutOps *o,size_t index,bool active_scene)
+ {
+     MarvelNYCutAction *q=p->actions+index;
+@@ -426,6 +443,21 @@
+         if(!c) {
+             if(!all_zero(a->u.place.target_cast)) return true;
+             const float zero[3]={0};
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++            /* Actual #19368 caster null and target Guid.Empty branch.
++               Public isolated action_start has no source iterator
++               occurrence; an explicit selected root will reject it. */
++            if(p->source_iterator_start){
++                if(p->source_iterator_index!=index||p->all_spawn_action||p->all_spawn_claimed||
++                   p->all_spawn_serial==UINT64_MAX)return false;
++                p->all_spawn_action=q;p->all_spawn_reset_count=p->reset_count;++p->all_spawn_serial;
++                bool ok=marvel_ny_cut_all_spawn_current(p,q,p->all_spawn_serial)&&
++                    o->spawn_players(o->ctx,zero,true,true)&&
++                    marvel_ny_cut_all_spawn_current(p,q,p->all_spawn_serial);
++                p->all_spawn_action=NULL;p->all_spawn_reset_count=0;p->all_spawn_claimed=false;
++                return ok;
++            }
++#endif
+             return o->spawn_players(o->ctx,zero,true,true);
+         }
+         if(c->authored.kind!=MARVEL_COOKED_CAST_PLAYER) return true;
+@@ -720,8 +752,18 @@
+ static bool next(MarvelNYCutProgram *p,const MarvelNYCutOps *o,bool scene)
+ {
+     while(p->cursor<p->action_count) {
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++        if(p->source_iterator_start||p->all_spawn_action||p->all_spawn_claimed)return false;
++#endif
+         const size_t i=p->cursor++;
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++        p->source_iterator_start=true;p->source_iterator_index=i;
++        bool ok=do_start(p,o,i,scene);
++        p->source_iterator_start=false;p->source_iterator_index=0;
++        if(!ok)return false;
++#else
+         if(!do_start(p,o,i,scene)) return false;
++#endif
+         if(p->actions[i].authored.blocking) return true;
+     }
+     return marvel_ny_cut_program_stop(p,o,true);
+--- a/experiments/marvel/cooked_cutscene_actions_live.h
++++ b/experiments/marvel/cooked_cutscene_actions_live.h
+@@ -1,5 +1,8 @@
+ #ifndef MARVEL_COOKED_CUTSCENE_ACTIONS_LIVE_H
+ #define MARVEL_COOKED_CUTSCENE_ACTIONS_LIVE_H
++#if defined(TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE) && !defined(TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE)
++#error "Original all-player cutscene spawn requires the same fixed/reset scene source owner"
++#endif
+ #include "cooked_stage01_actions.h"
+ #include "stage01_boot.h"
+ 
+@@ -39,6 +42,15 @@
+     /* Exact accepted decoded asset backing. Source metadata projections and
+      * installation receipts retain this identity, not just equal bytes. */
+     MarvelCookedBytes accepted_payload;
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++    /* Actual source iterator and nested #19368 all-player call only.
++       Never infer occurrence from cursor-1 or authored action presence. */
++    bool source_iterator_start,all_spawn_claimed;
++    size_t source_iterator_index;
++    const MarvelNYCutAction*all_spawn_action;
++    unsigned all_spawn_reset_count;
++    uint64_t all_spawn_serial;
++#endif
+ } MarvelNYCutProgram;
+ typedef struct MarvelNYCutBuffers {
+     MarvelNYCutCast *casts;
+@@ -130,6 +142,12 @@
+     bool (*sound_index_playing)(void *,int32_t index,bool *);
+ } MarvelNYCutOps;
+ 
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++/* Synchronous actual all-player #19368 nested source call. Current is
++   read-only; claim succeeds once before genuine scene effect. */
++bool marvel_ny_cut_all_spawn_current(const MarvelNYCutProgram*,const MarvelNYCutAction*,uint64_t);
++bool marvel_ny_cut_all_spawn_claim(MarvelNYCutProgram*,const MarvelNYCutAction*,uint64_t);
++#endif
+ /* Decode source metadata into original typed program and stage storage. No
+  * content is launched and unsupported variants fail. Caller owns slices. */
+ bool marvel_ny_cut_program_read(MarvelCookedBytes,const MarvelNYCutBuffers *,MarvelNYCutProgram *,
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.c
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.c
+@@ -1,6 +1,9 @@
+ #include "marvel_stage01_product_cinematic_owner.h"
+ #include <math.h>
+ #include <string.h>
++#if defined(TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE) && defined(TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE)
++#include "marvel_stage01_product_scene_spawn_players.h"
++#endif
+ static bool fail(MarvelStage01ProductCinematicOwner *o){if(o)o->failed=true;return false;}
+ static bool live(const MarvelStage01ProductCinematicOwner *o)
+ {return o&&!o->failed&&o->room&&!o->room->failed&&o->room->scene&&o->count<=o->actor_capacity;}
+@@ -81,7 +84,28 @@
+ static bool unlock(void *ctx,Scene *s)
+ {MarvelStage01ProductCinematicOwner *o=ctx;return live(o)&&marvel_stage01_cinematic_bus_send_unlock(o->bus,s);}
+ static bool spawn_players(void *ctx,MarvelStage01Id s,const float p[3],bool at,bool force)
+-{MarvelStage01ProductCinematicOwner *o=ctx;return live(o)&&o->source->spawn_players&&o->source->spawn_players(o->source->ctx,s,p,at,force);}
++{
++ MarvelStage01ProductCinematicOwner *o=ctx;
++#if defined(TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE) && defined(TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE)
++ {
++    if(!live(o)||!o->scene_spawn_players||!o->bound||s!=o->room->scene_id||!p||p[0]!=0.f||p[1]!=0.f||p[2]!=0.f||!at||!force)return fail(o);
++    /* No guessed cursor, arbitrary direct Start or independent roster.
++       Exactly one actual existing driver/program owns current source marker. */
++    MarvelStage01ProductCinematicActor*a=NULL;MarvelNYCutProgram*program=NULL;
++    for(size_t i=0;i<o->count;++i){
++      MarvelStage01ProductCinematicActor*z=o->actors+i;MarvelNYCutProgram*q=z->driver.program;
++      if(!q||!q->all_spawn_action)continue;
++      if(a||q!=o->programs+i||actor(o,z->driver.controller_id)!=z||
++         !marvel_ny_cut_all_spawn_current(q,q->all_spawn_action,q->all_spawn_serial))return fail(o);
++      a=z;program=q;
++    }
++    return (a&&program&&marvel_stage01_product_scene_spawn_players_cutscene(o->scene_spawn_players,o,
++        &a->driver,program,program->all_spawn_action,program->all_spawn_serial)&&program->all_spawn_claimed)||fail(o);
++ }
++#else
++ return live(o)&&o->source->spawn_players&&o->source->spawn_players(o->source->ctx,s,p,at,force);
++#endif
++}
+ static bool resolve_anim(void *ctx,MarvelStage01Id id,MarvelStage01Id *owner,Animator **a)
+ {MarvelStage01ProductCinematicOwner *o=ctx;return live(o)&&marvel_stage01_product_cast_animator_resolve(o->cast_owner,id,owner,a);}
+ static bool anim_ready(void *ctx,MarvelStage01Id id,Animator *a)
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.h
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.h
+@@ -53,6 +53,9 @@
+     bool (*visit_handoff)(void *,MarvelStage01ProductCinematicActor *,float);
+     bool (*spawn_players)(void *,MarvelStage01Id,const float[3],bool,bool);
+ } MarvelStage01ProductCinematicSourceOps;
++#if defined(TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE) && defined(TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE)
++struct MarvelStage01ProductSceneSpawnPlayers;
++#endif
+ typedef struct MarvelStage01ProductCinematicOwner {
+     MarvelStage01RoomOwner *room;
+     const MarvelStage01CinematicWriter *writer;
+@@ -70,6 +73,9 @@
+     void *repeat_ctx;
+     bool (*owns_repeat_visit)(void*,const MarvelStage01RoomOwner*,uint64_t);
+     bool repeat_complete,bound,failed;
++#if defined(TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE) && defined(TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE)
++    struct MarvelStage01ProductSceneSpawnPlayers*scene_spawn_players;
++#endif
+ } MarvelStage01ProductCinematicOwner;
+ /* Called Mission prepare_typed_actors at actual factory join completion.
+  * No original Resolve/Reset/Tick; per-source Init visits remain with Mission. */
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
+@@ -3,6 +3,9 @@
+ #include <limits.h>
+ #ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
+ #include "marvel_stage01_original_frame_owner.h"
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++#include "marvel_stage01_product_cinematic_owner.h"
++#endif
+ #endif
+ static bool fail(MarvelStage01ProductSceneSpawnPlayers*o){if(o)o->failed=true;return false;}
+ static bool owner(const MarvelStage01ProductSceneSpawnPlayers*o)
+@@ -85,6 +88,10 @@
+  const MarvelStage01RoomOwner*r=o?o->room:NULL;
+  if(!owner(o)||!f||!o->frame_source||!o->fixed_inflight||!o->current_fixed||!o->current_frame||
+     !o->source_initialized||o->initialization_writes!=1||o->reset_entered||!o->spawn_done||
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++    o->cutscene_inflight||!o->cinematic||!o->cutscene_source||o->cinematic->failed||
++    !o->cinematic->bound||o->cinematic->room!=r||o->cinematic->scene_spawn_players!=o||
++#endif
+     o->reset_visit!=2||o->spawn_players_visits!=2||o->cleanup_visits!=2||
+     o->original->room!=r||!o->original->done||o->original->failed||o->original->original_reset_visits!=2||
+     r->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||r->original_scene_reset_visits!=2||r->repeated_reset_running||
+@@ -96,7 +103,49 @@
+     !marvel_stage01_source_registry_active_scene(o->registry,r->scene))return false;
+  return o->frame_source->owns_actual_fixed(o->frame_source->ctx,o,f,o->current_fixed,o->current_frame,o->current_delta);
+ }
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++#define CUTSCENE_VISIT UINT_MAX
++static bool cutscene_scope(const MarvelStage01ProductSceneSpawnPlayers*o)
++{
++ MarvelCommonContext c;const MarvelStage01RoomOwner*r=o?o->room:NULL;
++ const MarvelStage01OriginalFrameOwner*f=o?o->frame:NULL;
++ const MarvelStage01ProductCinematicOwner*cin=o?o->cinematic:NULL;
++ const MarvelStage01NativeRoomCinematic*d=o?o->cutscene_driver:NULL;
++ const MarvelNYCutProgram*p=o?o->cutscene_program:NULL;
++ const MarvelNYCutAction*q=o?o->cutscene_action:NULL;
++ if(!owner(o)||!o->cutscene_inflight||o->fixed_inflight||!o->cutscene_source||
++    !cin||!cin->bound||cin->failed||cin->room!=r||cin->scene_spawn_players!=o||
++    !d||!p||!q||!o->cutscene_serial||!o->cutscene_frame||
++    d->owner_ctx!=cin||d->program!=p||d->scene!=r->scene||d->scene_id!=r->scene_id||
++    d->ids!=&r->identities||!d->resolved||d->failed||d->retired||!d->sections||!d->sections->accepted||
++    d->sections->source.program!=p||p->owner!=d->controller_id||
++    d->player.program!=p||d->player.inner!=d->inner||d->player.outer!=d->outer||
++    !marvel_stage01_native_room_cinematic_matches(d,d->controller,r->scene)||
++    !marvel_ny_cut_all_spawn_current(p,q,o->cutscene_serial)||
++    !o->source_initialized||o->initialization_writes!=1||o->reset_entered||!o->spawn_done||
++    o->reset_visit!=2||o->spawn_players_visits!=2||o->cleanup_visits!=2||
++    o->original->room!=r||!o->original->done||o->original->failed||o->original->original_reset_visits!=2||
++    r->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||r->original_scene_reset_visits!=2||r->repeated_reset_running||
++    !f||!f->configured||f->failed||f->room!=r||!f->in_frame||!f->wave||f->wave->registry!=o->registry||
++    f->frames_completed==UINT64_MAX||o->cutscene_frame!=f->frames_completed+1||
++    !r->scene->nativeMembership||r->scene->nativeMembership!=&r->membership||r->membership.fault||
++    !r->membership.inOriginalFrame||r->membership.originalFrameOps!=&f->native||
++    !(f->source_phase_in_progress||f->actor_visit_in_progress||f->logical_visit_in_progress)||
++    !marvel_stage01_product_common_read_context(o->common,&c)||c.editor||c.network_connected||
++    c.active_scene!=r->scene||c.room_generation!=o->room_generation||
++    !marvel_stage01_source_registry_active_scene(o->registry,r->scene))return false;
++ const MarvelStage01ProductCinematicActor*a=NULL;
++ if(!cin->actors||!cin->programs||cin->count>cin->actor_capacity||cin->count>cin->program_count)return false;
++ for(size_t i=0;i<cin->count;++i)if(&cin->actors[i].driver==d){
++    if(a||cin->actors[i].retired||cin->programs+i!=p)return false;a=cin->actors+i;
++ }
++ if(!a||d->inner!=&a->inner||d->outer!=&a->outer)return false;
++ return o->cutscene_source->owns_actual_action(o->cutscene_source->ctx,o,cin,d,p,q,o->cutscene_serial,o->cutscene_frame);
++}
++#define SPAWN_COUNT(name) (++*(v==CUTSCENE_VISIT?&o->cutscene_##name:(v?&o->name:&o->fixed_##name)))
++#else
+ #define SPAWN_COUNT(name) (++*(v?&o->name:&o->fixed_##name))
++#endif
+ #else
+ #define SPAWN_COUNT(name) (++o->name)
+ #endif
+@@ -104,13 +153,16 @@
+ {
+ #ifdef TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE
+  if(!v)return fixed_scope(o);
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++ if(v==CUTSCENE_VISIT)return cutscene_scope(o);
++#endif
+ #endif
+  return v&&phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v);
+ }
+ /* Same original #13182 pass used by Reset and the ordinary source frame.
+    Preserve original short-circuits and actual cleanup after enumeration.
+    v==0 is the separately authenticated actual fixed occurrence. */
+-static bool spawn_pass(MarvelStage01ProductSceneSpawnPlayers*o,unsigned v,bool at)
++static bool spawn_pass(MarvelStage01ProductSceneSpawnPlayers*o,unsigned v,bool at,bool force)
+ {
+  const Vec3 zero={0};bool any=false;const size_t n=o->players->count;uint64_t ids[MARVEL_SOURCE_MAX_PLAYERS]={0};
+  /* Positively observe original actual PlayerManager list in its retained
+@@ -126,18 +178,20 @@
+    MarvelSourcePlayer*p=o->players->rows+i;SPAWN_COUNT(player_visits);
+    /* Original SpawnPlayer #13181 returns false before spawner, source
+       template or native actor lookup if original _initialized is false. */
+-   if(!o->source_initialized){if(!v)return fail(o);++o->early_uninitialized_refusals;continue;}
++   if(!o->source_initialized){if(!v||force)return fail(o);++o->early_uninitialized_refusals;continue;}
+    bool joining=false;
+    if(!o->source->read_joining_network_game(o->source->ctx,o->room,&joining))return fail(o);
+    if(joining){SPAWN_COUNT(joining_refusals);continue;}
+    bool enabled=false;
+    if(!spawner(o->room->scene,&enabled))return fail(o);
+-   if(!enabled){SPAWN_COUNT(disabled_spawner_refusals);continue;}
++   /* #13181 reads actual SpawnerEnabled even with force. Only the
++      genuine original cutscene force argument bypasses a false result. */
++   if(!enabled&&!force){SPAWN_COUNT(disabled_spawner_refusals);continue;}
+    /* Actual normal local root; network received-game-sync path has its
+       separate source owner, never converted to a local true outcome. */
+    if(!p->local)return fail(o);
+    bool spawned=false;SPAWN_COUNT(positive_calls);
+-   if(!o->source->visit_spawn_after_local_gates(o->source->ctx,o->room,p,at,zero,false,&spawned)||
++   if(!o->source->visit_spawn_after_local_gates(o->source->ctx,o->room,p,at,zero,force,&spawned)||
+       !spawn_scope(o,v)||!dictionary(o))return fail(o);
+    if(spawned){any=true;SPAWN_COUNT(spawned);}
+  }
+@@ -170,7 +224,7 @@
+       if(!present)return fail(o);
+    }
+  }
+- return v||spawn_scope(o,v)||fail(o);
++ return (v&& !force)||spawn_scope(o,v)||fail(o);
+ }
+ #undef SPAWN_COUNT
+ bool marvel_stage01_product_scene_spawn_players_visit(MarvelStage01ProductSceneSpawnPlayers*o)
+@@ -180,7 +234,7 @@
+     o->source_initialized!=(v==2)||o->original->original_reset_visits!=v-1||
+     o->spawn_players_visits!=v-1||o->cleanup_visits!=v-1||o->players->count>MARVEL_SOURCE_MAX_PLAYERS||
+     !dictionary(o))return fail(o);
+- if(!spawn_pass(o,v,true))return fail(o);
++ if(!spawn_pass(o,v,true,false))return fail(o);
+  ++o->cleanup_visits;++o->spawn_players_visits;o->spawn_done=true;o->reset_entered=false;
+  return phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||fail(o);
+ }
+@@ -200,6 +254,9 @@
+  const MarvelStage01OriginalFrameOwner*f,uint64_t fixed,float dt)
+ {
+  if(!owner(o)||!f||f!=o->frame||!o->frame_source||o->fixed_inflight||
++    #ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++    o->cutscene_inflight||
++#endif
+     !fixed||fixed<=o->last_fixed||!isfinite(dt)||dt<0||f->active_source_delta!=dt||
+     f->frames_completed==UINT64_MAX||f->frames_completed+1<=o->last_frame||
+     o->fixed_visits==SIZE_MAX||o->fixed_visits!=o->fixed_cleanup_visits||o->players->count>MARVEL_SOURCE_MAX_PLAYERS)return fail(o);
+@@ -207,7 +264,7 @@
+  /* Source IL0305–030b reads actual retained attempt latch ONCE, before
+     enumeration. Every #13205 occurrence calls #13182, even when true. */
+  bool ok=fixed_scope(o)&&dictionary(o);
+- if(ok){const bool at=!o->attempted_to_spawn_once;ok=spawn_pass(o,0,at);}
++ if(ok){const bool at=!o->attempted_to_spawn_once;ok=spawn_pass(o,0,at,false);}
+  if(ok){
+     ++o->fixed_visits;++o->fixed_cleanup_visits;
+     o->last_fixed=o->current_fixed;o->last_frame=o->current_frame;
+@@ -215,6 +272,39 @@
+  o->fixed_inflight=false;o->current_fixed=0;o->current_frame=0;o->current_delta=0;
+  return ok||fail(o);
+ }
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++bool marvel_stage01_product_scene_spawn_players_bind_cutscene(MarvelStage01ProductSceneSpawnPlayers*o,
++ MarvelStage01ProductCinematicOwner*cin,const MarvelStage01ProductSceneSpawnCutsceneSource*s)
++{
++ if(!owner(o)||!o->frame||!o->frame_source||o->cinematic||o->cutscene_source||o->reset_visit||
++    o->source_initialized||o->fixed_inflight||o->cutscene_inflight||
++    !cin||!cin->bound||cin->failed||cin->room!=o->room||cin->scene_spawn_players||cin->source_initialized||
++    !cin->count||cin->count!=cin->program_count||cin->count>cin->actor_capacity||!cin->actors||!cin->programs||
++    !s||!s->ctx||!s->owns_actual_action||
++    (o->room->phase!=MARVEL_STAGE01_ROOM_STAGED&&o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED))return false;
++ o->cinematic=cin;o->cutscene_source=s;cin->scene_spawn_players=o;return true;
++}
++bool marvel_stage01_product_scene_spawn_players_cutscene(MarvelStage01ProductSceneSpawnPlayers*o,
++ MarvelStage01ProductCinematicOwner*cin,const MarvelStage01NativeRoomCinematic*d,
++ MarvelNYCutProgram*p,const MarvelNYCutAction*q,uint64_t serial)
++{
++ if(!owner(o)||!cin||cin!=o->cinematic||!o->cutscene_source||cin->scene_spawn_players!=o||
++    !d||!p||!q||!serial||o->cutscene_inflight||o->fixed_inflight||
++    !o->frame||o->frame->frames_completed==UINT64_MAX||o->cutscene_visits==SIZE_MAX||
++    o->cutscene_visits!=o->cutscene_cleanup_visits||o->players->count>MARVEL_SOURCE_MAX_PLAYERS)return fail(o);
++ o->cutscene_driver=d;o->cutscene_program=p;o->cutscene_action=q;o->cutscene_serial=serial;
++ o->cutscene_frame=o->frame->frames_completed+1;o->cutscene_inflight=true;
++ /* Actual #19368 all-player source call claims this exact iterator
++    occurrence once, THEN invokes same #13182 with true,Zero,true. */
++ bool ok=cutscene_scope(o)&&dictionary(o)&&marvel_ny_cut_all_spawn_claim(p,q,serial);
++ if(ok)ok=spawn_pass(o,CUTSCENE_VISIT,true,true);
++ if(ok){++o->cutscene_visits;++o->cutscene_cleanup_visits;}
++ o->cutscene_inflight=false;o->cutscene_driver=NULL;o->cutscene_program=NULL;o->cutscene_action=NULL;
++ o->cutscene_serial=0;o->cutscene_frame=0;
++ return ok||fail(o);
++}
++#undef CUTSCENE_VISIT
++#endif
+ #endif
+ bool marvel_stage01_product_scene_spawn_players_verify(const MarvelStage01ProductSceneSpawnPlayers*o,MarvelStage01RoomSourcePhase p)
+ {
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
+@@ -39,6 +39,22 @@
+      const struct MarvelStage01OriginalFrameOwner*,uint64_t,uint64_t,float);
+ } MarvelStage01ProductSceneSpawnFrameSource;
+ #endif
++#if defined(TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE) && defined(TMNX_MARVEL_SCENE_FIXED_SPAWN_SOURCE)
++struct MarvelStage01ProductCinematicOwner;
++struct MarvelStage01NativeRoomCinematic;
++struct MarvelNYCutProgram;
++struct MarvelNYCutAction;
++typedef struct MarvelStage01ProductSceneSpawnCutsceneSource {
++ void*ctx;
++ /* Exact actual current source Stage fixed/actor or source message phase
++    triggering this retained original CutscenePlayer action. Prove actual
++    #19352 original noneditor/nonpreview Start and owned CutscenePlayer.
++    Pure proof; not a second spawn call or inferred scene from a typed cast. */
++ bool(*owns_actual_action)(void*,const struct MarvelStage01ProductSceneSpawnPlayers*,
++    const struct MarvelStage01ProductCinematicOwner*,const struct MarvelStage01NativeRoomCinematic*,
++    const struct MarvelNYCutProgram*,const struct MarvelNYCutAction*,uint64_t,uint64_t);
++} MarvelStage01ProductSceneSpawnCutsceneSource;
++#endif
+ typedef struct MarvelStage01ProductSceneSpawnPlayers {
+     MarvelStage01RoomOwner *room;
+     MarvelStage01ProductCommonOwner *common;
+@@ -58,6 +74,17 @@
+            fixed_disabled_spawner_refusals,fixed_positive_calls,fixed_spawned;
+     float current_delta;
+     bool fixed_inflight;
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++    struct MarvelStage01ProductCinematicOwner*cinematic;
++    const MarvelStage01ProductSceneSpawnCutsceneSource*cutscene_source;
++    const struct MarvelStage01NativeRoomCinematic*cutscene_driver;
++    struct MarvelNYCutProgram*cutscene_program;
++    const struct MarvelNYCutAction*cutscene_action;
++    uint64_t cutscene_serial,cutscene_frame;
++    size_t cutscene_visits,cutscene_cleanup_visits,cutscene_player_visits,cutscene_joining_refusals,
++           cutscene_disabled_spawner_refusals,cutscene_positive_calls,cutscene_spawned;
++    bool cutscene_inflight;
++#endif
+ #endif
+ } MarvelStage01ProductSceneSpawnPlayers;
+ bool marvel_stage01_product_scene_spawn_players_prepare(MarvelStage01ProductSceneSpawnPlayers*,MarvelStage01RoomOwner*,
+@@ -80,5 +107,14 @@
+    actual scaled Scene delta, not a manufactured ordinary frame. */
+ bool marvel_stage01_product_scene_spawn_players_fixed(MarvelStage01ProductSceneSpawnPlayers*,
+     const struct MarvelStage01OriginalFrameOwner*,uint64_t,float);
++#ifdef TMNX_MARVEL_SCENE_CUTSCENE_SPAWN_SOURCE
++/* Bind same room source owner to the existing actual cinematic class
++   owner after real program registration, before source Init/Reset. */
++bool marvel_stage01_product_scene_spawn_players_bind_cutscene(MarvelStage01ProductSceneSpawnPlayers*,
++    struct MarvelStage01ProductCinematicOwner*,const MarvelStage01ProductSceneSpawnCutsceneSource*);
++bool marvel_stage01_product_scene_spawn_players_cutscene(MarvelStage01ProductSceneSpawnPlayers*,
++    struct MarvelStage01ProductCinematicOwner*,const struct MarvelStage01NativeRoomCinematic*,
++    struct MarvelNYCutProgram*,const struct MarvelNYCutAction*,uint64_t);
+ #endif
+ #endif
++#endif
