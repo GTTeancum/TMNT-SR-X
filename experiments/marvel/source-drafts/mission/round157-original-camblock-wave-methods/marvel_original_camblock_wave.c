@@ -201,3 +201,10 @@ bool marvel_original_camblock_handle_multiple_instance_groups(const MarvelOrigin
     if(!o->new_needs_list||!o->new_needs_list(ctx,&needs)||!needs||!o->closure_write_i||!o->closure_write_i(ctx,c,0)||!o->closure_read_i||!scan_duplicate_needs(o,ctx,c,self,needs))return false;
     return publish_needs(o,ctx,needs);
 }
+
+bool marvel_original_camblock_should_ignore_wave_threshold(const MarvelOriginalCamBlockWaveOps *o,const MarvelOriginalCamBlock *self,bool *out)
+{
+    bool has_next;
+    if(!out||!marvel_original_camblock_has_next_wave(o,self,&has_next))return false;
+    *out=!has_next;return true;
+}

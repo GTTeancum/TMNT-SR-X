@@ -12,3 +12,6 @@ ParisEngine #12400 ToOriginRectangle actual source conv.i4 and Rectangle ctor; #
 
 ## Composed original Reset #742 with original duplicate group #736
 The composed entry calls the actual shared duplicate-group implementation directly with the identical source context and ContextManager/EditorMode providers. Both original editor reads remain fresh; the previous callback-only direct entry remains available and guards are unchanged. No pool or live scene provider is bound. Link geometry.c with the existing round157 wave.c and include both directories. Strict host UBSan 43 new checks, original geometry/path/limits/reset 23/135/64/21 regressions passed.
+
+## Shared source Init/AddStates and Done/PathPosRatio
+Actual #728 append every WavesFor1Player occurrence, even duplicate/null, with finally Dispose and fresh clear before #730 actual delegate registration method targets #770/771/772/774 and shared #734 path initialization. Original FSM and handlers remain actual external providers, no fabricated registration. #713 reads source FSM.IsInState(3) then NeverUnlockCamera, #714 ordered nonpositive read invokes shared #734 then always rereads actual field; #726 inverse of genuine shared #753. Build with original round161 end header, round157 wave C. Host 37 Init/AddStates and 35 query checks plus all prior regressions, no gameplay.

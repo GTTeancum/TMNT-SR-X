@@ -165,3 +165,54 @@ bool marvel_original_camblock_reset_composed(const MarvelOriginalCamBlockResetOp
        !o->get_editor_mode||duplicates->get_editor_mode!=o->get_editor_mode)return false;
     return camblock_reset_source(o,duplicates,ctx,self);
 }
+
+bool marvel_original_camblock_add_states(const MarvelOriginalCamBlockAddStatesOps *o,void *ctx,MarvelOriginalCamBlock *self)
+{
+    static const MarvelOriginalCamBlockStateMethod methods[]={MARVEL_ORIGINAL_STATE_IDLE_METHOD,MARVEL_ORIGINAL_STATE_ACTIVATING_METHOD,MARVEL_ORIGINAL_STATE_ACTIVE_METHOD,MARVEL_ORIGINAL_STATE_DONE_METHOD};
+    if(!o||!self)return false;
+    for(unsigned i=0;i<sizeof methods/sizeof methods[0];++i){
+        MarvelOriginalSourceFSM *fsm=NULL;
+        const MarvelOriginalCamBlockStateDelegate *state=NULL;
+        if(!o->get_fsm||!o->get_fsm(ctx,self,&fsm)||!o->new_source_state_delegate||!o->new_source_state_delegate(ctx,self,methods[i],&state)||!state||!fsm||!o->add_source_state||!o->add_source_state(ctx,fsm,state))return false;
+    }
+    return true;
+}
+static bool append_one_player_waves(const MarvelOriginalCamBlockInitOps *o,void *ctx,MarvelOriginalCamBlock *self)
+{
+    const MarvelOriginalWaveList *list=NULL;
+    MarvelOriginalWaveEnumerator *e=NULL;
+    bool ok=true,more;
+    if(!o->get_waves_for_one_player||!o->get_waves_for_one_player(ctx,self,&list)||!list||!o->wave_iter.open_waves||!o->wave_iter.dispose_waves||!o->wave_iter.open_waves(ctx,list,&e)||!e)return false;
+    for(;;){
+        const MarvelOriginalWaveInfo *wave=NULL;
+        const MarvelOriginalWaveList *target=NULL;
+        if(!o->wave_iter.move_wave||!o->wave_iter.move_wave(ctx,e,&more)){ok=false;break;}
+        if(!more)break;
+        if(!o->wave_iter.current_wave||!o->wave_iter.current_wave(ctx,e,&wave)||!o->wave_iter.get_waves||!o->wave_iter.get_waves(ctx,self,&target)||!target||!o->waves_add||!o->waves_add(ctx,target,wave)){ok=false;break;}
+    }
+    if(!o->wave_iter.dispose_waves(ctx,e))ok=false;
+    if(!ok)return false;
+    list=NULL;
+    return o->get_waves_for_one_player(ctx,self,&list)&&list&&o->waves_clear&&o->waves_clear(ctx,list);
+}
+bool marvel_original_camblock_init(const MarvelOriginalCamBlockInitOps *o,void *ctx,MarvelOriginalCamBlock *self)
+{
+    return o&&self&&o->base_game_object_init&&o->base_game_object_init(ctx,self)&&append_one_player_waves(o,ctx,self)&&marvel_original_camblock_add_states(&o->states,ctx,self)&&marvel_original_camblock_update_path_trigger_pos(&o->path,ctx,self);
+}
+
+bool marvel_original_camblock_get_done(const MarvelOriginalCamBlockDoneOps *o,void *ctx,MarvelOriginalCamBlock *self,bool *out)
+{
+    MarvelOriginalSourceFSM *fsm=NULL;bool done,never_unlock;
+    if(!o||!self||!out||!o->get_fsm||!o->get_fsm(ctx,self,&fsm)||!fsm||!o->fsm_is_in_state||!o->fsm_is_in_state(ctx,fsm,3,&done))return false;
+    if(!done){*out=false;return true;}
+    if(!o->get_never_unlock_camera||!o->get_never_unlock_camera(ctx,self,&never_unlock))return false;
+    *out=!never_unlock;return true;
+}
+bool marvel_original_camblock_get_path_pos_ratio(const MarvelOriginalCamBlockPathRatioOps *o,void *ctx,const MarvelOriginalCamBlock *self,float *out)
+{
+    float ratio;
+    if(!o||!self||!out||!o->read_path_ratio||!o->read_path_ratio(ctx,self,&ratio))return false;
+    if(ratio<=0.0f&&!marvel_original_camblock_update_path_trigger_pos(&o->path,ctx,self))return false;
+    if(!o->read_path_ratio(ctx,self,&ratio))return false;
+    *out=ratio;return true;
+}

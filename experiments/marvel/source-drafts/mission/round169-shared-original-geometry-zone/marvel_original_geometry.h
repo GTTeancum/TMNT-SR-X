@@ -1,6 +1,7 @@
 #ifndef MARVEL_ORIGINAL_GEOMETRY_H
 #define MARVEL_ORIGINAL_GEOMETRY_H
 #include <stdbool.h>
+#include "marvel_original_camblock_end.h"
 #include <stdint.h>
 typedef struct MarvelOriginalRectangle {int32_t x,y,width,height;} MarvelOriginalRectangle;
 typedef struct MarvelOriginalVector2 {float x,y;} MarvelOriginalVector2;
@@ -96,4 +97,38 @@ bool marvel_original_camblock_reset(const MarvelOriginalCamBlockResetOps *,void 
 typedef struct MarvelOriginalWaveDuplicateGroupOps MarvelOriginalWaveDuplicateGroupOps;
 /* Composes #742 with concrete shared #736 under same retained source receiver/context/services. */
 bool marvel_original_camblock_reset_composed(const MarvelOriginalCamBlockResetOps *,const MarvelOriginalWaveDuplicateGroupOps *,void *,MarvelOriginalCamBlock *);
+typedef struct MarvelOriginalCamBlockStateDelegate MarvelOriginalCamBlockStateDelegate;
+typedef enum MarvelOriginalCamBlockStateMethod {
+    MARVEL_ORIGINAL_STATE_IDLE_METHOD=770,
+    MARVEL_ORIGINAL_STATE_ACTIVATING_METHOD=771,
+    MARVEL_ORIGINAL_STATE_ACTIVE_METHOD=772,
+    MARVEL_ORIGINAL_STATE_DONE_METHOD=774
+} MarvelOriginalCamBlockStateMethod;
+typedef struct MarvelOriginalCamBlockAddStatesOps {
+    bool (*get_fsm)(void *,MarvelOriginalCamBlock *,MarvelOriginalSourceFSM **);
+    bool (*new_source_state_delegate)(void *,MarvelOriginalCamBlock *,MarvelOriginalCamBlockStateMethod,const MarvelOriginalCamBlockStateDelegate **);
+    bool (*add_source_state)(void *,MarvelOriginalSourceFSM *,const MarvelOriginalCamBlockStateDelegate *);
+} MarvelOriginalCamBlockAddStatesOps;
+bool marvel_original_camblock_add_states(const MarvelOriginalCamBlockAddStatesOps *,void *,MarvelOriginalCamBlock *);
+typedef struct MarvelOriginalCamBlockInitOps {
+    MarvelOriginalCamBlockPathOps path;
+    MarvelOriginalCamBlockEndOps wave_iter;
+    MarvelOriginalCamBlockAddStatesOps states;
+    bool (*base_game_object_init)(void *,MarvelOriginalCamBlock *);
+    bool (*get_waves_for_one_player)(void *,const MarvelOriginalCamBlock *,const MarvelOriginalWaveList **);
+    bool (*waves_add)(void *,const MarvelOriginalWaveList *,const MarvelOriginalWaveInfo *);
+    bool (*waves_clear)(void *,const MarvelOriginalWaveList *);
+} MarvelOriginalCamBlockInitOps;
+bool marvel_original_camblock_init(const MarvelOriginalCamBlockInitOps *,void *,MarvelOriginalCamBlock *);
+typedef struct MarvelOriginalCamBlockDoneOps {
+    bool (*get_fsm)(void *,MarvelOriginalCamBlock *,MarvelOriginalSourceFSM **);
+    bool (*fsm_is_in_state)(void *,MarvelOriginalSourceFSM *,int32_t,bool *);
+    bool (*get_never_unlock_camera)(void *,const MarvelOriginalCamBlock *,bool *);
+} MarvelOriginalCamBlockDoneOps;
+bool marvel_original_camblock_get_done(const MarvelOriginalCamBlockDoneOps *,void *,MarvelOriginalCamBlock *,bool *);
+typedef struct MarvelOriginalCamBlockPathRatioOps {
+    MarvelOriginalCamBlockPathOps path;
+    bool (*read_path_ratio)(void *,const MarvelOriginalCamBlock *,float *);
+} MarvelOriginalCamBlockPathRatioOps;
+bool marvel_original_camblock_get_path_pos_ratio(const MarvelOriginalCamBlockPathRatioOps *,void *,const MarvelOriginalCamBlock *,float *);
 #endif

@@ -87,4 +87,5 @@ struct MarvelOriginalWaveDuplicateGroupOps {
     bool (*add_instanced_group_pool)(void *,const MarvelOriginalGameObjectPoolManager *,const MarvelOriginalGroupId *,int32_t,bool,int32_t);
 };
 bool marvel_original_camblock_handle_multiple_instance_groups(const MarvelOriginalWaveDuplicateGroupOps *,MarvelOriginalCamBlock *);
+bool marvel_original_camblock_should_ignore_wave_threshold(const MarvelOriginalCamBlockWaveOps *,const MarvelOriginalCamBlock *,bool *);
 #endif
