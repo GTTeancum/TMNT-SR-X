@@ -1,0 +1,70 @@
+--- a/marvel_original_scene_init_before_reset.h
++++ b/marvel_original_scene_init_before_reset.h
+@@ -4,6 +4,14 @@
+ #include "marvel_original_scene_reset_prefix.h"
+ #include "marvel_original_scene_init_prefix.h"
+ #include "marvel_original_scene_screen_visibility.h"
++#include "marvel_original_list_of_unique.h"
++typedef struct MarvelOriginalCollisionInitUniqueBinding {
++    void *ctx;
++    /* Actual #13533 IL0035 newobj TypeSpec1202 on this retained
++     * manager/enumerator/map/key source occurrence. */
++    bool (*new_receiver)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef,int32_t,uint32_t,MarvelOriginalListOfUniqueRef*,MarvelOriginalRepresentativeRef*,const MarvelOriginalListOfUniqueCtorOps**);
++    bool (*owns_receiver)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef,int32_t,uint32_t,const MarvelOriginalListOfUniqueRef*,MarvelOriginalRepresentativeRef);
++} MarvelOriginalCollisionInitUniqueBinding;
+ typedef struct MarvelOriginalCollisionInitOps {
+     void *ctx;
+     bool (*owns_manager)(void *,MarvelOriginalRepresentativeRef);
+@@ -20,9 +28,26 @@
+     bool (*dispose)(void *,MarvelOriginalRepresentativeRef);
+     bool (*new_rigid_body_list)(void *,MarvelOriginalRepresentativeRef *);
+     bool (*dictionary_add)(void *,MarvelOriginalRepresentativeRef,int32_t,MarvelOriginalRepresentativeRef);
++    /* Explicit shared typed ctor binding; absent retains prior source
++     * callback, present invalid never falls back. */
++    const MarvelOriginalCollisionInitUniqueBinding*unique_binding;
+ } MarvelOriginalCollisionInitOps;
+ #define MCI_VALID(r) marvel_original_representative_valid(r)
+ #define MCI_CALL(op,...) (c->op&&c->op(c->ctx,__VA_ARGS__)&&c->owns_manager(c->ctx,manager))
++static inline bool mci_new_unique_list(MarvelOriginalRepresentativeRef manager,const MarvelOriginalCollisionInitOps*c,MarvelOriginalRepresentativeRef en,MarvelOriginalRepresentativeRef map,int32_t flag,MarvelOriginalRepresentativeRef*out)
++{
++    const MarvelOriginalCollisionInitUniqueBinding*b=c->unique_binding;
++    if(!b)return MCI_CALL(new_rigid_body_list,out);
++    MarvelOriginalListOfUniqueRef list={0};MarvelOriginalRepresentativeRef occurrence={0};const MarvelOriginalListOfUniqueCtorOps*p=NULL;
++    if(b->ctx!=c->ctx||!b->new_receiver||!b->owns_receiver||
++       !b->new_receiver(b->ctx,manager,en,map,flag,1202u,&list,&occurrence,&p)||!c->owns_manager(c->ctx,manager)||
++       !p||p->ctx!=c->ctx||!molu_ref(&list)||!MCI_VALID(occurrence)||
++       !b->owns_receiver(b->ctx,manager,en,map,flag,1202u,&list,occurrence)||!c->owns_manager(c->ctx,manager)||
++       marvel_original_list_of_unique_construct(&list,occurrence,p)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||
++       !c->owns_manager(c->ctx,manager)||!b->owns_receiver(b->ctx,manager,en,map,flag,1202u,&list,occurrence)||!c->owns_manager(c->ctx,manager))
++        return false;
++    *out=list.collection;return true;
++}
+ /* Original #13533, rebuild actual flag keys and fresh ListOfUnique
+  * values; no actual physics bodies, collisions or native activity. */
+ static inline MarvelOriginalRepresentativeResult marvel_original_collision_manager_init(
+@@ -39,7 +64,7 @@
+         if(!MCI_CALL(move_next,en,&more))break;
+         if(!more){done=true;break;}
+         if(!MCI_CALL(get_current_flag,en,&flag)||!MCI_CALL(get_collision_type_cache_field,manager,&map)||!MCI_VALID(map)||
+-           !MCI_CALL(new_rigid_body_list,&list)||!MCI_VALID(list)||!MCI_CALL(dictionary_add,map,flag,list))break;
++           !mci_new_unique_list(manager,c,en,map,flag,&list)||!MCI_VALID(list)||!MCI_CALL(dictionary_add,map,flag,list))break;
+     }
+     bool disposed=MCI_CALL(dispose,en);return done&&disposed?MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+ }
+--- a/verify-original-scene-init-before-reset.c
++++ b/verify-original-scene-init-before-reset.c
+@@ -24,7 +24,7 @@
+ static bool new_list(void*v,Ref*out){F*f=v;assert(f->new_lists<3);*out=ref(f,6+(int)f->new_lists);if(!visit(f,'N'))return false;f->new_lists++;return true;}
+ static bool add(void*v,Ref m,int32_t x,Ref l){F*f=v;assert(eq(m,ref(f,1))&&x==flag(f->adds)&&eq(l,ref(f,6+(int)f->adds)));if(!visit(f,'A'))return false;f->adds++;return true;}
+ static bool dispose(void*v,Ref r){F*f=v;assert(eq(r,ref(f,5)));f->closed++;return visit(f,'D');}
+-static MarvelOriginalCollisionInitOps cops(F*f){return(MarvelOriginalCollisionInitOps){f,owns_collision,map,clear,type,values,cast,en,next,current,dispose,new_list,add};}
++static MarvelOriginalCollisionInitOps cops(F*f){return(MarvelOriginalCollisionInitOps){f,owns_collision,map,clear,type,values,cast,en,next,current,dispose,new_list,add,NULL};}
+ static unsigned check_collision(F seed,const char*trace){
+  F f=seed;MarvelOriginalCollisionInitOps o=cops(&f);assert(marvel_original_collision_manager_init(ref(&f,0),&o)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&!strcmp(f.trace,trace)&&f.adds==f.values&&f.new_lists==f.values&&f.maps==f.values+1&&f.closed==1);
+  unsigned n=1;
+@@ -75,4 +75,5 @@
+  f.deny_view=true;assert(marvel_original_scene_init_before_reset(&r,&o,&v)==MARVEL_ORIGINAL_SCENE_INIT_BEFORE_RESET_UNAVAILABLE&&!f.used);n++;
+  assert(marvel_original_scene_init_before_reset(&r,&o,NULL)==MARVEL_ORIGINAL_SCENE_INIT_BEFORE_RESET_UNAVAILABLE&&!f.used);n++;
+  printf("PASS %u original Init dependency/receipt cases (no full logical segment or source Reset return)\n",n);
++ return 0;
+ }

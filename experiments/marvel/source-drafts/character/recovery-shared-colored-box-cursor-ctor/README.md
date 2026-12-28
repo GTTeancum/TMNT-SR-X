@@ -1,0 +1,5 @@
+# Original shared ColoredBoxControl and CursorControl logical construction
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. #15215 source White, actual Rectangle(0,0,20,10), source Transparent and direct MenuObject base; #14660 raw true DoRender field then original ColoredBox base. #15203/07/09 raw Color/Box fields, #14651/53 Float32 and #14655 Vector2 raw. No actual render, blinking, UI/selection, assets or native/held; genuine complete #9330 required. Strict C11 O2 UBSan PASS10 abstract source cases, no full parent return.
+    P=marvel-drafts/character/recovery-shared-colored-box-cursor-ctor
+    M=marvel-drafts/mission; X=marvel-drafts/max; C=marvel-drafts/character
+    gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all $(for d in "$M"/round* "$X"/recovery-* "$C"/recovery-*; do printf '%s ' "-I$d"; done) "$P/"*.c "$C/recovery-shared-menu-base-constructors/marvel_original_menu_base_constructors.c" -o /tmp/root-colored-box && /tmp/root-colored-box
