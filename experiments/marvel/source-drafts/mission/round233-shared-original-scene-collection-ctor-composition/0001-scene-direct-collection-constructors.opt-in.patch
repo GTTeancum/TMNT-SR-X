@@ -1,0 +1,96 @@
+--- a/marvel_original_scene_constructor_prefix.h
++++ b/marvel_original_scene_constructor_prefix.h
+@@ -4,6 +4,7 @@
+ #include "marvel_original_scene_get_player.h"
+ #include "marvel_original_scene_screen_visibility.h"
+ #include "marvel_original_camera_reset_lifecycle.h"
++#include "marvel_original_registry_collision_construction.h"
+ typedef struct MarvelOriginalSceneHudTypeOps {
+     void *ctx;
+     bool (*owns_scene)(void *,MarvelOriginalRepresentativeRef);
+@@ -61,6 +62,15 @@
+ typedef struct MarvelOriginalSceneConstructorRef {
+     MarvelOriginalRepresentativeRef scene,actual_constructor_occurrence;
+ } MarvelOriginalSceneConstructorRef;
++typedef struct MarvelOriginalSceneCollectionCtorBinding {
++    void *ctx;
++    /* Actual source newobjs #17878 and #13562, same parent
++     * constructor occurrence, no constructor executed in allocator. */
++    bool (*new_registry_receiver)(void *,const MarvelOriginalSceneConstructorRef*,MarvelOriginalRegistryConstructorRef*,const MarvelOriginalRegistryConstructorOps**);
++    bool (*owns_registry_receiver)(void *,const MarvelOriginalSceneConstructorRef*,const MarvelOriginalRegistryConstructorRef*);
++    bool (*new_collision_receiver)(void *,const MarvelOriginalSceneConstructorRef*,MarvelOriginalCollisionConstructorRef*,const MarvelOriginalCollisionConstructorOps**);
++    bool (*owns_collision_receiver)(void *,const MarvelOriginalSceneConstructorRef*,const MarvelOriginalCollisionConstructorRef*);
++} MarvelOriginalSceneCollectionCtorBinding;
+ typedef struct MarvelOriginalSceneConstructorOps {
+     void *ctx;
+     bool (*owns_constructor)(void *,const MarvelOriginalSceneConstructorRef *);
+@@ -90,6 +100,9 @@
+     bool (*get_serializing)(void *,MarvelOriginalRepresentativeRef,bool *);
+     bool (*open_scenes_add)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef);
+     bool (*write_active_scene_volatile)(void *,MarvelOriginalRepresentativeRef);
++    /* Explicit typed direct constructor binding; absent preserves
++     * existing genuine callbacks, present failure never falls back. */
++    const MarvelOriginalSceneCollectionCtorBinding*collection_ctor_binding;
+ } MarvelOriginalSceneConstructorOps;
+ typedef enum MarvelOriginalSceneCtorPrefixResult {
+     MARVEL_ORIGINAL_SCENE_CTOR_PREFIX_UNAVAILABLE,
+@@ -99,10 +112,41 @@
+ static inline bool msctor_owned(const MarvelOriginalSceneConstructorRef*r,const MarvelOriginalSceneConstructorOps*o)
+ {return r&&o&&o->owns_constructor&&MSCT_VALID(r->scene)&&MSCT_VALID(r->actual_constructor_occurrence)&&o->owns_constructor(o->ctx,r);}
+ #define MSCTOR_CALL(op,...) (o->op&&o->op(o->ctx,__VA_ARGS__)&&msctor_owned(r,o))
++/* Original #13022 IL0087 #17878 and IL0130 #13562. Direct
++ * existing shared source owners, exact parent/child occurrences. */
++static inline bool msctor_new_collection_owner(const MarvelOriginalSceneConstructorRef*r,const MarvelOriginalSceneConstructorOps*o,MarvelOriginalSceneCtorObjectField k,MarvelOriginalRepresentativeRef*out)
++{
++    const MarvelOriginalSceneCollectionCtorBinding*b=o->collection_ctor_binding;
++    if(!b)return MSCTOR_CALL(new_source_object,k,out);
++    if(b->ctx!=o->ctx)return false;
++    if(k==MSCTOR_REGISTRY_1F34){
++       MarvelOriginalRegistryConstructorRef child={0};const MarvelOriginalRegistryConstructorOps*p=NULL;
++       if(!b->new_registry_receiver||!b->owns_registry_receiver||
++          !b->new_registry_receiver(b->ctx,r,&child,&p)||!msctor_owned(r,o)||!p||p->ctx!=o->ctx||
++          !MSCT_VALID(child.registry)||!MSCT_VALID(child.actual_constructor_occurrence)||child.registry.object==r->scene.object||child.actual_constructor_occurrence.object==r->actual_constructor_occurrence.object||
++          !b->owns_registry_receiver(b->ctx,r,&child)||!msctor_owned(r,o)||
++          marvel_original_registry_construct(&child,p)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||
++          !msctor_owned(r,o)||!b->owns_registry_receiver(b->ctx,r,&child)||!msctor_owned(r,o))return false;
++       *out=child.registry;return true;
++    }
++    if(k==MSCTOR_COLLISION_MANAGER_1F2B){
++       MarvelOriginalCollisionConstructorRef child={0};const MarvelOriginalCollisionConstructorOps*p=NULL;
++       if(!b->new_collision_receiver||!b->owns_collision_receiver||
++          !b->new_collision_receiver(b->ctx,r,&child,&p)||!msctor_owned(r,o)||!p||p->ctx!=o->ctx||
++          !MSCT_VALID(child.manager)||!MSCT_VALID(child.actual_constructor_occurrence)||child.manager.object==r->scene.object||child.actual_constructor_occurrence.object==r->actual_constructor_occurrence.object||
++          !b->owns_collision_receiver(b->ctx,r,&child)||!msctor_owned(r,o)||
++          marvel_original_collision_manager_construct(&child,p)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||
++          !msctor_owned(r,o)||!b->owns_collision_receiver(b->ctx,r,&child)||!msctor_owned(r,o))return false;
++       *out=child.manager;return true;
++    }
++    return false;
++}
+ static inline bool msctor_object(const MarvelOriginalSceneConstructorRef*r,const MarvelOriginalSceneConstructorOps*o,MarvelOriginalSceneCtorObjectField k)
+ {
+     MarvelOriginalRepresentativeRef value={0};
+-    return MSCTOR_CALL(new_source_object,k,&value)&&MSCT_VALID(value)&&MSCTOR_CALL(write_source_object,r->scene,k,value);
++    bool created=(k==MSCTOR_REGISTRY_1F34||k==MSCTOR_COLLISION_MANAGER_1F2B)?
++        msctor_new_collection_owner(r,o,k,&value):MSCTOR_CALL(new_source_object,k,&value);
++    return created&&MSCT_VALID(value)&&MSCTOR_CALL(write_source_object,r->scene,k,value);
+ }
+ /* Original #13022 IL0000–0192 logical instance constructor prefix.
+  * Stops before original static transparent-pixel resource branch.
+--- a/verify-original-scene-constructor-prefix.c
++++ b/verify-original-scene-constructor-prefix.c
+@@ -49,7 +49,7 @@
+ static bool owns_ready(void*v,const MarvelOriginalSceneReadyRef*r){F*f=v;return f->own&&r->scene==&f->id[0]&&r->lifetime==1&&r->ready_backing==&f->ready;}
+ static bool get_ready(void*v,const MarvelOriginalSceneReadyRef*r,bool*out){F*f=v;assert(owns_ready(v,r));*out=f->ready;return visit(f,'r');}
+ static bool set_ready(void*v,const MarvelOriginalSceneReadyRef*r,bool x){F*f=v;assert(owns_ready(v,r)&&!x);if(!visit(f,'F'))return false;f->ready_writes++;f->ready=x;return true;}
+-static MarvelOriginalSceneConstructorOps ops(F*f){return (MarvelOriginalSceneConstructorOps){f,owns_ctor,string_field,bool_field,new_obj,store_obj,base,vector,offset,color,bg,camera_type,started,settings,defaulthud,pfnull,speed,tint,open_field,enter,exit_lock,loading,context,serializing,add,active};}
++static MarvelOriginalSceneConstructorOps ops(F*f){return (MarvelOriginalSceneConstructorOps){f,owns_ctor,string_field,bool_field,new_obj,store_obj,base,vector,offset,color,bg,camera_type,started,settings,defaulthud,pfnull,speed,tint,open_field,enter,exit_lock,loading,context,serializing,add,active,NULL};}
+ static MarvelOriginalSceneHudTypeOps hops(F*f){return (MarvelOriginalSceneHudTypeOps){f,owns_scene,hud,hud_uninit,hud_write,nonempty,type,activator,cast,context,editor,serializing,hud_init};}
+ static MarvelOriginalSceneCtorPrefixResult run(F*f){
+  MarvelOriginalSceneConstructorOps o=ops(f);MarvelOriginalSceneHudTypeOps h=hops(f);MarvelOriginalSceneConstructorRef r={ref(f,0),ref(f,1)};
+@@ -75,4 +75,5 @@
+  f=(F){.own=true,.empty_hud=true};f.hud=ref(&f,23);h=hops(&f);
+  assert(marvel_original_scene_set_hud_type(ref(&f,0),&h,ref(&f,16))==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&f.hud_uninits==1&&!f.hud.object&&!f.hud_inits&&!strcmp(f.trace,"hhUH!"));n++;
+  printf("PASS %u original Scene constructor/HUD source cases (no actual constructor return)\n",n);
++ return 0;
+ }

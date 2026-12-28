@@ -1,0 +1,161 @@
+--- a/experiments/marvel/marvel_source_input_action_lookup.c
++++ b/experiments/marvel/marvel_source_input_action_lookup.c
+@@ -10,7 +10,7 @@
+  * intentionally compares even null actual Current with null caller action. */
+ static bool scalar_search(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionSet *set,
+                           bool by_reference,const MarvelSourceInputSetName *query,const MarvelSourceScalarAction *wanted,
+-                          bool *found,const MarvelSourceScalarAction **result)
++                          void *begin_ctx,MarvelSourceScalarBegin begin,bool *found,const MarvelSourceScalarAction **result)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionCollection *collection=0;
+@@ -18,8 +18,8 @@
+     const MarvelSourceScalarAction *match=0;
+     bool matched=false,completed=false;
+     if (!s || !set || !ops->actionset->get_actions || !ops->actionset->get_actions(s->ctx,set,&collection) || !collection ||
+-        !ops->actionset->begin_actions || !ops->actionset->dispose_actions ||
+-        !ops->actionset->begin_actions(s->ctx,collection,&enumerator) || !enumerator)
++        !begin || !ops->actionset->dispose_actions ||
++        !begin(begin_ctx,collection,&enumerator) || !enumerator)
+         return false;
+     for (;;) {
+         bool next,equal;
+@@ -44,13 +44,19 @@
+     return true;
+ }
+ 
+-bool marvel_source_input_set_get_action_by_name(const MarvelSourceInputActionLookupOps *ops,
++bool marvel_source_input_set_get_action_by_name_with_wrapper(const MarvelSourceInputActionLookupOps *ops,
+                                                 const MarvelSourceInputActionSet *set,
+-                                                const MarvelSourceInputSetName *query,
++                                                const MarvelSourceInputSetName *query,void *begin_ctx,MarvelSourceScalarBegin begin,
+                                                 const MarvelSourceScalarAction **result)
+ {
+     bool found;
+-    return result && scalar_search(ops,set,false,query,0,&found,result);
++    return result && scalar_search(ops,set,false,query,0,begin_ctx,begin,&found,result);
++}
++
++bool marvel_source_input_set_get_action_by_name(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionSet *set,const MarvelSourceInputSetName *query,const MarvelSourceScalarAction **result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_set_get_action_by_name_with_wrapper(ops,set,query,s->ctx,ops->actionset->begin_actions,result);
+ }
+ 
+ /* Exact retained direction collection/interface enumeration shared by
+@@ -236,7 +242,7 @@
+  * each original method supplies its exact distinct search body. */
+ static bool manager_search(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionManager *manager,
+                            SearchKind kind,const MarvelSourceInputSetName *query,const MarvelSourceScalarAction *wanted,
+-                           SearchResult *result)
++                           void *begin_ctx,MarvelSourceScalarBegin begin,SearchResult *result)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionSetList *list=0;
+@@ -254,7 +260,7 @@
+         if (!ops->actionset->current_set || !ops->actionset->current_set(s->ctx,enumerator,&set) || !set)break;
+         switch (kind) {
+         case SEARCH_SCALAR:
+-            if (!marvel_source_input_set_get_action_by_name(ops,set,query,&found.action))goto done;
++            if (!marvel_source_input_set_get_action_by_name_with_wrapper(ops,set,query,begin_ctx,begin,&found.action))goto done;
+             matched=found.action!=0;
+             break;
+         case SEARCH_DIRECTION:
+@@ -263,7 +269,7 @@
+             break;
+         case SEARCH_SET_REFERENCE: {
+             const MarvelSourceScalarAction *actual=0;
+-            if (!scalar_search(ops,set,true,0,wanted,&matched,&actual))goto done;
++            if (!scalar_search(ops,set,true,0,wanted,begin_ctx,begin,&matched,&actual))goto done;
+             if (matched)found.set=set;
+             break;
+         }
+@@ -282,25 +288,35 @@
+     *result=found;return true;
+ }
+ 
+-bool marvel_source_input_manager_get_action_by_name(const MarvelSourceInputActionLookupOps *ops,
++bool marvel_source_input_manager_get_action_by_name_with_wrapper(const MarvelSourceInputActionLookupOps *ops,
+                                                     const MarvelSourceInputActionManager *manager,
+-                                                    const MarvelSourceInputSetName *query,
++                                                    const MarvelSourceInputSetName *query,void *begin_ctx,MarvelSourceScalarBegin begin,
+                                                     const MarvelSourceScalarAction **result)
+ {
+     SearchResult found;
+-    if (!result || !manager_search(ops,manager,SEARCH_SCALAR,query,0,&found))return false;
++    if (!result || !manager_search(ops,manager,SEARCH_SCALAR,query,0,begin_ctx,begin,&found))return false;
+     *result=found.action;return true;
+ }
++bool marvel_source_input_manager_get_action_by_name(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionManager *manager,const MarvelSourceInputSetName *query,const MarvelSourceScalarAction **result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_manager_get_action_by_name_with_wrapper(ops,manager,query,s->ctx,ops->actionset->begin_actions,result);
++}
+ /* #11865 actual ID getter then direct string overload. */
+-bool marvel_source_input_manager_get_action_by_id(const MarvelSourceInputActionLookupOps *ops,
++bool marvel_source_input_manager_get_action_by_id_with_wrapper(const MarvelSourceInputActionLookupOps *ops,
+                                                   const MarvelSourceInputActionManager *manager,
+-                                                  const MarvelSourceScalarId *id,
++                                                  const MarvelSourceScalarId *id,void *begin_ctx,MarvelSourceScalarBegin begin,
+                                                   const MarvelSourceScalarAction **result)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputSetName *name=0;
+     if (!s || !manager || !id || !result || !ops->read_id_name || !ops->read_id_name(s->ctx,id,&name))return false;
+-    return marvel_source_input_manager_get_action_by_name(ops,manager,name,result);
++    return marvel_source_input_manager_get_action_by_name_with_wrapper(ops,manager,name,begin_ctx,begin,result);
++}
++bool marvel_source_input_manager_get_action_by_id(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionManager *manager,const MarvelSourceScalarId *id,const MarvelSourceScalarAction **result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_manager_get_action_by_id_with_wrapper(ops,manager,id,s->ctx,ops->actionset->begin_actions,result);
+ }
+ bool marvel_source_input_manager_get_direction_by_name(const MarvelSourceInputActionLookupOps *ops,
+                                                        const MarvelSourceInputActionManager *manager,
+@@ -308,24 +324,29 @@
+                                                        const MarvelSourceDirectionAction **result)
+ {
+     SearchResult found;
+-    if (!result || !manager_search(ops,manager,SEARCH_DIRECTION,query,0,&found))return false;
++    if (!result || !manager_search(ops,manager,SEARCH_DIRECTION,query,0,0,0,&found))return false;
+     *result=found.direction;return true;
+ }
+-bool marvel_source_input_manager_get_set_by_action(const MarvelSourceInputActionLookupOps *ops,
++bool marvel_source_input_manager_get_set_by_action_with_wrapper(const MarvelSourceInputActionLookupOps *ops,
+                                                    const MarvelSourceInputActionManager *manager,
+-                                                   const MarvelSourceScalarAction *action,
++                                                   const MarvelSourceScalarAction *action,void *begin_ctx,MarvelSourceScalarBegin begin,
+                                                    const MarvelSourceInputActionSet **result)
+ {
+     SearchResult found;
+-    if (!result || !manager_search(ops,manager,SEARCH_SET_REFERENCE,0,action,&found))return false;
++    if (!result || !manager_search(ops,manager,SEARCH_SET_REFERENCE,0,action,begin_ctx,begin,&found))return false;
+     *result=found.set;return true;
+ }
++bool marvel_source_input_manager_get_set_by_action(const MarvelSourceInputActionLookupOps *ops,const MarvelSourceInputActionManager *manager,const MarvelSourceScalarAction *action,const MarvelSourceInputActionSet **result)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_input_manager_get_set_by_action_with_wrapper(ops,manager,action,s->ctx,ops->actionset->begin_actions,result);
++}
+ bool marvel_source_input_manager_get_set_by_name(const MarvelSourceInputActionLookupOps *ops,
+                                                  const MarvelSourceInputActionManager *manager,
+                                                  const MarvelSourceInputSetName *query,
+                                                  const MarvelSourceInputActionSet **result)
+ {
+     SearchResult found;
+-    if (!result || !manager_search(ops,manager,SEARCH_SET_NAME,query,0,&found))return false;
++    if (!result || !manager_search(ops,manager,SEARCH_SET_NAME,query,0,0,0,&found))return false;
+     *result=found.set;return true;
+ }
+--- a/experiments/marvel/marvel_source_input_action_lookup.h
++++ b/experiments/marvel/marvel_source_input_action_lookup.h
+@@ -69,4 +69,9 @@
+ bool marvel_source_input_set_get_direction_by_name_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionSet *,const MarvelSourceInputSetName *,void *,MarvelSourceDirectionBegin,const MarvelSourceDirectionAction **);
+ bool marvel_source_input_action_set_init_with_wrapper(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionSet *,void *,MarvelSourceDirectionBegin,void *,MarvelSourceDirectionInitVisit);
+ bool marvel_source_input_action_manager_init_with_wrapper(const MarvelSourceInputActionInitOps *,const MarvelSourceInputActionManager *,void *,MarvelSourceDirectionBegin,void *,MarvelSourceDirectionInitVisit);
++typedef bool (*MarvelSourceScalarBegin)(void *,const MarvelSourceInputActionCollection *,MarvelSourceInputActionEnumerator **);
++bool marvel_source_input_set_get_action_by_name_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionSet *,const MarvelSourceInputSetName *,void *,MarvelSourceScalarBegin,const MarvelSourceScalarAction **);
++bool marvel_source_input_manager_get_action_by_name_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionManager *,const MarvelSourceInputSetName *,void *,MarvelSourceScalarBegin,const MarvelSourceScalarAction **);
++bool marvel_source_input_manager_get_action_by_id_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionManager *,const MarvelSourceScalarId *,void *,MarvelSourceScalarBegin,const MarvelSourceScalarAction **);
++bool marvel_source_input_manager_get_set_by_action_with_wrapper(const MarvelSourceInputActionLookupOps *,const MarvelSourceInputActionManager *,const MarvelSourceScalarAction *,void *,MarvelSourceScalarBegin,const MarvelSourceInputActionSet **);
+ #endif
