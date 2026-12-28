@@ -1,0 +1,13 @@
+#include "marvel_original_character_constructor_final.h"
+#define INC MARVEL_CHARACTER_CTOR_INCOMPLETE
+static bool flag(const MarvelCharacterMinHPOps*o,MarvelDamageStateActor*actor,unsigned m){const MarvelOriginalCharacterCtorSetterOps*s=o->common;MarvelDamageStateTaker*t=0;return s&&s->damage_state&&s->damage_state->damage_taker_field&&s->damage_state->damage_taker_field(s->ctx,actor,MARVEL_DAMAGE_FIELD_CHARACTER,&t)&&t&&marvel_original_damage_taker_set_ctor_flag(o,t,m,false);}
+MarvelCharacterConstructorFinalResult marvel_original_character_constructor_final(const MarvelCharacterConstructorFinalOps*o,void*c,const MarvelOriginalAnimatedObjectCall*a){
+ MarvelOriginalGameObjectCall base={0},box_call={0};MarvelOriginalActorCollisionRect box={0,0,1,1};MarvelDamageStateActor*actor=0;MarvelOriginalStatusOwner*owner=0;MarvelStatusListCtorCall list={0};unsigned method=0;
+ if(!o||!a||!a->object||!a->source_visit||!o->owns_phase||!o->owns_phase(c,a,0x3b9,0x400)||!o->completed_prebase||!o->completed_prebase(c,a))return MARVEL_CHARACTER_CTOR_NOT_STARTED;
+ if(!o->base||!o->collision||o->collision->actor!=o->base||!o->health||!o->health->common||!o->status||!o->base_ctor_visit||!o->base_ctor_visit(c,a,&base)||base.object!=a->object||!base.source_visit||base.source_visit==a->source_visit||!marvel_original_actor2d_ctor(o->base,&base)||!o->completed_base_ctor||!o->completed_base_ctor(c,a,&base))return INC;
+ if(!o->collision_box_visit||!o->collision_box_visit(c,a,&method,&box_call)||method!=9034||box_call.object!=a->object||!box_call.source_visit||box_call.source_visit==a->source_visit||box_call.source_visit==base.source_visit||marvel_original_actor2d_set_collision_box(o->collision,c,&box_call,box)!=MARVEL_COMPONENT_COMPLETE)return INC;
+ if(!o->same_damage_actor||!o->same_damage_actor(c,a,&actor)||!actor||!marvel_original_character_set_min_hp(o->health,actor,0)||!marvel_original_character_set_max_hp(o->health->common,actor,1)||!flag(o->health,actor,20140)||!flag(o->health,actor,20142))return INC;
+ if(!o->same_status_owner||!o->same_status_owner(c,a,&owner)||!owner||!o->reserve_status_list||!o->reserve_status_list(c,a,&list)||!list.list||!list.source_visit||list.source_visit==a->source_visit||list.source_visit==base.source_visit||list.source_visit==box_call.source_visit||!o->owns_new_status_list||!o->owns_new_status_list(c,a,&list)||marvel_original_status_list_ctor(o->status,c,&list,owner)!=MARVEL_STATUS_LIST_COMPLETE||!o->store_status_list||!o->store_status_list(c,a,list.list))return INC;
+ return o->owns_source_return&&o->owns_source_return(c,a,0x400)?MARVEL_CHARACTER_CTOR_SOURCE_RETURN:INC;
+}
+#undef INC
