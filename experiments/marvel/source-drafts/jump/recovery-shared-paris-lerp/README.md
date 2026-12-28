@@ -1,0 +1,5 @@
+# Original shared ParisMath Lerp and Range.Lerp
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Actual #12340 source Double intermediates then Single conversion at return (multiply before add). #12341/42 same scalar for each component and genuine XNA vector constructor tokens. #17486 exact existing Range scalar wrapper passing original Min/Max/ratio. No clamping, actual actor/menu/render/physics, assets or native/held. Strict C11 O2 UBSan PASS20 pure values/abstract constructor cases, contraction disabled. Existing R169 shared geometry type. Proposed status visual common-source substitution not included yet.
+    P=marvel-drafts/jump/recovery-shared-paris-lerp
+    M=marvel-drafts/mission; X=marvel-drafts/max; C=marvel-drafts/character
+    gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -ffp-contract=off -fno-fast-math $(for d in "$M"/round* "$X"/recovery-* "$C"/recovery-*; do printf '%s ' "-I$d"; done) "$P/"*.c -lm -o /tmp/root-paris-lerp && /tmp/root-paris-lerp

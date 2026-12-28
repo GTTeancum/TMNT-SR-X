@@ -1,0 +1,128 @@
+--- a/experiments/marvel/marvel_source_input_id_binding.c
++++ b/experiments/marvel/marvel_source_input_id_binding.c
+@@ -48,6 +48,7 @@
+ typedef struct ScalarStringId {
+     const MarvelSourceInputIdBindingOps *ops;
+     const MarvelSourceScalarId *id;
++    const MarvelSourceScalarIdManagerQueries *queries;
+ } ScalarStringId;
+ static bool scalar_write(const void *ctx,const MarvelSourceInputSetName *name)
+ {
+@@ -72,7 +73,7 @@
+ static bool scalar_virtual_set(const void *ctx,const MarvelSourceInputSetName *name)
+ {
+     const ScalarStringId *v=ctx;
+-    return marvel_source_scalar_id_virtual_set_id(v->ops,v->id,name);
++    return marvel_source_scalar_id_virtual_set_id_with_queries(v->ops,v->id,name,v->queries);
+ }
+ static StringIdView scalar_view(const ScalarStringId *v)
+ {
+@@ -80,15 +81,15 @@
+     return view;
+ }
+ static bool raise_property(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
+-                           MarvelSourceInputIdProperty property)
++                           MarvelSourceInputIdProperty property,const MarvelSourceScalarIdManagerQueries *queries)
+ {
+-    const ScalarStringId v={ops,id};const StringIdView view=scalar_view(&v);
++    const ScalarStringId v={ops,id,queries};const StringIdView view=scalar_view(&v);
+     return string_raise(&view,property);
+ }
+ static bool collection_set_id(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
+-                              const MarvelSourceInputSetName *name)
++                              const MarvelSourceInputSetName *name,const MarvelSourceScalarIdManagerQueries *queries)
+ {
+-    const ScalarStringId v={ops,id};const StringIdView view=scalar_view(&v);
++    const ScalarStringId v={ops,id,queries};const StringIdView view=scalar_view(&v);
+     return string_set(&view,name);
+ }
+ 
+@@ -98,7 +99,7 @@
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     return s && id && ops->write_id_set && ops->write_id_set(s->ctx,id,set) &&
+-           raise_property(ops,id,MARVEL_SOURCE_INPUT_PROPERTY_SET);
++           raise_property(ops,id,MARVEL_SOURCE_INPUT_PROPERTY_SET,0);
+ }
+ 
+ /* Original #11836: inherited setter first; actual manager singleton and cast
+@@ -106,36 +107,56 @@
+  * Reread singleton and actual current _action for separate set-by-reference
+  * lookup, store Set with its property visit, then original ID property visit.
+  * Never reuse the incoming name or previous Action/Manager as later reads. */
+-bool marvel_source_scalar_id_base_set_id(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
+-                                         const MarvelSourceInputSetName *name)
++bool marvel_source_scalar_id_base_set_id_with_queries(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
++                                         const MarvelSourceInputSetName *name,const MarvelSourceScalarIdManagerQueries *queries)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionManager *manager=0;
+     const MarvelSourceScalarAction *action=0;
+     const MarvelSourceInputActionSet *set=0;
+-    if (!s || !id || !collection_set_id(ops,id,name))return false;
++    if (!s || !id || !queries || !collection_set_id(ops,id,name,queries))return false;
+     if (!ops->get_action_manager_singleton || !ops->get_action_manager_singleton(s->ctx,&manager) ||
+         !ops->cast_to_input_action_id || !ops->cast_to_input_action_id(s->ctx,id) || !manager ||
+-        !marvel_source_input_manager_get_action_by_id(ops->lookup,manager,id,&action) ||
++        !queries->get_action_by_id || !queries->get_action_by_id(queries->ctx,manager,id,&action) ||
+         !ops->write_id_action || !ops->write_id_action(s->ctx,id,action))return false;
+     manager=0; action=0;
+     if (!ops->get_action_manager_singleton(s->ctx,&manager) || !s->read_id_action ||
+         !s->read_id_action(s->ctx,id,&action) || !manager ||
+-        !marvel_source_input_manager_get_set_by_action(ops->lookup,manager,action,&set) ||
++        !queries->get_set_by_action || !queries->get_set_by_action(queries->ctx,manager,action,&set) ||
+         !marvel_source_scalar_id_set_set(ops,id,set))return false;
+-    return raise_property(ops,id,MARVEL_SOURCE_INPUT_PROPERTY_ID);
++    return raise_property(ops,id,MARVEL_SOURCE_INPUT_PROPERTY_ID,queries);
+ }
+ 
+-bool marvel_source_scalar_id_virtual_set_id(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
+-                                            const MarvelSourceInputSetName *name)
++bool marvel_source_scalar_id_virtual_set_id_with_queries(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,
++                                            const MarvelSourceInputSetName *name,const MarvelSourceScalarIdManagerQueries *queries)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     MarvelSourceInputSetIdBody body;
+     return s && id && ops->resolve_set_id_body && ops->resolve_set_id_body(s->ctx,id,&body) &&
+            body==MARVEL_SOURCE_INPUT_SET_ID_ACTION_BASE &&
+-           marvel_source_scalar_id_base_set_id(ops,id,name);
++           marvel_source_scalar_id_base_set_id_with_queries(ops,id,name,queries);
+ }
+ 
++static bool query_id(const void *ctx,const MarvelSourceInputActionManager *m,const MarvelSourceScalarId *id,const MarvelSourceScalarAction **out)
++{
++    const MarvelSourceInputIdBindingOps *ops=ctx;
++    return marvel_source_input_manager_get_action_by_id(ops->lookup,m,id,out);
++}
++static bool query_set(const void *ctx,const MarvelSourceInputActionManager *m,const MarvelSourceScalarAction *a,const MarvelSourceInputActionSet **out)
++{
++    const MarvelSourceInputIdBindingOps *ops=ctx;
++    return marvel_source_input_manager_get_set_by_action(ops->lookup,m,a,out);
++}
++bool marvel_source_scalar_id_base_set_id(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,const MarvelSourceInputSetName *name)
++{
++    const MarvelSourceScalarIdManagerQueries q={ops,query_id,query_set};
++    return marvel_source_scalar_id_base_set_id_with_queries(ops,id,name,&q);
++}
++bool marvel_source_scalar_id_virtual_set_id(const MarvelSourceInputIdBindingOps *ops,const MarvelSourceScalarId *id,const MarvelSourceInputSetName *name)
++{
++    const MarvelSourceScalarIdManagerQueries q={ops,query_id,query_set};
++    return marvel_source_scalar_id_virtual_set_id_with_queries(ops,id,name,&q);
++}
+ static const MarvelSourceInputScalarOps *direction_source_ops(const MarvelSourceInputDirectionIdBindingOps *ops)
+ {
+     return ops && ops->lookup && ops->lookup->actionset && ops->lookup->actionset->lifecycle ?
+--- a/experiments/marvel/marvel_source_input_id_binding.h
++++ b/experiments/marvel/marvel_source_input_id_binding.h
+@@ -71,4 +71,11 @@
+  * the original shared manager source. */
+ typedef bool (*MarvelSourceDirectionIdManagerLookup)(const void *,const MarvelSourceInputActionManager *,const MarvelSourceInputSetName *,const MarvelSourceDirectionAction **);
+ bool marvel_source_direction_id_base_ctor_string_with_lookup(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *,const void *,MarvelSourceDirectionIdManagerLookup);
++typedef struct MarvelSourceScalarIdManagerQueries {
++    const void *ctx;
++    bool (*get_action_by_id)(const void *,const MarvelSourceInputActionManager *,const MarvelSourceScalarId *,const MarvelSourceScalarAction **);
++    bool (*get_set_by_action)(const void *,const MarvelSourceInputActionManager *,const MarvelSourceScalarAction *,const MarvelSourceInputActionSet **);
++} MarvelSourceScalarIdManagerQueries;
++bool marvel_source_scalar_id_base_set_id_with_queries(const MarvelSourceInputIdBindingOps *,const MarvelSourceScalarId *,const MarvelSourceInputSetName *,const MarvelSourceScalarIdManagerQueries *);
++bool marvel_source_scalar_id_virtual_set_id_with_queries(const MarvelSourceInputIdBindingOps *,const MarvelSourceScalarId *,const MarvelSourceInputSetName *,const MarvelSourceScalarIdManagerQueries *);
+ #endif

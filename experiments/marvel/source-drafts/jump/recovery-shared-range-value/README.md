@@ -1,0 +1,6 @@
+# Original shared Range value source methods
+ParisEngine.dll SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. Original #17474–76/#17481–85/#17488–92 exact pure Single fields/copy/spread/intersects/contains/offset/scale/inflate/with min/max/equality operators. No normalization of reversed ranges, strict overlap vs inclusive contains, IEEE unordered behavior; direct original shared Character Range type, no parallel storage. Original GaugeBar and Trigger3D callers, no actual trigger/actors/collision/render/resources/native/held. Strict C11 O2 UBSan PASS29 pure-value edge cases.
+    P=marvel-drafts/jump/recovery-shared-range-value
+    M=marvel-drafts/max; C=marvel-drafts/character
+    # R is the exact previously verified R168 nullable-loop-timer replay noted in Character constructor defaults README.
+    gcc -O2 -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -fno-fast-math -I"$R" $(for d in 169 170 172 175 176 177 178 181 183 184 185 186; do printf '%s ' "-I$(find "$M" -maxdepth 1 -type d -name "recovery-r$d-*")"; done) -I"$C/recovery-shared-character-component-lifecycle" -I"$C/recovery-shared-character-constructor-defaults" "$P/"*.c -lm -o /tmp/root-range-value && /tmp/root-range-value

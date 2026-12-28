@@ -1,0 +1,85 @@
+--- a/marvel_original_scene_init_before_reset.h
++++ b/marvel_original_scene_init_before_reset.h
+@@ -5,6 +5,7 @@
+ #include "marvel_original_scene_init_prefix.h"
+ #include "marvel_original_scene_screen_visibility.h"
+ #include "marvel_original_list_of_unique.h"
++#include "marvel_original_pool_manager_construction.h"
+ typedef struct MarvelOriginalCollisionInitUniqueBinding {
+     void *ctx;
+     /* Actual #13533 IL0035 newobj TypeSpec1202 on this retained
+@@ -74,6 +75,18 @@
+     uint32_t original_method,begin_il,end_il;
+     bool source_completed;
+ } MarvelOriginalSceneInitViewReceipt;
++typedef struct MarvelOriginalScenePoolInitBinding {
++    void *ctx;
++    /* Actual Scene.Init occurrence at IL014c after original preceding
++     * resources and CollisionManager.Init. Structural source reference
++     * alone cannot qualify this lane. */
++    bool (*owns_pool_lane)(void *,const MarvelOriginalSceneInitPrefixRef*);
++    bool (*get_static_owner)(void *,const MarvelOriginalSceneInitPrefixRef*,MarvelOriginalRepresentativeRef*,const MarvelOriginalPoolManagerStaticOps**);
++    /* Actual callvirt #12980 at IL0151 on returned same singleton,
++     * real nested Init occurrence; no fake source receipt. */
++    bool (*bind_init_call)(void *,const MarvelOriginalSceneInitPrefixRef*,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef*,const MarvelOriginalPoolManagerInitOps**);
++    bool (*owns_init_call)(void *,const MarvelOriginalSceneInitPrefixRef*,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef);
++} MarvelOriginalScenePoolInitBinding;
+ typedef struct MarvelOriginalSceneInitBeforeResetOps {
+     void *ctx;
+     bool (*owns_init_occurrence)(void *,const MarvelOriginalSceneInitPrefixRef *);
+@@ -121,6 +134,9 @@
+      * #13193; genuine event owner, no live event registered here. */
+     bool (*new_device_reset_delegate)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
+     bool (*add_device_reset)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef);
++    /* Explicit direct R235 source binding. Existing legacy genuine
++     * getter remains only when absent; explicit failure cannot fallback. */
++    const MarvelOriginalScenePoolInitBinding*pool_init_binding;
+ } MarvelOriginalSceneInitBeforeResetOps;
+ typedef enum MarvelOriginalSceneInitBeforeResetResult {
+     MARVEL_ORIGINAL_SCENE_INIT_BEFORE_RESET_UNAVAILABLE,
+@@ -150,13 +166,35 @@
+     return a&&msibr_owned(a->r,a->o);
+ }
+ #define MSIBR_CALL(op,...) (o->op&&o->op(o->ctx,__VA_ARGS__)&&msibr_owned(r,o))
++/* #13169 IL014c actual PoolManager.Singleton, IL0151 actual
++ * nonvirtual target #12980 via callvirt. No pool preloading. This
++ * helper remains inside the original Scene.Init resource-gated lane;
++ * explicit binding also requires current actual pool-lane authority. */
++static inline bool msibr_pool_init(const MarvelOriginalSceneInitPrefixRef*r,const MarvelOriginalSceneInitBeforeResetOps*o)
++{
++    if(!msibr_owned(r,o))return false;
++    MarvelOriginalRepresentativeRef pool={0};const MarvelOriginalScenePoolInitBinding*b=o->pool_init_binding;
++    if(!b)return MSIBR_CALL(get_game_object_pool_manager,&pool)&&MCI_VALID(pool);
++    MarvelOriginalRepresentativeRef backing={0},occurrence={0};const MarvelOriginalPoolManagerStaticOps*s=NULL;const MarvelOriginalPoolManagerInitOps*i=NULL;
++    if(b->ctx!=o->ctx||!b->owns_pool_lane||!b->get_static_owner||!b->bind_init_call||!b->owns_init_call||
++       !b->owns_pool_lane(b->ctx,r)||!b->get_static_owner(b->ctx,r,&backing,&s)||!msibr_owned(r,o)||!s||s->ctx!=o->ctx||
++       marvel_original_pool_manager_get_singleton(backing,s,&pool)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||
++       !msibr_owned(r,o)||!MCI_VALID(pool)||!b->owns_pool_lane(b->ctx,r)||
++       !b->bind_init_call(b->ctx,r,pool,&occurrence,&i)||!msibr_owned(r,o)||!i||i->ctx!=o->ctx||
++       !MCI_VALID(occurrence)||occurrence.object==r->actual_init_occurrence.object||
++       !b->owns_init_call(b->ctx,r,pool,occurrence)||
++       marvel_original_pool_manager_init(pool,occurrence,i)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||
++       !msibr_owned(r,o)||!b->owns_init_call(b->ctx,r,pool,occurrence)||!b->owns_pool_lane(b->ctx,r))
++        return false;
++    return msibr_owned(r,o);
++}
+ /* #13169 IL0128–0264, only after real graphics-source receipt. Never
+  * invokes actual virtual Scene.Reset and never sets _initialized. */
+ static inline MarvelOriginalSceneInitBeforeResetResult marvel_original_scene_init_before_reset(
+     const MarvelOriginalSceneInitPrefixRef *r,const MarvelOriginalSceneInitBeforeResetOps *o,const MarvelOriginalSceneInitViewReceipt *view)
+ {
+     if(!marvel_original_scene_init_view_receipt_qualifies(r,o,view))return MARVEL_ORIGINAL_SCENE_INIT_BEFORE_RESET_UNAVAILABLE;
+-    bool initialized,editor;MarvelOriginalRepresentativeRef collision={0},pool={0},playfield={0},registry={0},context={0},list={0},layer={0},settings={0},
++    bool initialized,editor;MarvelOriginalRepresentativeRef collision={0},playfield={0},registry={0},context={0},list={0},layer={0},settings={0},
+         name={0},path={0},ignored={0},hud={0},minimap={0},renderer={0},device={0},delegate={0};
+     if(!MSIBR_CALL(read_initialized_field,r->scene,&initialized))goto incomplete;
+     if(initialized)return MARVEL_ORIGINAL_SCENE_INIT_ALREADY_INITIALIZED_SOURCE_THROW;
+@@ -165,7 +203,7 @@
+     const MarvelOriginalCollisionInitOps *c=NULL;
+     if(!MSIBR_CALL(get_collision_manager,r->scene,&collision)||!MCI_VALID(collision)||!MSIBR_CALL(bind_collision_init,collision,&c)||!c||
+        marvel_original_collision_manager_init(collision,c)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!msibr_owned(r,o)||
+-       !MSIBR_CALL(get_game_object_pool_manager,&pool)||!MCI_VALID(pool)||
++       !msibr_pool_init(r,o)||
+        !MSIBR_CALL(get_playfield,r->scene,&playfield)||!marvel_original_representative_nullable(playfield)||
+        (!playfield.object&&!MSIBR_CALL(load_playfield,r->scene))||
+        !MSIBR_CALL(get_registry,r->scene,&registry)||!MCI_VALID(registry))goto incomplete;
