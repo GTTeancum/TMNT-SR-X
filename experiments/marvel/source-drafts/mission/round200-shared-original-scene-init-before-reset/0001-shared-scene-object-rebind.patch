@@ -1,0 +1,81 @@
+--- a/marvel_original_scene_reset_prefix.h
++++ b/marvel_original_scene_reset_prefix.h
+@@ -168,28 +168,67 @@
+     }
+     bool disposed=MSRP_CALL(players_dispose,en);return done&&disposed;
+ }
+-static inline bool msrp_objects(const MarvelOriginalSceneResetPrefixRef *r,const MarvelOriginalSceneResetPrefixOps *o)
++/* Exact source monitor/object rebind loop shared by Init #13169
++ * IL016f–01d1 and Reset #13172 IL00d1–0132. The occurrence authority
++ * is deliberately neutral: callers retain their own actual source
++ * occurrence type, not a fabricated Reset or Init receipt. */
++typedef struct MarvelOriginalSceneObjectRebindOps {
++    void *ctx;
++    const void *authority;
++    bool (*owns_occurrence)(const void *);
++    bool (*get_object_list_mutex)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
++    bool (*monitor_enter)(void *,MarvelOriginalRepresentativeRef,bool *);
++    bool (*monitor_exit)(void *,MarvelOriginalRepresentativeRef);
++    bool (*get_game_object_data_list)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
++    bool (*objects_enumerator)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
++    bool (*objects_next)(void *,MarvelOriginalRepresentativeRef,bool *);
++    bool (*objects_current)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
++    bool (*objects_dispose)(void *,MarvelOriginalRepresentativeRef);
++    bool (*get_game_object)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef *);
++    bool (*bind_actor_scene_setter)(void *,MarvelOriginalRepresentativeRef,const MarvelOriginalGameObjectSceneOps **);
++} MarvelOriginalSceneObjectRebindOps;
++#define MOR_CALL(op,...) (o->op&&o->op(o->ctx,__VA_ARGS__)&&o->owns_occurrence(o->authority))
++static inline bool marvel_original_scene_rebind_objects(MarvelOriginalRepresentativeRef scene,const MarvelOriginalSceneObjectRebindOps *o)
+ {
++    if(!o||!o->owns_occurrence||!o->authority||!MSP_VALID(scene)||!o->owns_occurrence(o->authority))return false;
+     MarvelOriginalRepresentativeRef mutex={0},list={0},en={0},data={0},actor={0};
+-    if(!MSRP_CALL(get_object_list_mutex,r->scene,&mutex)||!MSP_VALID(mutex)||!o->monitor_enter||!o->monitor_exit)return false;
+-    bool acquired=false,done=false,complete=o->monitor_enter(o->ctx,mutex,&acquired)&&acquired&&msrp_owned(r,o),more;
+-    if(complete&&MSRP_CALL(get_game_object_data_list,r->scene,&list)&&MSP_VALID(list)&&
+-       MSRP_CALL(objects_enumerator,list,&en)&&MSP_VALID(en)){
++    if(!MOR_CALL(get_object_list_mutex,scene,&mutex)||!MSP_VALID(mutex)||!o->monitor_enter||!o->monitor_exit)return false;
++    bool acquired=false,done=false,complete=o->monitor_enter(o->ctx,mutex,&acquired)&&acquired&&o->owns_occurrence(o->authority),more;
++    if(complete&&MOR_CALL(get_game_object_data_list,scene,&list)&&MSP_VALID(list)&&
++       MOR_CALL(objects_enumerator,list,&en)&&MSP_VALID(en)){
+         for(;;){
+-            if(!MSRP_CALL(objects_next,en,&more))break;
++            if(!MOR_CALL(objects_next,en,&more))break;
+             if(!more){done=true;break;}
+-            if(!MSRP_CALL(objects_current,en,&data)||!MSP_VALID(data)||!MSRP_CALL(get_game_object,data,&actor)||!marvel_original_representative_nullable(actor))break;
++            if(!MOR_CALL(objects_current,en,&data)||!MSP_VALID(data)||!MOR_CALL(get_game_object,data,&actor)||!marvel_original_representative_nullable(actor))break;
+             if(actor.object){
+                 const MarvelOriginalGameObjectSceneOps *a=NULL;
+-                if(!MSRP_CALL(get_game_object,data,&actor)||!MSP_VALID(actor)||!MSRP_CALL(bind_actor_scene_setter,actor,&a)||!a||
+-                   marvel_original_game_object_set_scene(actor,a,r->scene)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!msrp_owned(r,o))break;
++                if(!MOR_CALL(get_game_object,data,&actor)||!MSP_VALID(actor)||!MOR_CALL(bind_actor_scene_setter,actor,&a)||!a||
++                   marvel_original_game_object_set_scene(actor,a,scene)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!o->owns_occurrence(o->authority))break;
+             }
+         }
+-        bool disposed=MSRP_CALL(objects_dispose,en);done=done&&disposed;
++        bool disposed=MOR_CALL(objects_dispose,en);done=done&&disposed;
+     }
+-    if(acquired){bool exited=o->monitor_exit(o->ctx,mutex);done=done&&exited&&msrp_owned(r,o);}
++    if(acquired){bool exited=o->monitor_exit(o->ctx,mutex);done=done&&exited&&o->owns_occurrence(o->authority);}
+     return done;
+ }
++#undef MOR_CALL
++typedef struct MarvelOriginalSceneResetRebindAuthority {
++    const MarvelOriginalSceneResetPrefixRef *r;
++    const MarvelOriginalSceneResetPrefixOps *o;
++} MarvelOriginalSceneResetRebindAuthority;
++static inline bool msrp_rebind_owned(const void *authority)
++{
++    const MarvelOriginalSceneResetRebindAuthority *a=authority;
++    return a&&msrp_owned(a->r,a->o);
++}
++static inline bool msrp_objects(const MarvelOriginalSceneResetPrefixRef *r,const MarvelOriginalSceneResetPrefixOps *o)
++{
++    MarvelOriginalSceneResetRebindAuthority authority={r,o};
++    MarvelOriginalSceneObjectRebindOps shared={o->ctx,&authority,msrp_rebind_owned,o->get_object_list_mutex,
++        o->monitor_enter,o->monitor_exit,o->get_game_object_data_list,o->objects_enumerator,o->objects_next,
++        o->objects_current,o->objects_dispose,o->get_game_object,o->bind_actor_scene_setter};
++    return marvel_original_scene_rebind_objects(r->scene,&shared);
++}
+ /* Original #13172 IL0000–0132. Actual Context.Reset #19971 nonvirtual
+  * literal ret, no separate external side effect. Source-only. */
+ static inline MarvelOriginalRepresentativeResult marvel_original_scene_reset_prefix(
