@@ -1,0 +1,62 @@
+# R144 — Source Message37 exact authored class and recipient boundary
+
+Independent source audit following R142 and R143, private handoff checkpoint `5c6d922`. Read current AGENTS.md first. No changes to #757, Done/root, native frame registration, source startup or held CharacterInfo verification. No simulated input, wave completion, actual dispatch, guest run or native compile.
+
+## Actual original methods and source lookup
+
+Read owner-provided exact Game.exe SHA256 `4042e138d6f03a9f3ab27078d630e7136e79a81f096f055aa49d9c0df30b1f58`, ParisEngine.dll SHA256 `ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805`, and ParisSerializers.dll SHA256 `76bab2692f5ca125e24f7dc20a2edffc1edea9b479cf2aae9825e5cc98a644a4` offline, not executed. No original or converted assets, executables, runtime receipts or raw IL dumps committed.
+
+In Game.exe #774 StateDone entry, after the three ordered wander offset zero writes the same CameraBlockTrigger calls #746 SendEndOfCamblock at 003a, before reading authority. #746 snapshots the actual Active Scene at 0000–0005, then iterates every original Waves entry and that wave's actual GroupID reference and GameObjectGroup.Members. ParisEngine #12840 GroupID.GetGroup checks true IsEmpty then reads the actual cached _group; when null only it reads Scene.Active/GetGroupByName and stores it. #12971 returns the real group Members backing. These are retained source object/container identities, not a new group parser or an independently chosen list.
+
+For every actual Members enumerator occurrence (including repeated source membership in separate authored Waves), #746 asks the snapshotted Scene/GetGameObjectDataByID(key). ParisEngine #13224 locks that Scene's _goListMutex, obtains actual GameObject2dList, enumerates actual GameObjectData wrappers, reads each same GameObject.Id for exact GUID equality, and returns the first matching retained wrapper (or null after complete traversal). It then releases the monitor. Actual null wrapper is the only source lookup skip in #746. For an actual nonnull wrapper #746 reads its actual GameObject and invokes the real MessageSystem.SendMessageTo(same block, same recipient,37,null,false,false) at 0052–005f. There is no actor Active check, no disposed check, no survivor-list filter, no pooled-clone substitution, no dedup across Waves, no difficulty filter, and no global broadcast.
+
+ParisEngine #13793 direct SendMessageTo checks real target null and Initialized, and invokes its actual virtual ProcessMessage at 0010. This false,false invocation does not request network transport. Actual uninitialized GameObject takes exact source Fail.Throw path; do not treat it as successful no-effect delivery or add global linked listener/focus/ShouldProcessMessage/Disposed filters. Distinguish actual source lookup null after the actual layer scan from unavailable, stale or mismatched registry identity.
+
+## Authored recipient proof, supporting this exact original method only
+
+Selective read of exact user archive target `Content/Level/Scene2d/Level01/Level01.zpbn`: 59,790B SHA256 `0526da31b6a0687e82955d849cbbd533fa96c5de86693f97ca16d2f8abcf10b4`. Existing strict raw-DEFLATE(-15) decode EOF, no trailing/unused/unconsumed bytes: 1,413,949B SHA256 `7180a1ea4aab85dcfe82ff0dc92ac13746d7c295e724b5c160018aaafe4e3c43`. No new format search, parser modification, conversion or other asset work. Neither data buffer nor private output receipt is in Git.
+
+Recovered exactly the following unchanged R110 selected source C/H inputs from the verified R100 source anchor and private repository, independently checked each SHA against selected R110 manifest:
+
+| File | SHA256 |
+| --- | --- |
+| cooked_scene_read.c | d6f8a72ead00a4237018ab746f6103dcd76baee14ac6b67adfd99c04d370857c |
+| cooked_scene_read.h | 1defe25a03bd7a3fc11cfe363a77859fe5efe7e79fadf2d3c49f1608c51061dd |
+| cooked_scene_role_bind.c | b7455b32c4405f0074425d84b59c24096735d5373d2519f29019f71db4279258 |
+| cooked_scene_role_bind.h | b368336259507f3a7131f383e3100675cd9183a27a81022fdf0ecb3fdcea9f69 |
+| cooked_stage01_catalog.c | eb806cc490bc94798c8bce8fc5f155ea00708f893e76d0e2f4171f0e20efc4ae |
+| cooked_stage01_catalog.h | b3da041787be288e6fab735e10e10f937bc0e0715ec390e50f2d29acd33b20ad |
+| cooked_stage01_roles.c | 51adb40e004620958a1d52039644cfec5211f168d0d15d9ce2bca41e5bbca387 |
+| cooked_stage01_roles.h | 80c5752ff1ac71d7cc9c04465958a070279f1978d1f5e12e8c1d4d7f00845206 |
+
+Reproducible host-only projection, from an already-owned genuine raw-decoded Scene: place supplied `audit_wave_members_host.c` beside those exact files. On host, run
+```sh
+cc -std=c11 -O1 -g -fsanitize=undefined -fno-sanitize-recover=all -Wall -Wextra -Werror cooked_scene_read.c cooked_scene_role_bind.c cooked_stage01_catalog.c cooked_stage01_roles.c audit_wave_members_host.c -o wave-members-audit
+./wave-members-audit /private/Level01.decoded
+```
+Actual host GCC UBSan typed catalog PASS: 417 accepted typed actor rows, 185 groups, 255 group-members, 61,812 typed fields, all 175 WaveInfo source occurrences across 16 blocks, 253 resolved **authored** member occurrences counted through the exact retained catalog API. Host projection only; not actual runtime dictionary enumerator order, same current group cache, live wrapper availability, receiver eligibility or dispatched messages.
+
+First real authored CameraBlock ordinal14: 14 Waves, 15 authored member occurrences across 13 unique source actor identities. Twelve EnemyReadWriter occurrences (10 distinct source actor rows) and three CutscenePlayerReadWriter occurrences. The relation includes authored duplicate occurrences of the same source group and actor at wave4/5 (row266) and wave6/7 (row265). Wave11 group contains two Enemy source rows. Those are repeated source wave occurrences, not two identities or pooled duplicate actors. Source37 must preserve the repeated occurrences when the real lookup returns actual eligible initialized rows; it may instead skip only genuine original null lookup results. No assumed actual number/order of delivered messages.
+
+All 16 authored blocks collectively have these class occurrences in the host Waves list projection. This is not permission to add blanket support for all types to the first-block runtime path:
+
+| Exact original linked class | Authored occurrences | Original serializer MethodDef link / constructor-read | Virtual Message37 chain |
+| --- | ---: | --- | --- |
+| Paris.Game.Actor.Enemy | 126 | ParisSerializers #267 / #269 | Game #7262 then #5378, engine #9453 then #9715 |
+| Paris.Engine.Cutscenes.CutscenePlayer | 35 | #1641 / #1643 | Engine #19780 then #9453 then #9715 |
+| Paris.Game.Actor.Breakable | 3 | #147 / #149 | Game #4963 then #5378, engine #9453 then #9715 |
+| Paris.Game.Actor.EnemyRusher | 79 | #315 / #317 | Game #7947 then #7262 / #5378, engine #9453 / #9715 |
+| Paris.Game.Actor.TrooperShield | 9 | #549 / #551 | TypeDef369 extends Enemy, no own ProcessMessage; #7262 / #5378 / #9453 / #9715 |
+| Paris.Game.Actor.Beetle | 1 | #165 / #167 | TypeDef298 extends Boss, no own ProcessMessage; #7631 / #7262 / #5378 / #9453 / #9715 |
+
+All listed reader LinkedClass methods return the corresponding source Type AssemblyQualifiedName and their Read begins with actual class allocation on reference-null; the same typed class role is independently identified, not generic native OBJ_ENEMY substituted. Original #5378 Character dispatch tests other IDs, #7262 Enemy's source37 goes through base then its <=38 branch checks 36 and38 and returns without derived effect. #4963 Breakable tests only11/36 after base; #7947 EnemyRusher only58/114/130; #7631 Boss only79. Engine #19780 CutscenePlayer base then ID11 only, #9453 GameObject2d base then ID18 only, #9715 empty. Exact Game metadata shows Enemy and Breakable extend NonPlayerCharacter (TypeDef380), then Character; EnemyRusher and TrooperShield extend Enemy, Beetle extends Boss extends Enemy. No Message37 mutation on any of these chains. The genuine direct receiver visit still occurs, even if the original implementation has no mutation; do not fake a global broadcast or simply drop every occurrence. First narrow block needs only direct receiver ownership for exact Enemy and CutscenePlayer classes.
+
+## Current exact source providers and missing boundary
+
+- R110 `marvel_stage01_original_wave_owner.c` SHA `3cf1cf15925149686fc9d4f0477351563ce93de4459c7dfe01f5b0a06cb49d11`: native wave `send` accepts exact registered sender/recipient, maps legacy MSG_WAVE_RESET→35 and MSG_WAVE_START→36 for CamBlock only, rejects all other CamBlock IDs before mandatory `source->send_original`. No source37 route. Existing `SceneOriginalWaveOps.send_message` has no distinct end-of-CamBlock typed sender occurrence. Do not reinterpret a stock enum or silently broaden `send`.
+- R110 `marvel_stage01_product_camera_runtime.c` SHA `712ae5f65f5332cf05de7f57b1540ac61d7f0cc60cfc9d1855e4f13d2aa102c0` (canonical blob eec787e0…) `block_message` lines85–103 requires post_reset_block sender, id35, initialized nondisposed exact owned recipient, real typed peer character or controller. It proves original **Reset** receiver no-effect only; it cannot authorize this later direct37 occurrence. `marvel_stage01_full_post_reset.c` (af7bb50f…) message likewise explicitly id35/current reverse Reset and class proof; `marvel_stage01_class_wave17_owner.c` (2b4c17e8…) likewise id35-only class scope. Reuse identity methods only where still genuine, not these phase-restricted diagnostic receipts.
+- R110 `marvel_stage01_product_common_owner.c` exact anchor blob `53e82ca6685074980797448abb869db4a6774b4a` SHA `f03b414821fba015786a6ecbea99660f65863e724264f97ba9e430c927fe0f83`: `marvel_stage01_product_common_send` is original global relay, linked receiver order and global Context/GameInfo/etc tails. Wrong route for #13793 direct target. Existing cinematic bus likewise global cinematic-specific, not direct source37.
+- R110 `marvel_stage01_source_registry.c` SHA `b54e10f9be3a8ec78b9b36edd3b57f29cdedda1b25b6b7dc1d79649bd1bdcd2e` (27bb919b…) `read` lines143–156 returns genuine null only for zero/unknown absent source keys, explicitly returns false for missing known authored key or logical-only conflict. The exact first-block authored lookup rows are *known*. Never transform a false return into source #13224 null skip or resolve through a detached authored/pooled instance. A live actual source layer wrapper lookup proof is still needed for original helper's distinct present/null/unavailable outcome. `find_body` proves current admitted body/member generation and join, not synonymous with original returned GameObjectData or Initialized/Disposed. Existing starting-wave `resolve_group` requires nonnull owned and nondisposed body for every resolved authored row; #746 actual lookup can be null and direct #13793 ignores Disposed. Do not broaden existing helper.
+- R110 `marvel_stage01_product_group_index.c` SHA `dc64abb855710a4a3ad39060c205bc64153e1ff699c52dbe66fffdf600f18683` (5c6281bc…) checks exact typed/native group spans and GUID joins during real reset/focus repopulation, stores retained activation rows/current registry and room generations. Its public verify/repopulate scopes are actual reset/focus, not an in-flight later source actor callback. Existing host catalog group spans are useful evidence but do not establish current GroupID cached actual group identity/actual Member enumeration under genuine later frame ownership.
+
+Smallest safe later implementation is a distinct original local direct Message37 occurrence owner, bound only to actual #774/#746 during the actual same selected CamBlock Done construction, same retained room/scene/frame, source GroupID and current group Members enumeration, real #13224 wrapper outcome, same actor/member incarnation and actual Initialized, and original virtual receiver chain identity. Source proof now supports an effect-free direct receiver implementation for first block's exact two class types; no opaque invented response or omission. However no concrete active later root callback providing this verified live group/lookup/receiver occurrence was found in current safe source. The smallest new bindings remain genuine actual later GroupID/Members owner and original direct typed receiver dispatch with real initialization and same source actor callback; not the global bus, old #35 phases, legacy wave controls or stock door scan. Actual root evidence is required before optional integration. No code patch in this audit.
