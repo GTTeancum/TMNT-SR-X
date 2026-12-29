@@ -173,6 +173,10 @@ static bool coopInitActor(unsigned id, Scene* scene, const Characters* chars, co
 		p->score = gCoop.score[id];
 		p->lifeCount = gCoop.lives[id];
 	}
+	if (!carry && tmnxMaxRank) {
+		tmnxApplyRank(p, p->powerLevel, !!gStory);
+		if (!gStory && gCoop.carry) p->lifeCount = gCoop.lives[id];
+	}
 	coopDetach(scene, p);
 	if (atLevelStart) preloadPlayer(&gLevel, scene, p, set, true);
 	return coopReserve(0);
@@ -193,7 +197,7 @@ static void coopKeepHeroes(void)
 	for (unsigned id = 1; id < gCoop.party.count; id++) {
 		const Player* p = coopPlayer(id);
 		SaveHero* h = p->chr ? saveHero(saveGet(), p->chr->name) : NULL;
-		if (h) { h->score = p->score; h->powerLevel = p->powerLevel; }
+		if (h) { h->score = p->score; h->powerLevel = tmnxSavedRank(h->powerLevel, p->powerLevel, p->score); }
 	}
 }
 

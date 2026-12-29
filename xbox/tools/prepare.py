@@ -44,6 +44,11 @@ def main():
         if a.local_coop:
             subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
                             str(XBOX / "patches/local-coop.patch")],cwd=stage,check=True)
+        subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
+                        str(XBOX / "patches/cheats.patch")],cwd=stage,check=True)
+        variant = "coop" if a.local_coop else "solo"
+        subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
+                        str(XBOX / f"patches/cheats-{variant}.patch")],cwd=stage,check=True)
         sources=sorted(q for q in (stage / "source").glob("*.c") if q.name not in SKIP)
         if len(sources)!=60: raise SystemExit(f"Expected 60 shared translation units; got {len(sources)}")
         if a.stage:

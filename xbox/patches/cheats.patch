@@ -1,0 +1,240 @@
+--- a/source/frontend.c
++++ b/source/frontend.c
+@@ -1,2 +1,3 @@
++#include <tmnx-cheats.h>
+ #include "frontend.h"
+ #include "testinput.h"
+@@ -1657,5 +1658,5 @@
+ 		const SaveHero* hero = saveHero(saveGet(), ch->internalName);
+ 		int level = gSelectSurvival ? survPowerLevel(saveHeroCrystalTotal(saveGet(), ch->internalName))
+-		                            : hero ? hero->powerLevel : 0;
++		                            : tmnxMaxRank ? tmnxMaxLevel : hero ? hero->powerLevel : 0;
+ 		if (c[p->powerValue].set >= 0) {
+ 			animatorSetFrame(&c[p->powerValue].anim, level);
+@@ -2891,10 +2892,10 @@
+ 
+ // MainHUD.States: Paused, Options, MovesList, and the return to main menu's Popup
+-enum { PAUSE_STATE_PAUSED, PAUSE_STATE_OPTIONS, PAUSE_STATE_MOVE_LIST, PAUSE_STATE_POPUP };
++enum { PAUSE_STATE_PAUSED, PAUSE_STATE_OPTIONS, PAUSE_STATE_MOVE_LIST, PAUSE_STATE_CHEATS, PAUSE_STATE_POPUP };
+ // PauseMenuSelection (Leave hidden: one player; ReturnToMap only in story mode), then the port's own: the debug menu
+ // (only in a make DEBUG_MENU=1 or RECORDER=1 build)
+-enum { PAUSE_ITEM_RESUME, PAUSE_ITEM_OPTIONS, PAUSE_ITEM_MOVE_LIST, PAUSE_ITEM_MAP, PAUSE_ITEM_RETURN, PAUSE_ITEM_DEBUG,
++enum { PAUSE_ITEM_RESUME, PAUSE_ITEM_OPTIONS, PAUSE_ITEM_MOVE_LIST, PAUSE_ITEM_CHEATS, PAUSE_ITEM_MAP, PAUSE_ITEM_RETURN, PAUSE_ITEM_DEBUG,
+        PAUSE_ITEM_COUNT };
+-static const char* const kPauseIds[5] = { "mnuResume", "mnuOptions", "mnuMoveList", "mnuReturnToMap",
++static const char* const kPauseIds[PAUSE_ITEM_COUNT] = { "mnuResume", "mnuOptions", "mnuMoveList", NULL, "mnuReturnToMap",
+                                           "mnuReturnToMainMenu" };
+ // The items shown, in order (their PAUSE_ITEM_*): how many
+@@ -3000,5 +3001,5 @@
+ 	FeMenu*     popup;
+ 	int         state;
+-	int         selection, optionSelection, optionBase, moveSelection;
++	int         selection, optionSelection, optionBase, moveSelection, cheatSelection;
+ 	int         pauseList, optionsList, moveList;
+ 	int         cursorCenterSet, stripesCenterSet, cursorLeftSet, stripesLeftSet, stripeSet;
+@@ -3399,5 +3400,5 @@
+ 			// (survival's Return to Main Menu: Quit Run)
+ 			const char* id = items[k] == PAUSE_ITEM_RETURN && gPause.info.survival ? "mnuSurvivalQuitRun" : kPauseIds[items[k]];
+-			drawMenuItem(items[k] == PAUSE_ITEM_DEBUG ? "Debug menu" : str(id), cx, iy, 1, selected && focus);
++			drawMenuItem(items[k] == PAUSE_ITEM_CHEATS ? "Cheats" : items[k] == PAUSE_ITEM_DEBUG ? "Debug menu" : str(id), cx, iy, 1, selected && focus);
+ 		}
+ 	} else if (i == gPause.optionsList) {
+@@ -3891,8 +3892,29 @@
+ }
+ 
++static bool* const cheatFlags[] = { &tmnxMaxRank, &tmnxUnlockStages, &tmnxUnlimitedLives };
++static const char* const cheatNames[] = { "Max Rank (All Heroes)", "Unlock All Stages", "Unlimited Lives" };
++enum { CHEAT_COUNT = sizeof(cheatFlags) / sizeof(cheatFlags[0]) };
++
++static void drawCheats(void)
++{
++	float cx = SCREEN_W / 2;
++	C2D_DrawRectSolid(cx - 166, 36, DEPTH, 332, 154, C2D_Color32(18, 12, 37, 230));
++	drawMenuItem("Cheats", cx, 58, 1, true);
++	for (int i = gPause.info.survival ? 2 : 0; i < CHEAT_COUNT; i++) {
++		bool selected = i == gPause.cheatSelection;
++		float y = gPause.info.survival ? 126 : 94 + i * 32;
++		if (selected)
++			C2D_DrawRectSolid(cx - 158, y - 20, DEPTH, 316, 26, C2D_Color32(79, 39, 108, 255));
++		drawMenuItem(cheatNames[i], cx - 148, y, 0, selected);
++		drawMenuItem(*cheatFlags[i] ? "On" : "Off", cx + 148, y, 2, selected);
++	}
++}
++
+ int pauseUpdate(u32 down, const PauseInfo* info)
+ {
+ 	if (!gPause.m || !gPause.open)
+ 		return PAUSE_RESUME;
++	if (info->story && gPause.info.powerLevel != info->powerLevel && gPause.powerLevelValue >= 0)
++		animatorSetFrame(&gPause.m->ctl[gPause.powerLevelValue].anim, info->powerLevel);
+ 	gPause.info = *info;
+ 	if (gPause.state == PAUSE_STATE_POPUP && gPause.popupAccepted) { // (left: the switch's fade on)
+@@ -3920,4 +3942,8 @@
+ 			case PAUSE_ITEM_OPTIONS:   pauseChangeState(PAUSE_STATE_OPTIONS); break;
+ 			case PAUSE_ITEM_MOVE_LIST: pauseChangeState(PAUSE_STATE_MOVE_LIST); break;
++			case PAUSE_ITEM_CHEATS:
++				gPause.cheatSelection = info->survival ? 2 : 0;
++				pauseChangeState(PAUSE_STATE_CHEATS);
++				break;
+ 			case PAUSE_ITEM_MAP:       return PAUSE_MAP; // (OnReturnToMap: the world map at once)
+ 			case PAUSE_ITEM_RETURN:    pauseChangeState(PAUSE_STATE_POPUP); break;
+@@ -3925,4 +3951,12 @@
+ 			}
+ 		}
++	} else if (gPause.state == PAUSE_STATE_CHEATS) {
++		int i = gPause.cheatSelection;
++		if (down & KEY_B)
++			pauseChangeState(PAUSE_STATE_PAUSED);
++		else if (!info->survival && (down & (KEY_UP | KEY_DOWN)))
++			gPause.cheatSelection = (i + ((down & KEY_UP) ? CHEAT_COUNT - 1 : 1)) % CHEAT_COUNT;
++		else if (down & (KEY_A | KEY_LEFT | KEY_RIGHT))
++			*cheatFlags[i] = (down & KEY_A) ? !*cheatFlags[i] : !!(down & KEY_RIGHT);
+ 	} else if (gPause.state == PAUSE_STATE_OPTIONS) {
+ 		int items[OPTION_COUNT], count = optionItems(false, items);
+@@ -3975,4 +4009,6 @@
+ 	}
+ 	menuDraw(m, ox, oy);
++	if (gPause.state == PAUSE_STATE_CHEATS)
++		drawCheats();
+ 	FeMenu* p = gPause.popup;
+ 	if (gPause.state == PAUSE_STATE_POPUP && p) {
+@@ -4710,5 +4746,5 @@
+ 		const SaveHero* hero = ch ? saveHero(saveGet(), ch->internalName) : NULL; // (Save.Heroes[...].PowerLevel)
+ 		if (value >= 0 && m->ctl[value].set >= 0) {
+-			animatorSetFrame(&m->ctl[value].anim, hero ? hero->powerLevel : 0);
++			animatorSetFrame(&m->ctl[value].anim, tmnxMaxRank ? tmnxMaxLevel : hero ? hero->powerLevel : 0);
+ 			m->ctl[value].anim.paused = true;
+ 		}
+@@ -5827,4 +5863,5 @@
+ 			if (!strcmp(s->heroes[h].name, gChars[k].internalName))
+ 				level = s->heroes[h].powerLevel;
++		if (tmnxMaxRank) level = tmnxMaxLevel;
+ 		if (gLair.powerSets[k] >= 0)
+ 			animDrawFrame(&gSets[gLair.powerSets[k]].view, 0, gSets[gLair.powerSets[k]].data.anims[0].firstFrame,
+--- a/source/player.c
++++ b/source/player.c
+@@ -1,2 +1,3 @@
++#include <tmnx-cheats.h>
+ #include "player.h"
+ 
+@@ -167,5 +168,5 @@
+ 	p->maxNPStacks = k->maxNPStacks;
+ 	p->powerLevel = k->powerLevel;
+-	if (S(p)->story)
++	if (S(p)->story || (tmnxMaxRank && !gSurvival))
+ 		loadPowerLevelUnlocks(p);
+ 	p->c.hp = k->hp;
+@@ -7904,3 +7905,4 @@
+-		p->lifeCount--;
++		if (!tmnxUnlimitedLives)
++			p->lifeCount--;
+ 		if (gSurvival && p->lifeCount <= 0) // (survival out of lives: the game over's wait)
+ 			ch->localTimer = gSurvival->data->koSurvivalGameOver;
+@@ -9501,4 +9503,37 @@
+ 	p->maxNPStacks = stacks < 1 ? 1 : stacks > maxStacks ? maxStacks : stacks;
+ 	p->lifeCount = gSettings.startingLifeCount + extraLives;
++}
++
++bool tmnxMaxRank, tmnxUnlockStages, tmnxUnlimitedLives;
++int tmnxMaxLevel;
++
++// A temporary rank must never become the hero's earned rank on save.
++int tmnxEarnedRank(int earned, int score)
++{
++	while (earned < gSettings.powerLevelCount && gSettings.powerLevels[earned].scoreCost <= score)
++		earned++;
++	return earned;
++}
++
++void tmnxApplyRank(Player* p, int earned, bool story)
++{
++	int lives = p->lifeCount, hp = p->c.maxHP;
++	applyStoryStats(p);
++	int oldLives = p->lifeCount;
++	tmnxMaxLevel = gSettings.powerLevelCount;
++	p->powerLevel = tmnxMaxRank ? tmnxMaxLevel : story ? tmnxEarnedRank(earned, p->score) : 0;
++	loadPowerLevelUnlocks(p);
++	if (!story && !tmnxMaxRank)
++		p->unlockedSpecialAir = p->unlockedSpecialDodge = true;
++	applyStoryStats(p);
++	// Preserve damage, knockouts and spent lives across rank changes.
++	if (p->c.hp > 0) {
++		p->c.hp += p->c.maxHP - hp;
++		if (p->c.hp < 1) p->c.hp = 1;
++	}
++	int adjusted = lives + p->lifeCount - oldLives;
++	p->lifeCount = lives <= 0 ? lives : adjusted < 1 ? 1 : adjusted > 99 ? 99 : adjusted;
++	if (p->ninjaPowerStacks > p->maxNPStacks)
++		p->ninjaPowerStacks = p->maxNPStacks;
+ }
+ 
+--- a/source/game.c
++++ b/source/game.c
+@@ -12,4 +12,5 @@
+ //                       screen's stats, quit)
+ // (Special and taunt, the game's top face button and right shoulder, come with their moves.)
++#include <tmnx-cheats.h>
+ #include <3ds.h>
+ #include <citro2d.h>
+@@ -5562,4 +5563,5 @@
+ 							gStoryHero = h;
+ 						}
++						if (tmnxMaxRank) tmnxApplyRank(pl, pl->powerLevel, !!gStory);
+ 						if (gArcadeInfo.carry) {
+ 							pl->score = gArcadeInfo.score;
+@@ -5924,5 +5926,20 @@
+ 				playlogFlush(); // (a quiet moment, the menu on screen: the log out)
+ 			PauseInfo info = pauseInfo(scene, pl, story);
++			bool oldMaxRank = tmnxMaxRank;
+ 			int r = pauseUpdate(down, &info);
++			if (oldMaxRank != tmnxMaxRank) {
++				unsigned count = 1;
++#ifdef TMNX_LOCAL_COOP
++				if (coopActive()) count = gCoop.party.count;
++#endif
++				for (unsigned i = 0; i < count; i++) {
++					Player* actor = pl;
++#ifdef TMNX_LOCAL_COOP
++					if (i) actor = coopPlayer(i);
++#endif
++					const SaveHero* h = story && actor->chr ? saveHero(saveGet(), actor->chr->name) : NULL;
++					tmnxApplyRank(actor, h ? h->powerLevel : 0, !!story);
++				}
++			}
+ 			hudPausedTick(hud, pauseInPausedState(), FRAME_TIME);
+ 			// (ShakingChanged: the active scene's DisableCameraShake, and every scene's at its reset)
+--- a/source/worldmap.c
++++ b/source/worldmap.c
+@@ -7,4 +7,5 @@
+ //
+ // Not the port's: the blimp zones (the map has none), online play.
++#include <tmnx-cheats.h>
+ #include "worldmap.h"
+ #include "frontend.h"
+@@ -1181,4 +1182,26 @@
+ 			w->state = JUST_UNLOCKED;
+ 		processUnlocked(wi);
++	}
++	if (tmnxUnlockStages) {
++		S.justCompletedWp = -1;
++		for (int wi = 0; wi < M.wpCount; wi++) {
++			Waypoint* w = &M.wp[wi];
++			if (w->kind == WP_SIDE) {
++				if (w->state == LOCKED) setupUnlockedButHidden(w);
++			} else if (w->state != COMPLETED) {
++				setupUnlocked(w);
++			}
++			for (int d = 0; d < DIR_COUNT; d++) {
++				int dest;
++				Link* in = NULL;
++				List route = { .count = 0 };
++				if (!linkedWaypoint(wi, d, &dest, &in, &route)) continue;
++				w->linkLocked[d] = false;
++				for (int j = 0; j < route.count; j++) {
++					int ri = pieceOf(route.items[j])->revealIndex;
++					if (ri >= 0) revealShowFinal(ri);
++				}
++			}
++		}
+ 	}
+ }
