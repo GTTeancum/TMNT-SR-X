@@ -1,5 +1,20 @@
 # Recovery checkpoint: 2026-12-23 20:00 ET
 
+## Pause / restart checkpoint — 2026-12-28 20:35 ET
+
+The owner requested a reversible pause after pushing the current source work. **Do not resume or schedule additional work unless the owner explicitly requests it.** The 15-minute helper / hourly owner check-in schedule is paused. All work remains on private branch `dot-b/marvel-re`; read [AGENTS.md](AGENTS.md) before any future work. The previous verified source head is [dccd1f13ca5cdf8282f5eec1499b808b41f250e4](https://github.com/GTTeancum/TMNT-SR-X/commit/dccd1f13ca5cdf8282f5eec1499b808b41f250e4). This checkpoint includes R242 and the following complete, independently verified source-only packages since preview recovery:
+
+- [Shared JsonObservableCollection<T>.CopyTo](source-drafts/assets/recovery-shared-json-observable-copy-to/README.md), original ParisEngine #17413, 10 new host checks; previous 25 regressions excluded. Actual array copy and runtime provider are not bound.
+- [R238 original shared layer-name validation](source-drafts/mission/round238-shared-original-layer-name-validation/ROUND238.md), 92 isolated host checks. No actual editor, actor, asset or scene operation.
+- [R242 original shared default TextSelectionStyle](source-drafts/max/recovery-r242-shared-menuhelper-default-text-selection-style/ROUND242.md), 77 isolated strict host checks at O0 and O2, counted once; actual constructor/setter/resource providers remain unbound.
+
+Total 179 fresh isolated checks, no new XBE or guest run. Original managed source remains user-provided and outside Git; no original or converted assets, firmware, binaries or secrets are committed. The earlier 09:53 ET handoff is preserved below. Pending independent read-only proposals (not implemented or verified): #14158 MultiDirectionSelectionMenuControl list/float constructor prefix, #12396/#12397/#12399/#12401/#12402/#12403/#12426 shared vector conversions, #825 WaveInfo clone and #814 Group setter with canonical #9681 CollectionID clone owner. A separate pre-interruption batch failed before commit creation at a named-ID blob verification mismatch; do not retry or route that failed operation.
+
+**Normal boot and blockers:** R110 last actual normal-source Xemu run stopped at first typed CharacterInfo (phase15); previous R108 actual prefix, not a typed CharacterInfo PASS. R112 correction had 51 isolated host checks, native verification held by automated safety check. Exact selected `marvel_stage01_source_players.h` and wave `cooked_stage01_character_info.h` header mismatches remain unresolved; separate later Character.Reset #5379 IL0319+ helper operation parked. Do not retry, reroute, reconstruct, or transfer flagged operations or substitute incorrect headers. No new actual controllable gameplay proof. Independent shared EXE/managed-method source work can resume when requested; preserve original lifecycle, real providers and method order, no level-specific invented behavior, no forced user input or EULA. Achievements last possible stretch goal. 
+
+---
+
+
 ## Current takeover checkpoint — 2026-12-28 09:53 ET / 14:53 UTC
 
 Read [AGENTS.md](AGENTS.md) first. Work only on private branch `dot-b/marvel-re`. Source checkpoint immediately before this documentation update: [385c9393abbc967b31fd1d49a4cdac1c577f89dc](https://github.com/GTTeancum/TMNT-SR-X/commit/385c9393abbc967b31fd1d49a4cdac1c577f89dc). The historical notes below are retained as receipts, not current authorization to repeat an old run.
