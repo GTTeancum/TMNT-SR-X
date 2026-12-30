@@ -1,0 +1,1100 @@
+// Turtles in Time's objects and bosses, each as that game's own code runs it (the addresses are its program's, UK set).
+// Its kinds are numbered from 0x100 here, so none is taken for the first game's. Its screen counts from 0x100 at the left
+// edge to 0x240 at the right (screenX). A player's blow puts an object in state 4, as in the first game; what the arcade
+// has in its state 4 is state 6 here.
+#include "actors.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+enum { ROAMING = 2, STRIKING = 3, BLOWN = 4, REACTING = 5, SHIFTING = 6 };
+#define FRAME(mask) (gWorld.frame & (mask))
+
+static bool count(int* t) { return --*t <= 0; }
+static void show(Arc* o, int flags, uint32_t anim)
+{
+	on(o, AF_SHOWN | flags);
+	arcAnim(o, anim);
+}
+static int cosine(int dir, int size) { return (int)floorf(cosf((float)dir * (3.14159265f / 128)) * (float)size + 0.5f); } // 35e7a
+static void go(Arc* o, int dir, int vx, int vy) // 35df6
+{
+	o->vx = cosine(dir, vx);
+	o->vy = cosine(dir + 0x40, vy);
+}
+static int dirTo(const Arc* o, int x, int y) // 35ef4
+{
+	return (int)floorf(atan2f((float)((o->y >> 8) - y), (float)(x - (o->x >> 8))) * (128 / 3.14159265f) + 0.5f) & 0xFF;
+}
+static int ahead(const Arc* o, int v) { return isRight(o) ? v : -v; }
+
+// ---- The Big Apple
+
+//@ 17a > 17b
+static void poleSpawner(Arc* o) // 42a80: Foot Soldiers come down a cable (param 0) or up one, one after the other
+{
+	static const uint8_t kHowMany[8] = { 1, 2, 2, 3, 3, 4, 4, 5 };
+	switch (o->st) {
+	case 0:
+		o->back = true;
+		show(o, 0, A(0x5473e));
+		o->st = 1;
+		break;
+	case 1:
+		if (screenX(o) > 0x1E0)
+			break;
+		o->v46 = kHowMany[gWorld.rank & 7];
+		o->timer = 1;
+		o->st = 2;
+		break;
+	case 2:
+		if (!count(&o->timer))
+			break;
+		arcChild(o, 0x17B, o->param, 0, 0, o->param ? -0x60 : 0xA0);
+		o->timer = 0x6E;
+		if (count(&o->v46))
+			o->st = 3;
+		break;
+	default:
+		deleteIfGone(o);
+	}
+}
+
+//@ 17b
+static void poleRider(Arc* o) // 42b54
+{
+	int way = o->param ? 2 * 256 : -2 * 256;
+	switch (o->st) {
+	case 0:
+		o->back = true;
+		right(o, true);
+		show(o, 0, A(0x5472e));
+		sound("FootSoldier_BallChain_01");
+		o->st = 1;
+		break;
+	case 1:
+		o->z += way;
+		if (o->param ? o->z < 0x2000 : o->z > 0x2000)
+			break;
+		arcAnim(o, A(0x54736)); // (the empty hook)
+		arcSoldier(0x100, o->x + 0x1100, o->y, o->z + 0x700);
+		o->timer = o->param ? 0x14 : 0x1E;
+		o->st = 2;
+		break;
+	case 2:
+		if (count(&o->timer))
+			o->st = 3;
+		break;
+	default:
+		o->z += way;
+		if (o->param ? o->z >= 0xA000 : o->z <= -0x6000)
+			arcDelete(o);
+	}
+}
+
+//@ 133 = 19
+static void cone(Arc* o) // 13298: knocked along, taking down whoever it meets
+{
+	switch (o->st) {
+	case 0:
+		setHurt(o, 5, 0, 1, 3, 0x10, 4);
+		show(o, AF_HURTABLE, P(0x17f84));
+		o->st = 1;
+		break;
+	case 2:
+		o->x += o->vx;
+		break;
+	case BLOWN: // (away from the blow)
+		o->vx = o->gotReact & 0x80 ? 0x500 : -0x500;
+		right(o, o->vx > 0);
+		o->react = REACT_KNOCKDOWN;
+		arcAnim(o, P(0x17f88));
+		sound("Object_Cone");
+		off(o, AF_HURTABLE);
+		on(o, AF_ATTACKS);
+		o->st = 2;
+		break;
+	}
+	deleteIfGone(o);
+}
+
+//@ 138
+static void wreckingBall(Arc* o) // 1371c: up and down the deck on its chain, and down on it every so often
+{
+	enum { NEAR = 0x1600, FAR = 0x5600, UP = 0x80 * 256 };
+	if (o->st <= 2) {
+		o->y += o->vy;
+		if (o->y >= FAR || o->y < NEAR) {
+			o->y = o->y >= FAR ? FAR : NEAR;
+			o->vy = -o->vy;
+		}
+	}
+	switch (o->st) {
+	case 0:
+		setHurt(o, 5, 0, 1, 3, 0x10, 8);
+		show(o, 0, P(0x17ffc));
+		o->coll |= AC_SHADOW;
+		o->vy = 0x100;
+		o->st = 1;
+		break;
+	case 1:
+		if (screenX(o) < 0x238) {
+			o->timer = 10;
+			o->st = 2;
+		}
+		break;
+	case 2:
+		if (screenX(o) < 0xF0)
+			break;
+		if (--o->timer >= 0)
+			break;
+		o->react = 5;
+		o->damage.valid = false;
+		on(o, AF_ATTACKS);
+		o->st = 3;
+		break;
+	case 3:
+		o->z -= 8 * 256;
+		if (o->z < 0x48 * 256)
+			o->react = REACT_KNOCKDOWN;
+		if (o->z > 0)
+			break;
+		o->z = 0;
+		off(o, AF_ATTACKS);
+		sound("Boss_Land");
+		shake(3);
+		o->timer = 0x1E;
+		o->st = 7;
+		break;
+	case 7:
+		if (--o->timer < 0)
+			o->st = 8;
+		break;
+	case 8:
+		o->z += 3 * 256;
+		if (o->z < UP)
+			break;
+		o->z = UP;
+		o->timer = 0x5A;
+		o->st = 2;
+		break;
+	}
+	deleteIfGone(o);
+}
+
+//@ 150
+static void elevator(Arc* o) // 428b0: its door opens, and Foot Soldiers come out
+{
+	static const uint8_t kHowMany[8] = { 2, 3, 4, 5, 5, 6, 6, 7 };
+	enum { HOLDS = 8 }; // (the screen waits for them)
+	switch (o->st) {
+	case 0:
+		show(o, 0, A(0x54a36));
+		o->animT = 0; // (shut)
+		o->v46 = kHowMany[gWorld.rank & 7];
+		o->st = 1;
+		break;
+	case 1:
+		if (screenX(o) > 0x190)
+			break;
+		sound("Object_SlidingDoors");
+		gWorld.enemies += HOLDS;
+		o->animT = 1;
+		o->timer = 1;
+		o->st = 2;
+		break;
+	case 2:
+		if (!count(&o->timer))
+			break;
+		arcSoldier(0x100, o->x - 0x200, o->y - 0x400, 0);
+		o->timer = 0x24;
+		if (count(&o->v46)) {
+			gWorld.enemies -= HOLDS;
+			o->st = 3;
+		}
+		break;
+	default:
+		deleteIfGone(o);
+	}
+}
+
+//@ 137
+static void pizza(Arc* o) // 1361e: `param` players must be in for it to be there
+{
+	if (!o->st) {
+		if (gWorld.players < (o->param & 0x7F)) {
+			arcDelete(o);
+			return;
+		}
+		show(o, 0, P(0x17fdc));
+		o->st = 1;
+	}
+	for (int i = 0; i < gWorld.scene->playerCount; i++) {
+		Player* p = gWorld.scene->players[i];
+		if (!playerIn(p) || playerDown(p) || abs(playerX(p) - (o->x >> 8)) > 20 || abs(playerY(p) - (o->y >> 8)) > 12 || playerZ(p) > 24)
+			continue;
+		p->c.hp = p->c.maxHP;
+		sound("Object_Pizza");
+		arcDelete(o);
+		return;
+	}
+	deleteIfGone(o);
+}
+
+//@ 146 = 1b > 14f
+static void barrel(Arc* o) // 13cea: hit, it burns a second, then goes up
+{
+	switch (o->st) {
+	case 0:
+		setHurt(o, 5, 0, 1, 3, 0x10, 8);
+		show(o, AF_HURTABLE, P(0x18014));
+		o->st = 1;
+		break;
+	case BLOWN:
+		off(o, AF_HURTABLE);
+		arcAnim(o, P(0x1800c));
+		sound("Object_Barrel_Hit");
+		o->timer = 0x3C;
+		o->st = 2;
+		return;
+	case 2:
+		if (!count(&o->timer))
+			return;
+		arcAnim(o, P(0x18010));
+		arcChild(o, 0x14F, 1, 0, -2, 0);
+		sound("Object_ExplodingBarrel");
+		shake(3);
+		o->st = 3;
+		return;
+	case 3:
+		if (animDone(o))
+			arcDelete(o);
+		return;
+	}
+	deleteIfGone(o);
+}
+
+//@ 14f
+static void explosion(Arc* o) // 145d0
+{
+	if (!o->st) {
+		setHurt(o, REACT_KNOCKDOWN, 0, 0, 3, 0x10, 6);
+		show(o, o->param ? AF_ATTACKS : 0, P(0x17fb8));
+		o->fire = true;
+		o->st = 1;
+	} else if (animDone(o)) {
+		arcDelete(o);
+	}
+}
+
+//@ 14c > 148
+static void giantKrang(Arc* o) // 14a90: rises behind the deck, bobs, and fires from his eyes
+{
+	static const int8_t kBob[32] = { -16, -16, -15, -15, -14, -13, -11, -9, -7, -5, -3, -2, -1, -1, 0, 0,
+		                             0, 0, -1, -1, -2, -3, -5, -7, -9, -11, -13, -14, -15, -15, -16, -16 };
+	enum { HOLDS = 10 };
+	switch (o->st) {
+	case 0:
+		o->z = -0x70 * 256;
+		o->back = true;
+		o->st = 1;
+		break;
+	case 1:
+		if (screenX(o) >= 0x200)
+			break;
+		show(o, 0, P(0x18090));
+		gWorld.enemies += HOLDS;
+		sound("VO\\Krang\\Invincible_Laugh");
+		o->st = 2;
+		break;
+	case 2:
+		o->z += 256;
+		if (o->z < -16 * 256)
+			break;
+		o->z = -16 * 256;
+		o->phase = 10;
+		gWorld.enemies -= HOLDS;
+		o->st = 3;
+		break;
+	case 3:
+		if (++o->phase < 0x80) {
+			o->z = kBob[(o->phase & 0x7C) >> 2] * 256;
+			o->x -= 0x18;
+			break;
+		}
+		if (screenX(o) >= 0xF8) {
+			arcChild(o, 0x148, 0, -16, -3, 0x43);
+			arcChild(o, 0x148, 0, 16, -3, 0x43);
+			sound("Krang_LaserBeam");
+			shake(2);
+		}
+		o->timer = 0x3C;
+		o->st = 5;
+		break;
+	case 5:
+		if (--o->timer >= 0)
+			break;
+		o->phase = 0;
+		o->st = 3;
+		break;
+	}
+	if (o->st > 2)
+		deleteIfGone(o);
+}
+
+//@ 148
+static void eyeBeam(Arc* o) // 14cc0
+{
+	if (!o->st) {
+		setHurt(o, 6, 0, 0, 2, 0x10, 6);
+		show(o, AF_ATTACKS, P(0x18070));
+		o->timer = 0x3C;
+		o->st = 1;
+		return;
+	}
+	if (FRAME(1) == o->param)
+		on(o, AF_SHOWN);
+	else
+		off(o, AF_SHOWN);
+	if (--o->timer < 0)
+		arcDelete(o);
+}
+
+// ---- Baxter Stockman, the fly
+
+//@ 125
+static void bullet(Arc* o) // 436b0
+{
+	static const uint8_t kWay[3] = { 0x80, 0x60, 0x70 };
+	if (!o->st) {
+		int way = kWay[o->param < 3 ? o->param : 0];
+		setHurt(o, 0, 0, 0, 2, 1, 2);
+		show(o, AF_ATTACKS, o->param == 1 ? A(0x572ac) : o->param == 2 ? A(0x572bc) : A(0x5729c));
+		o->vx = -ahead(o, cosine(way, 0x600));
+		o->vz = cosine(way + 0x40, 0x600);
+		o->st = 1;
+		return;
+	}
+	if (o->st == 2) {
+		if (animDone(o))
+			arcDelete(o);
+		return;
+	}
+	if (o->z <= 0 || o->flags & AF_HAS_HIT) {
+		off(o, AF_ATTACKS);
+		arcAnim(o, A(0x572cc));
+		o->st = 2;
+		return;
+	}
+	moveAll(o);
+	deleteIfGone(o);
+}
+
+//@ 126
+static void lightning(Arc* o) // 437a8: out of his gun for as long as he fires it
+{
+	Arc* from = arcParent(o);
+	if (!from || from->st != STRIKING || (o->st && animDone(o))) {
+		arcDelete(o);
+		return;
+	}
+	if (!o->st) {
+		setHurt(o, REACT_KNOCKDOWN, 0, 0, 2, 3, 2);
+		right(o, isRight(from));
+		show(o, AF_ATTACKS, o->param ? A(0x5708a) : A(0x56fd8));
+		o->st = 1;
+	}
+	if (o->flags & AF_HAS_HIT)
+		on(from, AF_HAS_HIT);
+	o->x = from->x + ahead(o, o->param ? 0x1700 : 0x1E00);
+	o->y = from->y - 0x100;
+	o->z = from->z + (o->param ? 0x1500 : 0x2900);
+}
+
+//@ 11f
+static void droppedGun(Arc* o) // 41ffe
+{
+	if (!o->st) {
+		show(o, 0, A(0x5728c));
+		o->vx = ahead(o, 0x500);
+		o->vz = 0x200;
+		o->st = 1;
+	}
+	moveAll(o);
+	o->vz -= 0x40;
+	if (landed(o)) {
+		o->vz = -o->vz;
+		if (!o->timer++)
+			sound("Object_Barrel_Hit");
+	}
+	deleteIfGone(o);
+}
+
+//@ 115 = 1 > 125 126 11f
+// What he does by `move`: 4a-51 how he moves about (4a, 4b flying with the first gun, 4c, 4d with the second, 4e-51 the
+// same on foot), 2c-30 attacks, 4f'-58' knocked back. His fields: v48 on the ground, v30 the first gun's gone, param the
+// strength he has left, v24 until his next attack, v26 until he goes for the other side, v2d that side, v31 until he takes
+// off or lands, timer how long this move has, v40-v46 its own.
+static void backToRoam(Arc* o) // 3692a
+{
+	off(o, AF_ATTACKS);
+	on(o, AF_HURTABLE);
+	o->st = ROAMING;
+	o->timer = 0;
+}
+
+static void enter(Arc* o, int state, int move)
+{
+	o->st = state;
+	o->sub = 0;
+	o->move = move;
+	off(o, AF_HAS_HIT);
+}
+
+static void face(Arc* o) { right(o, o->dir < 0x40 || o->dir >= 0xC0); } // 36ba0
+static void flap(Arc* o) // 420a4
+{
+	o->phase = (o->phase + 4) & 0xFF;
+	if (!FRAME(63))
+		sound("Baxter_Wings");
+}
+static void sway(Arc* o) { o->z += cosine(o->phase, 0x100); } // 4208c
+
+// To `far` pixels to his side of the player
+static void toSide(Arc* o, int far, int speed)
+{
+	go(o, dirTo(o, playerX(o->target) + (o->v2d ? -far : far), playerY(o->target)), speed, speed);
+}
+
+// To the height he hovers at: true once there
+static bool toHover(Arc* o)
+{
+	int up = (o->z >> 8) - 0x50;
+	if (abs(up) <= 1)
+		return true;
+	o->vz = up < 0 ? 0x100 : -0x100;
+	moveAll(o);
+	return false;
+}
+
+// Up or down a dive's curve, on its way there
+static void curve(Arc* o, int speed, int most)
+{
+	o->v40 = o->v40 + 1 > most ? most : o->v40 + 1;
+	o->vz = cosine(o->v40, speed);
+	moveAll(o);
+}
+
+static void moveAbout(Arc* o)
+{
+	o->timer--;
+	switch (o->move) {
+	case 0x4A: // 40b40: round the player, up and down
+		flap(o);
+		face(o);
+		if (o->sub == 0) {
+			o->timer = 0xFF;
+			arcAnim(o, A(0x56eb6));
+			o->vx = o->vy = 0;
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			sway(o);
+			if (toHover(o)) {
+				o->v40 = 0xFE;
+				o->sub = 2;
+			}
+		} else {
+			o->v40 = (o->v40 + 2) & 0xFF;
+			if (!o->v40) {
+				toSide(o, 0x20, 0x200);
+				o->v40 = 0x80;
+			}
+			o->vz = cosine(o->v40, 0x200);
+			moveAll(o);
+		}
+		break;
+	case 0x4B: // 40c0c: dives past, side to side
+		flap(o);
+		face(o);
+		if (o->sub == 0) {
+			o->v46 = 8;
+			o->v40 = 0xC0;
+			o->vx = o->vy = 0;
+			arcAnim(o, A(0x56eb6));
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			if (o->z >= 0x8000) {
+				toSide(o, 0x40, 0x300);
+				o->v40 = 0x80;
+				o->v41 = 0x3C;
+				o->v44 = 2;
+				o->sub = 3;
+			} else {
+				curve(o, 0x300, 0xFF);
+			}
+		} else if (o->sub == 2) {
+			if (o->z <= 0x4000) {
+				o->vx = o->v2d ? -0x200 : 0x200;
+				o->vy = 0;
+				o->v40 = 0xC0;
+				o->v41 = 0x3C;
+				o->v44 = 1;
+				o->sub = 3;
+			} else {
+				curve(o, 0x300, 0xBF);
+			}
+		} else {
+			sway(o);
+			if (count(&o->v41)) {
+				o->sub = (uint8_t)o->v44;
+				o->v46--;
+			}
+		}
+		o->timer = o->v46 > 0 ? 1 : 0;
+		break;
+	case 0x4C: // 40d42: circles
+		flap(o);
+		face(o);
+		if (o->sub == 0) {
+			o->timer = 0xFF;
+			arcAnim(o, A(0x56ebe));
+			o->vx = o->vy = 0;
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			sway(o);
+			if (toHover(o)) {
+				o->v40 = 0;
+				o->v41 = 1;
+				o->v44 = o->dir;
+				o->sub = 2;
+			}
+		} else {
+			if (count(&o->v41)) {
+				int way = dirTo(o, playerX(o->target) + (o->v2d ? -0x40 : 0x40), playerY(o->target));
+				o->v44 = (o->v44 + ((int8_t)(way - o->v44) >= 0 ? 8 : -8)) & 0xFF;
+				o->v41 = 4;
+				go(o, o->v44, 0x200, 0x100);
+			}
+			o->v40 = (o->v40 + 2) & 0xFF;
+			o->vz = cosine(o->v40, 0x200);
+			moveAll(o);
+		}
+		break;
+	case 0x4D: // 40e40: swoops at the player
+		flap(o);
+		face(o);
+		if (o->sub == 0) {
+			o->v40 = 0xC0;
+			arcAnim(o, A(0x56ebe));
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			if (o->z >= 0x7000) {
+				toSide(o, 0x50, 0x300);
+				o->v40 = 0x80;
+				o->sub = 2;
+			} else {
+				if (o->distX <= 4 && o->distY <= 4)
+					o->vx = o->vy = 0;
+				else
+					go(o, o->dir, 0x300, 0x300);
+				curve(o, 0x300, 0xFF);
+			}
+		} else if (o->z <= 0x4000) {
+			o->v40 = 0xC0;
+			o->sub = 1;
+		} else {
+			curve(o, 0x300, 0xBF);
+		}
+		o->timer = 1; // (until it's time to land)
+		break;
+	case 0x4E: case 0x50: { // 40f6e, 410c2: at the player, and off again once there
+		int speed = o->move == 0x4E ? 0x180 : 0x200;
+		face(o);
+		if (o->sub == 0) {
+			o->timer = 0xFF;
+			o->v40 = 1;
+			arcAnim(o, o->move == 0x4E ? A(0x56e0c) : A(0x56e42));
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			if (o->distX <= 0x10 && o->distY <= 4) {
+				o->vx = isRight(o) ? -speed : speed;
+				o->vy = 0;
+				o->v40 = 0x20;
+				o->sub = 2;
+				break;
+			}
+			if (count(&o->v40)) {
+				go(o, o->dir, speed, speed == 0x180 ? 0x100 : 0x180);
+				o->v40 = 8;
+			}
+			moveFlat(o);
+		} else {
+			if (count(&o->v40)) {
+				o->v40 = 1;
+				o->sub = 1;
+			}
+			moveFlat(o);
+		}
+		break;
+	}
+	default: { // 4102c, 41180: into line with the player first
+		int speed = o->move == 0x4F ? 0x180 : 0x200;
+		face(o);
+		if (o->sub == 0) {
+			o->timer = 0xFF;
+			o->vx = o->vy = 0;
+			arcAnim(o, o->move == 0x4F ? A(0x56e0c) : A(0x56e42));
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			o->vy = o->distY <= 3 ? 0 : o->dir & 0x80 ? speed : -speed;
+			if (!o->vy)
+				o->sub = 2;
+			else
+				moveFlat(o);
+		} else if (o->distY >= 5) {
+			o->vx = 0;
+			o->sub = 1;
+		} else {
+			o->vx = o->distX <= 2 ? 0 : ahead(o, speed);
+			moveFlat(o);
+		}
+	}
+	}
+}
+
+static void roam(Arc* o) // 4067c
+{
+	static const uint8_t kWait[8] = { 0x14, 0x12, 0x10, 0x0E, 0x0C, 0x0A, 0x08, 0x06 }; // (48cbe)
+	static const int16_t kSwitch[8] = { 0x78, 0xB4, 0xF0, 0x12C, 0x14A, 0x168, 0x1A4, 0x1E0 };
+	static const uint8_t kAttacks[4][4] = { { 6, 0x10, 0xC0, 0x2C }, { 8, 0x20, 0x78, 0x2E }, // (most depth, least and most far, which)
+		                                    { 6, 0, 0xFF, 0x2D }, { 8, 0, 0x98, 0x2F } };
+	int as = (o->v48 ? 2 : 0) + (o->v30 ? 1 : 0), x = screenX(o);
+	if (count(&o->v26)) {
+		o->v2d = !o->v2d;
+		o->v26 = arcRandom(0xB4) + 0x3C;
+	}
+	if (count(&o->v31)) {
+		o->v31 = kSwitch[arcRandom(8)];
+		off(o, AF_HURTABLE);
+		enter(o, SHIFTING, o->v48 ? 0x22 : 0x21);
+		return;
+	}
+	if (x >= 0xF0 && x <= 0x250 && !playerDown(o->target) && count(&o->v24)) {
+		const uint8_t* a = kAttacks[as];
+		o->v24 = kWait[gWorld.rank & 7];
+		if (o->distY <= a[0] && o->distX >= a[1] && o->distX <= a[2]) {
+			enter(o, STRIKING, a[3]);
+			return;
+		}
+	}
+	if (o->timer <= 0) {
+		o->move = 0x4A + 2 * as + (arcRandom(100) >= 0x28);
+		o->sub = 0;
+		o->timer = 1;
+	}
+	moveAbout(o);
+}
+
+static void fly(Arc* o) { arcAnim(o, o->v30 ? A(0x56ebe) : A(0x56eb6)); }
+
+static void shift(Arc* o)
+{
+	if (o->move == 0x23) { // 4164e: laughs at who he's hit
+		flap(o);
+		sway(o);
+		face(o);
+		if (!o->sub) {
+			on(o, AF_HURTABLE);
+			arcAnim(o, A(0x57184));
+			sound("VO\\Baxter\\Callout");
+			o->timer = 0x60;
+			o->sub = 1;
+		}
+		if (count(&o->timer))
+			backToRoam(o);
+		return;
+	}
+	flap(o);
+	if (o->move == 0x21) { // 412b8: lands
+		switch (o->sub) {
+		case 0: {
+			int middle = (o->x >> 8) + 0x1A0 - screenX(o);
+			go(o, dirTo(o, middle, 0x40), 0x200, 0x200);
+			fly(o);
+			o->sub = 1;
+			break;
+		}
+		case 1:
+			face(o);
+			o->vz = o->z < 0x5000 ? 0x80 : 0;
+			if (!o->vz) {
+				right(o, screenX(o) < 0x1A0);
+				o->vx = ahead(o, 0x200);
+				o->vy = 0;
+				o->vz = -0x374;
+				o->sub = 2;
+			}
+			moveAll(o);
+			break;
+		case 2:
+			moveAll(o);
+			if (!landed(o))
+				break;
+			sound("Baxter_Steps_01");
+			o->v48 = 1;
+			o->vx = ahead(o, 0x100);
+			o->v40 = 0x10;
+			arcAnim(o, o->v30 ? A(0x56e42) : A(0x56e0c));
+			o->sub = 3;
+			break;
+		default:
+			moveFlat(o);
+			if (count(&o->v40))
+				backToRoam(o);
+		}
+		return;
+	}
+	switch (o->sub) { // 41436: takes off
+	case 0:
+		o->v48 = 0;
+		face(o);
+		o->vy = 0;
+		o->vx = -ahead(o, 0x38);
+		o->vz = 0;
+		fly(o);
+		o->sub = 1;
+		break;
+	case 1:
+		o->x -= ahead(o, 0x400);
+		o->z += 0x1000;
+		o->vx = ahead(o, 0x180);
+		o->v40 = 0xFF - 0x100;
+		o->sub = 2;
+		break;
+	default:
+		if (o->z >= 0x6000) {
+			backToRoam(o);
+			break;
+		}
+		o->v40 = o->v40 < 0x30 ? o->v40 + 1 : 0x30;
+		o->vz = cosine(o->v40, 0x300);
+		moveAll(o);
+	}
+}
+
+static void volley(Arc* o, int param, int dx, int dy, int dz) // 41756: three shots
+{
+	if (!count(&o->v41))
+		return;
+	arcChild(o, 0x125, param, dx, dy, dz);
+	sound("Baxter_Gunshot");
+	o->v41 = 8;
+	if (count(&o->v40))
+		backToRoam(o);
+}
+
+static void zap(Arc* o, int param, int frames)
+{
+	arcChild(o, 0x126, param, 0, 0, 0);
+	sound("Baxter_CannonLaserShot");
+	o->v40 = frames;
+	o->sub++;
+}
+
+static void attack(Arc* o)
+{
+	if (!o->v48)
+		flap(o);
+	switch (o->move) {
+	case 0x2C: // 416c8: shoots down from the air
+		sway(o);
+		if (!o->sub) {
+			int up = abs((o->z >> 8) - playerZ(o->target));
+			startAttack(o, 0, 2, 1);
+			o->v44 = o->distX < (up * 0x18 + 15) / 16 ? 0 : 1;
+			arcAnim(o, o->v44 ? A(0x56fb2) : A(0x56f8c));
+			o->v40 = 3;
+			o->v41 = 1;
+			o->sub = 1;
+		} else if (o->v44) {
+			volley(o, 2, -0x30, 0, 8);
+		} else {
+			volley(o, 1, -0x24, 0, 1);
+		}
+		break;
+	case 0x2D: // 41788: and standing
+		if (!o->sub) {
+			startAttack(o, 0, 2, 1);
+			arcAnim(o, A(0x56f4c));
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			if (!animDone(o))
+				break;
+			o->v40 = 3;
+			o->v41 = 1;
+			arcAnim(o, A(0x56f66));
+			o->sub = 2;
+		} else {
+			volley(o, 0, -0x1E, 0, 0x22);
+		}
+		break;
+	case 0x2E: case 0x30: // 417ec, 4154e: lightning from the air (0x30: up there first)
+		if (o->move == 0x30 && o->sub < 3) {
+			if (!o->sub) {
+				if (o->v48) {
+					face(o);
+					arcAnim(o, A(0x56eae));
+				}
+				o->v48 = 0;
+				o->vx = o->vy = 0;
+				o->sub = 2;
+			} else {
+				o->z += 0x200;
+				if (o->z >= 0x6000)
+					o->sub = 3;
+			}
+			break;
+		}
+		sway(o);
+		if (o->sub == (o->move == 0x30 ? 3 : 0)) {
+			startAttack(o, 0, 2, 3);
+			arcAnim(o, o->move == 0x30 ? A(0x56ec6) : A(0x56f08));
+			o->sub = 4;
+		} else if (o->sub == 4) {
+			if (animDone(o))
+				zap(o, 1, 0x2B);
+		} else if (count(&o->v40)) {
+			if (o->flags & AF_HAS_HIT && o->move == 0x2E)
+				enter(o, SHIFTING, 0x23);
+			else
+				backToRoam(o);
+		}
+		break;
+	default: // 41882: and standing
+		if (!o->sub) {
+			startAttack(o, 0, 2, 3);
+			arcAnim(o, A(0x56f2a));
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			if (animDone(o))
+				zap(o, 0, 0x2D);
+		} else if (count(&o->v40)) {
+			backToRoam(o);
+		}
+	}
+}
+
+static int perPlayers(const uint8_t t[4])
+{
+	int n = gWorld.players;
+	return t[n < 1 ? 0 : n > 4 ? 3 : n - 1];
+}
+
+static int stunNow(void) // 48cb6: his strength and what he takes before he's knocked back, by the difficulty
+{
+	static const uint8_t kStun[4] = { 0x18, 0x1E, 0x24, 0x2A };
+	return kStun[gWorld.scene->difficulty & 3];
+}
+
+static void blown(Arc* o) // 4081a
+{
+	static const uint8_t kMoves[12] = { 0x51, 0x51, 0x55, 0x4F, 0x53, 0x57, 0x52, 0x52, 0x56, 0x50, 0x54, 0x58 };
+	static const uint8_t kTakes[4] = { 8, 7, 6, 6 };
+	off(o, AF_HURTABLE | AF_ATTACKS);
+	sound("VO\\Baxter\\Groan");
+	bool behind = ((o->gotReact & 0x80) != 0) == isRight(o);
+	int i = (behind ? 0 : 6) + (o->v48 ? 3 : 0), move;
+	if (o->stun > 0) {
+		move = kMoves[i];
+	} else {
+		int takes = perPlayers(kTakes);
+		o->param = (uint8_t)(o->param > takes ? o->param - takes : 0);
+		if (!o->param) {
+			enter(o, REACTING, 0x59);
+			return;
+		}
+		o->stun = stunNow();
+		i++;
+		if (!o->v30 && o->param < o->v2f) {
+			o->v30 = 1;
+			i++;
+		}
+		move = kMoves[i];
+	}
+	enter(o, REACTING, move);
+}
+
+static void react(Arc* o)
+{
+	static const uint8_t kFromAir[4] = { 0, 0x1E, 0x28, 0x32 }, kStanding[4] = { 0, 0x0F, 0x14, 0x19 };
+	if (o->move == 0x59) { // 41da8: beaten
+		switch (o->sub) {
+		case 0:
+			arcBeaten(o, BOSS_SCORE);
+			gWorld.bosses--;
+			gWorld.allClear = true;
+			if (gAudioHooks && gAudioHooks->stopMusic)
+				gAudioHooks->stopMusic(1);
+			sound("VO\\Baxter\\KO");
+			o->vx = o->vy = 0;
+			o->vz = 0x200;
+			arcAnim(o, A(0x5724a));
+			o->sub = 1;
+			break;
+		case 1:
+			moveAll(o);
+			o->vz -= 0x40;
+			if (!landed(o))
+				break;
+			arcAnim(o, A(0x57252));
+			sound("Boss_Land");
+			o->sub = 2;
+			break;
+		case 2:
+			if (animDone(o)) {
+				o->v40 = 0x78;
+				o->sub = 3;
+			}
+			break;
+		default:
+			if (!(o->v40 & 0x10) && FRAME(1))
+				off(o, AF_SHOWN);
+			else
+				on(o, AF_SHOWN);
+			if (count(&o->v40))
+				leave(o);
+		}
+		return;
+	}
+	bool behind = o->move == 0x4F || o->move == 0x51 || o->move == 0x53 || o->move == 0x55 || o->move == 0x57;
+	if (!o->sub) {
+		o->sub = 1;
+		o->v40 = o->move <= 0x50 ? 0xC : 0x20;
+		if (o->move <= 0x50)
+			o->vx = 0;
+		else
+			o->vx = ahead(o, (behind ? 1 : -1) * (o->move == 0x53 || o->move == 0x54 ? 0x500 : 0x400));
+		o->vy = o->vz = 0;
+		switch (o->move) {
+		case 0x4F: case 0x53: arcAnim(o, o->v30 ? A(0x57164) : A(0x5715c)); break;
+		case 0x50: case 0x54: arcAnim(o, o->v30 ? A(0x5717c) : A(0x57174)); break;
+		case 0x51: arcAnim(o, o->v30 ? A(0x57134) : A(0x5712c)); break;
+		case 0x52: arcAnim(o, o->v30 ? A(0x5714c) : A(0x57144)); break;
+		case 0x55: arcAnim(o, A(0x57124)); break;
+		case 0x56: arcAnim(o, A(0x5713c)); break;
+		case 0x57: arcAnim(o, A(0x57154)); break;
+		default: arcAnim(o, A(0x5716c)); break;
+		}
+		if (o->move >= 0x55)
+			arcChild(o, 0x11F, 0, 0, 0, 0x1C);
+	}
+	moveFlat(o);
+	slowDown(o, o->move == 0x53 || o->move == 0x54 ? 0x28 : 0x20, 0, 0);
+	o->vz = 0;
+	if (!count(&o->v40))
+		return;
+	if (o->move >= 0x55) {
+		enter(o, STRIKING, 0x30);
+	} else if (o->v30 && (o->move == 0x50 || o->move == 0x52) && arcRandom(100) < perPlayers(o->move == 0x50 ? kStanding : kFromAir)) {
+		enter(o, STRIKING, o->move == 0x50 ? 0x2F : 0x2E);
+	} else {
+		if (o->move == 0x53 || o->move == 0x54)
+			o->v31 = o->v31 / 4 + 1; // (off the ground soon)
+		backToRoam(o);
+	}
+}
+
+static void baxter(Arc* o)
+{
+	static const uint8_t kStrength[4] = { 0x30, 0x40, 0x50, 0x60 };
+	if (!o->target || count(&o->t23)) {
+		o->t23 = 0x3C;
+		if (gWorld.players || !o->target)
+			o->target = nearestPlayer(o);
+	}
+	distTo(o, o->target);
+	switch (o->st) {
+	case 0: // 405e8
+		o->boss = true;
+		gWorld.bosses++;
+		gWorld.enemies++;
+		setHurt(o, 0, 0, stunNow(), 0, 0, 6);
+		o->param = kStrength[gWorld.scene->difficulty & 3];
+		o->v2f = o->param / 2;
+		o->v31 = 0x12C;
+		o->v24 = o->v26 = 1;
+		o->st = 1;
+		break;
+	case 1: // 41216: he's in once he's the only one left
+		if (!o->sub) {
+			if (arcSoldiersIn() || gWorld.enemies > 1 || !gWorld.listDone)
+				break;
+			o->x = (gWorld.scroll + 64) * 256;
+			o->z = 0x6000;
+			o->vx = -0x180;
+			o->vy = 0;
+			show(o, AF_HURTABLE, A(0x56eb6));
+			o->coll |= AC_SHADOW;
+			if (gAudioHooks && gAudioHooks->playMusic)
+				gAudioHooks->playMusic("BOSS_Main_Loop_A", "", true, false, 1);
+			o->v40 = 0x56;
+			o->sub = 1;
+			break;
+		}
+		flap(o);
+		sway(o);
+		moveFlat(o);
+		if (count(&o->v40)) {
+			sound("VO\\Baxter\\Science");
+			backToRoam(o);
+		}
+		break;
+	case ROAMING:  roam(o); break;
+	case STRIKING: attack(o); break;
+	case BLOWN:    blown(o); break;
+	case REACTING: react(o); break;
+	default:       shift(o);
+	}
+}
+
+// Shredder's Revenge's own animations for him. It has him only flying or hovering: on foot he hovers low
+static const char* baxterSprite(const Arc* o)
+{
+	switch (o->st) {
+	case STRIKING:
+		if (o->move == 0x2C || o->move == 0x2D)
+			return o->move == 0x2D && o->sub < 2 ? "Quickfirestart" : "Quickfireactive";
+		return o->move == 0x30 && o->sub < 3 ? "Idlewings" : o->sub <= (o->move == 0x2F ? 1 : 4) ? "Quickfirestart" : o->move == 0x2F ? "Quickfireend" : "Quickfireloop";
+	case BLOWN: return "Hitstun";
+	case REACTING:
+		return o->move != 0x59 ? "Hitstun" : o->sub <= 1 ? "Falldescending" : "Ko";
+	case SHIFTING:
+		return o->move == 0x23 ? "Introangryloop" : "Idlewings";
+	default: return "Idlewings";
+	}
+}
+
+const char* arcTimeSprite(const Arc* o) { return o->kind == 0x115 ? baxterSprite(o) : NULL; }
+
+bool arcTimeBoss(int kind) { return kind == 0x115; }
+
+ArcThink arcTimeThink(int kind)
+{
+	switch (kind) {
+	case 0x115: return baxter;
+	case 0x11F: return droppedGun;
+	case 0x125: return bullet;
+	case 0x126: return lightning;
+	case 0x133: return cone;
+	case 0x137: return pizza;
+	case 0x138: return wreckingBall;
+	case 0x146: return barrel;
+	case 0x148: return eyeBeam;
+	case 0x14C: return giantKrang;
+	case 0x14F: return explosion;
+	case 0x150: return elevator;
+	case 0x17A: return poleSpawner;
+	case 0x17B: return poleRider;
+	default: return NULL;
+	}
+}

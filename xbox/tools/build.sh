@@ -31,7 +31,7 @@ if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; th
   flags+=(-DTMNX_LOCAL_COOP)
   coop_usb_include=(-I"$lib/usb/libusbohci/inc" -I"$lib/usb/libusbohci_xbox" '-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"')
 fi
-includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source")
+includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source" -I"$x/arcade")
 shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
 # No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
 objects=(); skip='^(libctru_apt|crash|drawcall|pal)$'; n=0
@@ -41,6 +41,7 @@ for f in "$stage"/source/*.c; do
 done
 [[ $n == 60 ]]
 platform=("${flags[@]}" -O2 -DXBOX "${includes[@]}" -I"$sdl/include" -I"$x/render" -I"$x/sound")
+for k in arcade actors hazards bosses time film; do nxdk-cc "${shared[@]}" -c "$x/arcade/$k.c" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); done
 for k in xbox_fs decimal; do nxdk-cc "${platform[@]}" -c "$x/src/$k.c" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); done
 nxdk-cc "${flags[@]}" -O2 -fno-builtin -c "$x/src/memory.c" -o "$obj/memory.obj"
 nxdk-cc "${platform[@]}" "${coop_usb_include[@]}" -O1 -DTMNX_ADAPTIVE_SCANOUT -c "$x/src/runtime.c" -o "$obj/runtime.obj"

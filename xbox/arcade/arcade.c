@@ -1,0 +1,544 @@
+// The arcade level logic: when, where and how many enemies come in, as the arcade games' own code does it
+// (TMNT: 0x47A34, the spawn list; 0x6A46, the rank), written for the shared engine's scene. The soldiers are Shredder's
+// Revenge's; everything else on the list is the arcade's own (actors.c, hazards.c, bosses.c).
+#include "arcade.h"
+
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "actors.h"
+#include "camera.h"
+#include "physics.h"
+#include "data.h"
+#include "enemy.h"
+#include "fx.h"
+#include "pal.h"
+#include "player.h"
+#ifdef ARCADE_TEST
+unsigned long DbgPrint(const char* format, ...);
+#define printf DbgPrint // (xemu's serial log)
+#endif
+
+// arcade/Stage_NN.arc, written by xbox/arcade/build_campaign.py (little-endian)
+#define ARC_MAGIC   0x43524154u // "TARC"
+#define ARC_VERSION 3
+typedef struct {
+	uint32_t magic;
+	uint16_t version, poolCount, spawnCount, nextStage;
+	int16_t  scrollStart, scrollEnd; // the screen's right edge in the level, as the area starts and at its end
+	int16_t  floorBase;              // the level's y of the arcade's depth 0 (its depths count upward)
+	uint8_t  area, lastKind;         // the arcade's area (ARC_TIME more for Turtles in Time's); who comes once everyone's beaten (0: no one)
+	uint16_t keyCount, stepCount;    // the objects' animations and their steps
+	int16_t  scrollRate;             // the screen moves by itself: so many pixels a frame (0: with the players)
+	int16_t  exitKind;               // what plays out once the area's clear, before it ends (0: nothing)
+	uint16_t cycleCount;             // the picture's colors that change
+	uint16_t crowd;                  // with so many in, the screen waits (0: never): crowdNow
+	uint8_t  soldierPools[128];      // each arcade kind's pool of soldiers (ARC_NO_POOL: none)
+} ArcHeader;                         // then the pools' names (ARC_NAME each), the animations (a key and a step each),
+#define ARC_TIME 0x40
+#define ARC_NAME 48                  // their steps, the spawns, then the colors: each an
+                                     // ArcColor (its mark in the picture, how many steps) and its steps (frames, color)
+typedef struct {
+	int16_t scroll, depth, height;
+	uint8_t flags, kind, param, offset; // (offset: how far off the screen it comes in, 0x53A5E)
+} ArcSpawn;
+typedef struct { uint8_t rgb[3], count; } ArcColor;
+typedef struct { uint8_t frames, rgb[3]; } ArcColorStep;
+_Static_assert(sizeof(ArcHeader) == 160, "ArcHeader layout");
+_Static_assert(sizeof(ArcSpawn) == 10, "ArcSpawn layout");
+_Static_assert(sizeof(ArcStep) == 14, "ArcStep layout");
+
+enum { SPAWN_RANK = 0x0F, SPAWN_GROUP = 0x30, SPAWN_FROM_LEFT = 0x40 };
+#define ARC_NO_POOL      0xFF
+#define ARC_MAX_POOLS    16
+#define ARC_GROUPS       4
+#define ARC_GROUP_MAX    12
+#define ARC_LEFT         32    // where the arcade's screen starts in its levels: some have nothing drawn before it
+#define ARC_BODY         8     // how far a soldier's body reaches up and down the floor
+#define ARC_LEAD         64    // how far past the leading player the arcade's screen reaches (it scrolls from there)
+#define ARC_MAX_RANK     7
+#define ARC_FRAME_RATE   60
+#define ARC_MARGIN       16    // how far off the screen what comes in is placed (0x53A5E)
+#define ARC_LOOSE        12    // the soldiers that come out of something, not off the list
+#define ARC_GIVE_UP      600   // frames with no one left before the count of enemies is no longer believed
+#define ARC_MAX_COLORS   32
+#define ARC_RANK_FRAMES  8192  // the rank goes up by one each time this many frames pass
+static const uint8_t kGroupSlots[ARC_GROUPS] = { 12, 8, 8, 8 }; // (0x47BDE)
+
+int gArcadeCampaign;
+
+static struct {
+	void*            blob;
+	const ArcHeader* head;
+	const ArcSpawn*  spawns;
+	int              pools[ARC_MAX_POOLS];
+	SceneObject*     slots[ARC_GROUPS][ARC_GROUP_MAX]; // the enemies in, by the arcade's object groups
+	SceneObject*     loose[ARC_LOOSE];
+	Scene*           scene;
+	int              next, nextObject, scroll; // (the list is gone through twice: the soldiers, the objects)
+	int              frames, alone;
+	float            time;
+	size_t           size;
+	struct {
+		const ArcColorStep* steps;
+		uint8_t*            entry; // in the stage's palette
+		int                 count, step, left;
+	} colors[ARC_MAX_COLORS];
+	int              colorCount;
+	const uint8_t*   palettes;     // (the stage's)
+	int              paletteCount;
+	bool             ended, lastCame, exitCame, cleared, gaveUp, held;
+} gArc;
+
+int arcadeFirstStage(int campaign)
+{
+#ifdef ARCADE_TEST
+	extern int arcadeTestStage(void);
+	if (campaign == ARCADE_TMNT && arcadeTestStage())
+		return arcadeTestStage();
+#endif
+	return campaign == ARCADE_TURTLES_IN_TIME ? ARCADE_TIME_STAGE : ARCADE_TMNT_STAGE;
+}
+
+static void listPath(char* out, size_t size, int stage) { snprintf(out, size, "arcade/Stage_%02d.arc", stage); }
+
+static void* readHeader(int stage, size_t* size)
+{
+	char path[40];
+	listPath(path, sizeof(path), stage);
+	uint8_t* blob = dataReadFile(path, size);
+	const ArcHeader* h = (const ArcHeader*)blob;
+	if (blob && (*size < sizeof(*h) || h->magic != ARC_MAGIC || h->version != ARC_VERSION || h->poolCount > ARC_MAX_POOLS ||
+	             *size < sizeof(*h) + (size_t)h->poolCount * ARC_NAME + (size_t)h->keyCount * 8 +
+	                         (size_t)h->stepCount * sizeof(ArcStep) + (size_t)h->spawnCount * sizeof(ArcSpawn))) {
+		printf("%s: damaged\n", path);
+		free(blob);
+		blob = NULL;
+	}
+	return blob;
+}
+
+bool arcadeInstalled(int campaign)
+{
+	size_t size;
+	void* blob = readHeader(arcadeFirstStage(campaign), &size);
+	free(blob);
+	return blob != NULL;
+}
+
+int arcadeNextStage(int stage)
+{
+	size_t size;
+	ArcHeader* h = readHeader(stage, &size);
+	int next = h ? h->nextStage : 0;
+	free(h);
+	return next;
+}
+
+void arcadeStop(void)
+{
+	actorsStop();
+	free(gArc.blob);
+	memset(&gArc, 0, sizeof(gArc));
+}
+
+void arcadeStart(Scene* s, int stage)
+{
+	arcadeStop();
+	if (!ARCADE_STAGE(stage))
+		return;
+	size_t size;
+	uint8_t* blob = readHeader(stage, &size);
+	if (!blob)
+		return;
+	gArc.blob = blob;
+	gArc.size = size;
+	gArc.head = (const ArcHeader*)blob;
+	const char* names = (const char*)(blob + sizeof(ArcHeader));
+	const uint32_t* keys = (const uint32_t*)(names + gArc.head->poolCount * ARC_NAME);
+	const ArcStep* steps = (const ArcStep*)(keys + 2 * gArc.head->keyCount);
+	gArc.spawns = (const ArcSpawn*)(steps + gArc.head->stepCount);
+	for (int i = 0; i < gArc.head->poolCount; i++) {
+		gArc.pools[i] = scenePoolIndex(s, names + i * ARC_NAME);
+		if (gArc.pools[i] < 0)
+			printf("arcade: no pool %s\n", names + i * ARC_NAME);
+	}
+	gArc.scene = s;
+	gArc.scroll = gArc.head->scrollStart;
+	for (int i = 0; i < s->playerCount; i++) { // (the engine tells those an intro brings in of the level's end: these have none)
+		bool linked = false;
+		for (int k = 0; k < s->linkCount[MSG_LEVEL_COMPLETE]; k++)
+			linked |= s->links[MSG_LEVEL_COMPLETE][k] == &s->players[i]->c.obj;
+		if (!linked)
+			playerLinkMessages(s->players[i]);
+	}
+	actorsStart(s, gArc.head->area, gArc.head->floorBase, keys, gArc.head->keyCount, steps);
+	gWorld.sequel = gArc.head->area >= ARC_TIME;
+	for (int i = 0; i < 6 && gArc.head->area < 2; i++) // (the fire lane, and the smoke in the second)
+		if (i < 3 || gArc.head->area == 1)
+			arcNew(0xF0, i, 0, 0, 0);
+	if (gArc.head->area == 1)
+		arcNew(0xF3, 0, (224 - ARC_LAYER_DX) * 256, 0x6000, 0); // (April: 0x1e38a)
+	printf("arcade: stage %d, %d spawns\n", stage, gArc.head->spawnCount);
+}
+
+void arcadeColors(Stage* st)
+{
+	if (!gArc.blob || !st->palettes)
+		return;
+	gArc.palettes = st->palettes;
+	gArc.paletteCount = st->hdr->paletteGroups;
+	const uint8_t *at = (const uint8_t*)(gArc.spawns + gArc.head->spawnCount), *end = (const uint8_t*)gArc.blob + gArc.size;
+	for (int i = 0; i < gArc.head->cycleCount; i++) {
+		const ArcColor* c = (const ArcColor*)at;
+		const ArcColorStep* steps = (const ArcColorStep*)(at + sizeof(*c));
+		if (end - at < (int)sizeof(*c) || !c->count || end - (const uint8_t*)steps < c->count * (int)sizeof(*steps)) {
+			printf("arcade: damaged colors\n");
+			return;
+		}
+		for (int k = 0; k < gArc.paletteCount * 256; k++) { // (in each palette that has it: the picture's own copy)
+			uint8_t* entry = (uint8_t*)st->palettes + 4 * k;
+			if (k % 256 && !memcmp(entry, c->rgb, 3) && gArc.colorCount < ARC_MAX_COLORS) {
+				gArc.colors[gArc.colorCount].steps = steps;
+				gArc.colors[gArc.colorCount].entry = entry;
+				gArc.colors[gArc.colorCount].step = -1;
+				gArc.colors[gArc.colorCount++].count = c->count;
+			}
+		}
+		at = (const uint8_t*)(steps + c->count);
+	}
+	printf("arcade: %d of %d changing colors in the picture\n", gArc.colorCount, gArc.head->cycleCount);
+}
+
+// 0x9908
+static void tickColors(void)
+{
+	bool changed = false;
+	for (int i = 0; i < gArc.colorCount; i++) {
+		if (--gArc.colors[i].left > 0)
+			continue;
+		gArc.colors[i].step = (gArc.colors[i].step + 1) % gArc.colors[i].count;
+		const ArcColorStep* now = &gArc.colors[i].steps[gArc.colors[i].step];
+		gArc.colors[i].left = now->frames;
+		memcpy(gArc.colors[i].entry, now->rgb, 3);
+		changed = true;
+	}
+	for (int i = 0; i < gArc.paletteCount && changed; i++)
+		palForget(gArc.palettes + i * 1024); // (what's drawing knows a palette by where it is)
+}
+
+// 0x6A46: the difficulty setting, one for each player in and one for each stretch of time
+static int rankNow(const Scene* s)
+{
+	int rank = s->difficulty + s->playerCount + (int)(gArc.time * ARC_FRAME_RATE / ARC_RANK_FRAMES);
+	return rank > ARC_MAX_RANK ? ARC_MAX_RANK : rank;
+}
+
+static bool slotFree(const SceneObject* o) { return !o || o->disposed; }
+
+// Before anything spawns: the slots of enemies gone back to their pool freed (the same object may come in again, in
+// another slot), and those just placed sent in, wherever the screen has moved to since (left to themselves they wait
+// for the camera to see the spot, which it may already have passed)
+static void tickSlots(Scene* s)
+{
+	for (int g = 0; g < ARC_GROUPS; g++)
+		for (int i = 0; i < kGroupSlots[g]; i++) {
+			SceneObject** slot = &gArc.slots[g][i];
+			if (slotFree(*slot))
+				*slot = NULL;
+			else if (((Enemy*)*slot)->spawnState == SPAWN_WAITING_TO_SPAWN)
+				enemyForceSpawn((Enemy*)*slot, s);
+		}
+	for (int i = 0; i < ARC_LOOSE; i++)
+		if (slotFree(gArc.loose[i]))
+			gArc.loose[i] = NULL;
+}
+
+// 0x47BAC: a free slot of the record's group
+static SceneObject** freeSlot(int group)
+{
+	for (int i = 0; i < kGroupSlots[group]; i++)
+		if (slotFree(gArc.slots[group][i]))
+			return &gArc.slots[group][i];
+	return NULL;
+}
+
+int arcSoldiersIn(void)
+{
+	int n = 0;
+	for (int g = 0; g < ARC_GROUPS; g++)
+		for (int i = 0; i < kGroupSlots[g]; i++)
+			n += !slotFree(gArc.slots[g][i]);
+	for (int i = 0; i < ARC_LOOSE; i++)
+		n += !slotFree(gArc.loose[i]);
+	return n;
+}
+
+// Floor under all of someone standing there: on the very edge, half in the wall, he'd never move
+static bool standsAt(const Scene* s, float x, float y)
+{
+	uint16_t flags;
+	return physicsHeightAt(s->map, x, y - ARC_BODY, &flags) < 1000 && physicsHeightAt(s->map, x, y, &flags) < 1000 &&
+	       physicsHeightAt(s->map, x, y + ARC_BODY, &flags) < 1000;
+}
+
+// The nearest depth to y where he can: the arcade's own list puts some behind walls, for its own way in
+static float onFloor(const Scene* s, float x, float y)
+{
+	for (int d = 0; s->map && d < 400; d += 4) {
+		if (standsAt(s, x, y + (float)d))
+			return y + (float)d;
+		if (standsAt(s, x, y - (float)d))
+			return y - (float)d;
+	}
+	return y;
+}
+
+static int soldierPool(int kind)
+{
+	int i = gArc.head->soldierPools[kind & 0x7F];
+	return i < gArc.head->poolCount ? gArc.pools[i] : -1;
+}
+
+// A soldier out of something: there and then, in the fight at once
+SceneObject* arcSpawnSoldier(Scene* s, int kind, float x, float y, float z)
+{
+	int at = 0;
+	while (at < ARC_LOOSE && !slotFree(gArc.loose[at]))
+		at++;
+	SceneObject* o = at < ARC_LOOSE ? sceneSpawnPooled(s, soldierPool(kind), (Vec3){ x, onFloor(s, x, y), z }) : NULL;
+	if (!o)
+		return NULL;
+	Enemy* e = (Enemy*)o;
+	const Player* p = s->playerCount ? s->players[0] : NULL;
+	charSetFlipped(&e->c, p && p->c.obj.pos.x < x);
+	e->strategy = STRAT_CHARGE_IMMEDIATE_FROM_SPAWN;
+	enemyInitState(e, s);
+	charSetBodyEnabled(&e->c, s, true);
+	charSetVisible(&e->c, true);
+	e->c.shadowVisible = !e->hasShadowOff;
+	e->c.displacementEnabled = true;
+	return gArc.loose[at] = o;
+}
+
+// The enemy at its depth, just inside the edge it comes from: its run-in starts it beyond
+static SceneObject* spawn(Scene* s, const ArcSpawn* r)
+{
+	bool left = r->flags & SPAWN_FROM_LEFT;
+	Rect z = sceneScreenZone(s);
+	Vec3 at = { left ? (float)z.x + 1 : (float)(z.x + z.w) - 2, (float)(gArc.head->floorBase - r->depth), 0 };
+	at.y = onFloor(s, at.x, onFloor(s, at.x + (left ? -64 : 64), at.y)); // (it starts past the edge)
+	SceneObject* o = sceneSpawnPooled(s, soldierPool(r->kind), at);
+	if (o)
+		o->flipped = !left;
+	return o;
+}
+
+static int  kindOf(const ArcSpawn* r) { return r->kind + (gWorld.sequel ? ARC_SEQUEL : 0); }
+static bool isObject(const ArcSpawn* r) { return arcKnown(kindOf(r)); }
+
+// The sequel's 32B26: how many can be in before the screen waits for them
+static int crowdNow(void) { return (gArc.head->crowd >> 3 * (gWorld.rank < 4 ? gWorld.rank : 4) & 7) + 1; }
+
+static void holdScreen(Scene* s, bool hold)
+{
+	if (gArc.held == hold)
+		return;
+	gArc.held = hold;
+	StageCamera* c = s->camera;
+	int zone[4] = { (int)c->x, (int)c->y, CAMERA_FRAME_W, CAMERA_FRAME_H };
+	if (hold)
+		cameraSetBlock(c, zone, c->pathRatio, c->pathRatio);
+	else
+		cameraClearBlock(c);
+}
+
+// 0x47A34: at most one record a frame, once the screen has reached it and a slot is free
+static void nextSpawn(Scene* s)
+{
+	while (gArc.next < gArc.head->spawnCount && isObject(&gArc.spawns[gArc.next]))
+		gArc.next++;
+	if (gArc.next >= gArc.head->spawnCount)
+		return;
+	const ArcSpawn* r = &gArc.spawns[gArc.next];
+	if (gArc.scroll < r->scroll)
+		return;
+	if ((r->flags & SPAWN_RANK) <= gWorld.rank && soldierPool(r->kind) >= 0) {
+		SceneObject** slot = freeSlot((r->flags & SPAWN_GROUP) >> 4);
+		if (!slot)
+			return;
+		SceneObject* o = spawn(s, r);
+		if (!o) // (the pool's all in: as for a full group)
+			return;
+		*slot = o;
+	}
+	gArc.next++;
+}
+
+// The arcade's own objects: each where the arcade has it. Shredder's Revenge shows more of the level than the arcade's
+// screen, so they're placed as its own edge gets there, not as the arcade's would
+static void nextObjects(Scene* s)
+{
+	Rect z = sceneScreenZone(s);
+	int edge = gArc.head->scrollRate ? gArc.scroll : z.x + z.w > gArc.scroll ? z.x + z.w : gArc.scroll;
+	for (; gArc.nextObject < gArc.head->spawnCount; gArc.nextObject++) {
+		const ArcSpawn* r = &gArc.spawns[gArc.nextObject];
+		if (edge < r->scroll)
+			return;
+		if (!isObject(r) || (r->flags & SPAWN_RANK) > gWorld.rank)
+			continue;
+		if (gArc.head->scrollRate && actorsOf(0x43) + actorsOf(0x69) >= kGroupSlots[(r->flags & SPAWN_GROUP) >> 4])
+			return; // (the road's enemies are all objects: a group's worth at a time, as for the soldiers)
+		bool left = r->flags & SPAWN_FROM_LEFT;
+		int x = left ? z.x - r->offset : gArc.head->scrollRate ? z.x + z.w + r->offset : r->scroll + r->offset - (gWorld.sequel ? 0 : ARC_LAYER_DX);
+		Arc* o = arcNew(kindOf(r), r->param, x * 256, r->depth * 256, r->height * 256);
+		if (!o)
+			return; // (full: when there's room)
+	}
+}
+
+static bool everyoneGone(void)
+{
+	if (gArc.next < gArc.head->spawnCount || gArc.nextObject < gArc.head->spawnCount || gArc.scroll < gArc.head->scrollEnd ||
+	    arcSoldiersIn())
+		return false;
+	if (actorsBosses())
+		return false;
+	if (gWorld.enemies <= 0 || gArc.cleared)
+		return true;
+	SceneObject* left[ARC_OBJECTS];
+	Rect z = sceneScreenZone(gArc.scene);
+	for (int i = actorsTargets(left, ARC_OBJECTS); i-- > 0;)
+		if (left[i]->pos.x >= (float)z.x && left[i]->pos.x < (float)(z.x + z.w))
+			gArc.alone = 0; // (there's one to be hit)
+	if (++gArc.alone <= ARC_GIVE_UP)
+		return false;
+	gArc.gaveUp = true;
+	return true; // (one that left without being counted out)
+}
+
+// 6131D: the last boss beaten, the soldiers with him go too
+static void clearSoldiers(Scene* s)
+{
+	for (int g = 0; g < ARC_GROUPS; g++)
+		for (int i = 0; i < kGroupSlots[g]; i++)
+			if (!slotFree(gArc.slots[g][i]))
+				enemyDespawn((Enemy*)gArc.slots[g][i], s);
+	for (int i = 0; i < ARC_LOOSE; i++)
+		if (!slotFree(gArc.loose[i]))
+			enemyDespawn((Enemy*)gArc.loose[i], s);
+}
+
+SceneObject* arcadeCutsceneLock(const Scene* s)
+{
+	return gArc.blob && s == gArc.scene && gWorld.watching && s->playerCount ? &s->players[0]->c.obj : NULL;
+}
+
+void arcadeHoldView(float* x, float* y)
+{
+	if (!gArc.blob)
+		return;
+	if (!gArc.head->scrollRate && *x < ARC_LEFT)
+		*x = ARC_LEFT;
+	if (gArc.head->area < 2)
+		*y = 16;
+	else if (gArc.head->area == 4 || gWorld.sequel) // (its picture has nothing over the arcade's own screen)
+		*y = 32;
+}
+
+bool arcadeHoldsGo(const Scene* s)
+{
+	return gArc.blob && s == gArc.scene &&
+	       (gArc.held || gArc.scroll >= gArc.head->scrollEnd || arcSoldiersIn() || actorsBosses() || gWorld.enemies > 0);
+}
+
+void arcadeTick(Scene* s, float dt)
+{
+	if (!gArc.blob || s != gArc.scene)
+		return;
+	tickColors();
+	if (s->frozeThisFrame || !s->playerCount)
+		return;
+	for (int i = 0; i < s->playerCount; i++) {
+		Vec3* at = &s->players[i]->c.obj.pos;
+		if (at->z < 0) // (these floors have no holes: who's pushed into a wall doesn't sink)
+			at->z = 0;
+		if (!gArc.head->scrollRate && at->x < ARC_LEFT + 16)
+			at->x = ARC_LEFT + 16;
+		if (gArc.head->scrollRate) // (whoever comes in, whenever: the level's own spawner only hears of some)
+			charSetVehicleType(&s->players[i]->c, VEHICLE_CHEAPSKATE_PLAYER);
+	}
+	if (gArc.ended) {
+#ifdef ARCADE_TEST
+		extern void arcadeTestEnd(void);
+		arcadeTestEnd();
+#endif
+		return;
+	}
+	gArc.time += dt;
+	gArc.frames++;
+	gWorld.rank = rankNow(s);
+	if (gArc.head->crowd)
+		holdScreen(s, gArc.scroll < gArc.head->scrollEnd && arcSoldiersIn() + gWorld.enemies >= crowdNow());
+	if (gArc.head->scrollRate)
+		gArc.scroll += gArc.head->scrollRate;
+	else
+		for (int i = 0; i < s->playerCount && !gArc.held; i++) {
+			int reach = (int)s->players[i]->c.obj.pos.x + ARC_LEAD;
+			if (reach > gArc.scroll)
+				gArc.scroll = reach;
+		}
+	if (gArc.scroll > gArc.head->scrollEnd)
+		gArc.scroll = gArc.head->scrollEnd;
+	Rect z = sceneScreenZone(s);
+	gWorld.scrollEnd = gArc.head->scrollRate ? 0 : gArc.head->scrollEnd;
+	gWorld.scroll = gArc.head->scrollRate ? z.x + z.w : gArc.scroll;
+	gWorld.listDone = gArc.next >= gArc.head->spawnCount && gArc.nextObject >= gArc.head->spawnCount;
+	tickSlots(s);
+	nextSpawn(s);
+	nextObjects(s);
+	actorsTick(s);
+	if (gWorld.allClear && !gArc.cleared) {
+		gArc.cleared = true;
+		gArc.next = gArc.nextObject = gArc.head->spawnCount;
+		clearSoldiers(s);
+	}
+#ifdef ARCADE_TEST
+	extern void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int next, int scroll);
+	SceneObject* in[36 + ARC_LOOSE + 64];
+	int count = 0;
+	for (int g = 0; g < ARC_GROUPS; g++)
+		for (int i = 0; i < kGroupSlots[g]; i++)
+			if (!slotFree(gArc.slots[g][i]))
+				in[count++] = gArc.slots[g][i];
+	for (int i = 0; i < ARC_LOOSE; i++)
+		if (!slotFree(gArc.loose[i]))
+			in[count++] = gArc.loose[i];
+	count += actorsTargets(in + count, 64);
+	arcadeTestPlay(s, in, count, gArc.next, gArc.scroll);
+#endif
+	if (gArc.head->lastKind && !gArc.lastCame) { // (what brings the room's boss, at the end of it: 0x30402)
+		if (gArc.next >= gArc.head->spawnCount && gArc.scroll >= gArc.head->scrollEnd)
+			gArc.lastCame = arcNew(gArc.head->lastKind, 0, 0, 0, 0) != NULL;
+		return;
+	}
+	if (gArc.exitCame) {
+		if (actorsOf(gArc.head->exitKind))
+			return;
+	} else {
+		if (!everyoneGone())
+			return;
+		gArc.exitCame = true;
+		if (gArc.head->exitKind && arcNew(gArc.head->exitKind, 0, 0, 0, 0))
+			return;
+	}
+	gArc.ended = true;
+	if (!gArc.head->nextStage) // (the campaign's over: the score, and the players' poses)
+		sceneBroadcast(s, NULL, MSG_LEVEL_COMPLETE, NULL);
+	s->levelCompletionRequested = true;
+	printf("arcade: area %d clear\n", gArc.head->area);
+}

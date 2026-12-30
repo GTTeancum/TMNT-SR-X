@@ -1,0 +1,91 @@
+# Bonus arcade campaigns
+
+The arcade games' levels, enemy lists and boss behavior, with Shredder's Revenge (SR) characters, sprites and combat.
+Everything runs as native C in the shared engine: no emulation. Everything taken from the arcade comes from the
+player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtles in Time, UK 4-player); nothing from
+them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first level, Big Apple.
+
+| File | What it does |
+| --- | --- |
+| `tmnt_rom.py` | Reads level art, walls, enemy lists and sprites from the ROMs |
+| `areas.py` | The ten areas as levels: picture, floor, camera path, music |
+| `tmnt2_rom.py`, `time_areas.py` | The same two for Turtles in Time |
+| `sprites.py` | The arcade objects' animations, found by the addresses `hazards.c` and `bosses.c` name |
+| `build_campaign.py` | Turns it all into the port's stages (Stage 21 to 30; Turtles in Time's from 41) |
+| `arcade.c` | The arcade's level logic: scroll-driven lists, slot limits, difficulty rank, when an area ends |
+| `actors.c` | The arcade's objects: animation steps, hits, damage, and the engine bodies that show them |
+| `hazards.c`, `bosses.c` | What each hazard and boss does, frame by frame, as the arcade's own code has it |
+| `time.c` | Turtles in Time's hazards and bosses, the same way |
+| `scenes.py`, `film.c` | The scenes without players: the intro and the story picture, drawn from the ROM, and what plays them |
+| `arcade-test.c` | PC check: every area played through by one to four stand-in players |
+| `playtest.c` | A test build that plays the campaign by itself |
+| `TURTLES-IN-TIME.md` | How the second arcade game is laid out, for its campaign |
+| `../patches/arcade.patch` | The engine's hooks, the campaign choice under Arcade Mode, areas that run on without a score screen |
+
+Rule: arcade behavior is kept; SR sprites are used where a move fits, the arcade's own where none does.
+
+## The gap list: where SR falls short
+
+Shown with the arcade's own sprites, because SR has no match:
+
+| Arcade | Where |
+| --- | --- |
+| Baxter Stockman's flying pod | Area 3 (sewer) |
+| Krang's loose head as he escapes, Shredder's fourth and later doubles | Area 9 |
+| Soldiers coming out of doors, manholes, windows and water (SR soldiers once they're out) | Everywhere |
+| Soldiers on skateboards | Area 6 |
+| Choppers and their shots and bombs | Area 6 |
+| April against the desk, and Shredder carrying her off | Area 1 |
+| Every hazard and prop: fire, Rocksteady's drill, giant balls, elevator doors, lamps, hydrants, signs, cones, drums, presses, mines, tires, wall guns, laser gates, freezing hands, jets | Everywhere |
+| All bullets, bolts, missiles and explosions | Everywhere |
+
+Characters to redraw in SR's style later (the arcade's own until then; SR's nearest poses were looked at and don't fit):
+
+| Character | Frames |
+| --- | --- |
+| April in her apartment | 2 |
+| Shredder carrying April off (and his walk in, to change with it) | 10 |
+| April tied up, the close-up in a story scene not in yet | 3 |
+| Baxter Stockman in his pod | 10 |
+| Krang out of his body | 8 |
+| Choppers and their pilots | 2, in two colors |
+
+SR sprites used, with a stand-in for one move:
+
+| Boss | Stand-in |
+| --- | --- |
+| Rocksteady | His punch is shown as his kick |
+| Bebop | Nothing missing |
+| Granitor | His flamethrower is shown as a punch pose |
+| Tragg | Nothing missing |
+| Krang | His missile launch is shown as his ground slam |
+| Shredder | Nothing missing |
+
+Not the arcade's yet:
+
+| What | Now |
+| --- | --- |
+| Foot Soldiers, Mousers and Roadkill Rodneys once in the fight | SR's own fighting behavior |
+| Arcade music and voices | SR's |
+| The factory's front pillars and the Technodrome's moving platform (separate scenery in front) | Left out |
+| Area 3's object `a4` | Not identified, left out |
+| Soldiers in hiding (doors, corners, windows, manholes, water) | The arcade's sprites in the colors of the Shredder's Revenge soldier each becomes; the dynamite thrower stays one, where the arcade's turns ordinary |
+| Boss sizes | Shredder's Revenge's own: Rocksteady stands 116 pixels tall, the arcade's 74; the turtles match |
+| How low anyone walks in the two burning rooms | The flames' edge; the arcade lets them wade in, hidden to the waist |
+| The intro, April's capture and the story picture after it | In, with SR's music and voices |
+| Area 7's drill, and Splinter hanging at its end | Left out |
+| Moving scenery in areas 2, 5, 6 and 8 | Left out |
+| Speech bubbles during play (April's "help", the bosses' lines) | Left out |
+| The other story scenes: Splinter's and April's rescues, the ending | Left out |
+
+### Turtles in Time, level 1 (Big Apple)
+
+| Arcade | Now |
+| --- | --- |
+| Cones, barrel, wrecking ball, giant Krang, cable riders, elevator door, pizza | The arcade's own sprites |
+| Baxter's bullets, fist lightning and dropped gun | The arcade's own sprites |
+| Baxter walking on the ground | SR's Baxter only flies, so he hovers low instead |
+| Baxter without his gun | SR's sprite still holds it |
+| Foot Soldiers once in the fight, and how each comes in | SR's own fighting behavior |
+| Throwing soldiers at the screen | Not in: it would be a new move |
+| Arcade music and voices | SR's |

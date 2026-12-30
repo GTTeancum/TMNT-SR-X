@@ -1,0 +1,237 @@
+--- a/source/cutscene.c
++++ b/source/cutscene.c
+@@ -13,4 +13,5 @@
+ #include "enemy.h"
+ #include "player.h"
++#include "arcade.h"
+ 
+ enum { CP_IDLE, CP_PLAYING, CP_FINISHED };
+@@ -1011,4 +1012,7 @@
+ SceneObject* cutsceneDetectLock(Scene* s)
+ {
++	SceneObject* arcade = arcadeCutsceneLock(s);
++	if (arcade)
++		return arcade;
+ 	for (int i = 0; i < s->objectCount; i++) {
+ 		ObjectKind kind = sceneKindAt(s, i);
+--- a/source/frontend.c
++++ b/source/frontend.c
+@@ -1,4 +1,5 @@
+ #include <tmnx-cheats.h>
+ #include "frontend.h"
++#include "arcade.h"
+ #include "testinput.h"
+ #include "save.h"
+@@ -103,4 +104,6 @@
+ static const char* str(const char* id)
+ {
++	if (id[0] == '=') // (the port's own text, not one of the game's strings)
++		return id + 1;
+ 	for (int i = 0; i < gStringCount; i++)
+ 		if (!strcmp(gStrings[i].id, id))
+@@ -1434,5 +1437,5 @@
+ enum { MAIN_MENU_MAIN, MAIN_MENU_DIFFICULTY, MAIN_MENU_OPTIONS, MAIN_MENU_START_GAME, MAIN_MENU_RESET_GAME,
+        MAIN_MENU_ACHIEVEMENTS, MAIN_MENU_SURVIVAL, MAIN_MENU_CRYSTALS,
+-       MAIN_MENU_TITLE }; // (StateFadeToSection's to the title: runTitle's)
++       MAIN_MENU_TITLE, MAIN_MENU_CAMPAIGN }; // (StateFadeToSection's to the title: runTitle's)
+ 
+ static int runMainMenu(C3D_RenderTarget* top, int* difficulty, int state, bool fromTitle);
+@@ -3905,4 +3908,18 @@
+ static const char* const kStartGameIds[2] = { "mnuContinue", "mnuNewGame" };
+ static const char* const kResetGameIds[2] = { "mnuResetStory", "mnuResetStoryAndCharacters" };
++// Arcade's campaigns: the game's own, then the arcade games' (those whose data is there)
++static const char* const kCampaignIds[ARCADE_CAMPAIGNS] = { "=Shredder's Revenge", "=TMNT Arcade", "=Turtles in Time" };
++static const char* gCampaignIds[ARCADE_CAMPAIGNS];
++static int         gCampaigns[ARCADE_CAMPAIGNS], gCampaignCount, gCampaignSelection;
++
++static void findCampaigns(void)
++{
++	gCampaignCount = gCampaignSelection = 0;
++	for (int k = 0; k < ARCADE_CAMPAIGNS; k++)
++		if (k == ARCADE_NONE || arcadeInstalled(k)) {
++			gCampaigns[gCampaignCount] = k;
++			gCampaignIds[gCampaignCount++] = kCampaignIds[k];
++		}
++}
+ 
+ static struct {
+@@ -3977,4 +3994,6 @@
+ 	else if (i == gMainMenu.resetList)
+ 		drawRightList(x, y, kResetGameIds, 2, gMainMenu.resetSelection, true);
++	else if (i == gMainMenu.difficultyList && gMainMenu.state == MAIN_MENU_CAMPAIGN)
++		drawRightList(x, y, gCampaignIds, gCampaignCount, gCampaignSelection, false);
+ 	else if (i == gMainMenu.difficultyList)
+ 		drawRightList(x, y, kDifficultyIds, 3, gMainMenu.difficultySelection, false);
+@@ -4007,5 +4026,5 @@
+ 		int g = groups[k] ? find(m, groups[k], -1) : -1;
+ 		if (g >= 0)
+-			m->ctl[g].visible = k == state;
++			m->ctl[g].visible = k == state || (k == MAIN_MENU_DIFFICULTY && state == MAIN_MENU_CAMPAIGN); // (its list's place)
+ 	}
+ 	int portrait = find(m, "Portrait", -1);
+@@ -4026,4 +4045,12 @@
+ }
+ 
++// Arcade picked: its campaigns, or straight to the difficulty with only the game's own
++static void openCampaigns(FeMenu* m)
++{
++	gArcadeCampaign = ARCADE_NONE;
++	findCampaigns();
++	mainMenuChangeState(m, gCampaignCount > 1 ? MAIN_MENU_CAMPAIGN : MAIN_MENU_DIFFICULTY);
++}
++
+ // Easing.Back.EaseOut
+ static float easeOutBack(double p)
+@@ -4265,5 +4292,5 @@
+ 					gMainMenu.story = false;
+ 					gMainMenu.difficultySelection = 1;
+-					mainMenuChangeState(m, MAIN_MENU_DIFFICULTY);
++					openCampaigns(m);
+ 				} else if (what == POPUP_FOR_SURVIVAL) { // (ConfirmSurvivalTutorial: GameMode Survival, SurvivalGame)
+ 					gMainMenu.story = false;
+@@ -4305,8 +4332,10 @@
+ 			         : gMainMenu.state == MAIN_MENU_SURVIVAL ? &gMainMenu.survivalSelection
+ 			         : gMainMenu.state == MAIN_MENU_DIFFICULTY ? &gMainMenu.difficultySelection
++			         : gMainMenu.state == MAIN_MENU_CAMPAIGN ? &gCampaignSelection
+ 			         : gMainMenu.state == MAIN_MENU_START_GAME ? &gMainMenu.startSelection
+ 			         : gMainMenu.state == MAIN_MENU_RESET_GAME ? &gMainMenu.resetSelection : &gMainMenu.optionSelection;
+ 			int count = gMainMenu.state == MAIN_MENU_MAIN ? gMainMenu.itemCount : gMainMenu.state == MAIN_MENU_SURVIVAL ? 2
+ 			          : gMainMenu.state == MAIN_MENU_DIFFICULTY ? 3
++			          : gMainMenu.state == MAIN_MENU_CAMPAIGN ? gCampaignCount
+ 			          : gMainMenu.state == MAIN_MENU_START_GAME ? (gMainMenu.continueEnabled ? 2 : 1)
+ 			          : gMainMenu.state == MAIN_MENU_RESET_GAME ? 2 : optionItems(true, optionList);
+@@ -4336,5 +4365,5 @@
+ 						gMainMenu.story = false;
+ 						gMainMenu.difficultySelection = 1;
+-						mainMenuChangeState(m, MAIN_MENU_DIFFICULTY);
++						openCampaigns(m);
+ 					} else if (item == MAIN_ITEM_SURVIVAL && !gShowedSurvivalPopup) { // (its tutorial, the first time)
+ 						mainPopupShow(&popup, str("mnuSurvivalTitle"), str("mnuSurvivalTutorial"), POPUP_FOR_SURVIVAL);
+@@ -4375,4 +4404,7 @@
+ 						contextFadeOut(0.5f, kCtxBlack);
+ 					}
++				} else if (gMainMenu.state == MAIN_MENU_CAMPAIGN) {
++					gArcadeCampaign = gCampaigns[gCampaignSelection];
++					mainMenuChangeState(m, MAIN_MENU_DIFFICULTY);
+ 				} else if (gMainMenu.state == MAIN_MENU_DIFFICULTY) { // (DifficultySetting, SwitchToContext(CharacterSelect, 1 s))
+ 					*difficulty = gMainMenu.difficultySelection;
+@@ -4418,4 +4450,6 @@
+ 				} else if (gMainMenu.state == MAIN_MENU_RESET_GAME) {
+ 					mainMenuChangeState(m, MAIN_MENU_START_GAME);
++				} else if (gMainMenu.state == MAIN_MENU_DIFFICULTY && gCampaignCount > 1) { // (Arcade's campaigns)
++					mainMenuChangeState(m, MAIN_MENU_CAMPAIGN);
+ 				} else { // (the options, the difficulty select (Arcade's menu, here the main menu): the main menu)
+ 					mainMenuChangeState(m, MAIN_MENU_MAIN);
+--- a/source/game.c
++++ b/source/game.c
+@@ -24,4 +24,5 @@
+ 
+ #include "anim.h"
++#include "arcade.h"
+ #include "audio.h"
+ #include "hud.h"
+@@ -2409,5 +2410,5 @@
+ 		hadCameraPos = true;
+ 	}
+-	if (cutsceneDetectLock(s) || hudBusy) // (a cutscene, or the completion screen)
++	if (cutsceneDetectLock(s) || hudBusy || arcadeHoldsGo(s)) // (a cutscene, or the completion screen)
+ 		go->unlocked = false;
+ 	if (go->unlocked && go->foundPlayer && go->killedOneEnemy) {
+@@ -2701,4 +2702,8 @@
+ 	gEndingCount = gEndingNext = gNextStage = gStageTotal = 0;
+ 	gLastLevel = false;
++	if (ARCADE_STAGE(stage)) { // (a bonus campaign's: no endings of the game's)
++		gNextStage = arcadeNextStage(stage);
++		return;
++	}
+ 	size_t size;
+ 	char* text = dataReadFile("stages.txt", &size);
+@@ -2765,5 +2770,5 @@
+ 		// (GameInfo.CurrentStageData.Index: the stage's number)
+ 		const char* n = strstr(stagePaths[stageIndex], "Stage_");
+-		completionSetInfo(hud, &info, n ? atoi(n + 6) : 1);
++		completionSetInfo(hud, &info, n ? ARCADE_LEVEL(atoi(n + 6)) : 1);
+ 		if (s->story) { // (MainHUD on message 74 in story mode: the stage's completion count and best time saved)
+ 			storyKeepHero(pl);
+@@ -2778,4 +2783,10 @@
+ 		return state;
+ 	bool justShown = false;
++	if (s->levelCompletionRequested && state == 0 && ARCADE_STAGE(s->stageNumber) && canShowCompletionHUD(pl, mainHud) &&
++	    arcadeNextStage(s->stageNumber) > 0) { // (a bonus campaign's areas run on: only the last has the score)
++		s->levelCompletionRequested = false;
++		state = 6;
++		stageSwitchToContext(0.5f);
++	}
+ 	if (s->levelCompletionRequested && canShowCompletionHUD(pl, mainHud)) {
+ 		if (state != 4) {
+@@ -2833,5 +2844,5 @@
+ 				state = 8;
+ 			} else { // (no cutscene: OnEndStage switched to the next context straight away)
+-				state = gLastLevel ? 11 : gStory ? 16 : gNextStage > 0 ? 10 : 7;
++				state = gLastLevel ? 11 : gStory ? 16 : gNextStage > 0 ? 10 : ARCADE_STAGE(s->stageNumber) ? 11 : 7;
+ 			}
+ 		}
+@@ -3107,4 +3118,5 @@
+ 	v->x = roundf(fminf(fmaxf(cam->x + v->slideX, 0), fmaxf(st->hdr->playfieldW - 400.0f, 0)));
+ 	v->y = roundf(fminf(fmaxf(cam->y + v->slideY, 0), fmaxf(st->hdr->playfieldH - 240.0f, 0)));
++	arcadeHoldView(&v->x, &v->y);
+ }
+ 
+@@ -5400,6 +5412,11 @@
+ 			playStoryIntro(top);
+ 	} else {
+-		stageIndex = findStageIndex(stagePaths, stageCount, "Stage_01/");
+-		playStoryIntro(top); // (a new arcade game: the story intro first)
++		char want[16];
++		snprintf(want, sizeof(want), "Stage_%02d/", gArcadeCampaign ? arcadeFirstStage(gArcadeCampaign) : 1);
++		stageIndex = findStageIndex(stagePaths, stageCount, want);
++		if (!gArcadeCampaign)
++			playStoryIntro(top); // (a new arcade game: the story intro first)
++		else
++			arcadeFilm(top, arcadeFirstStage(gArcadeCampaign));
+ 	}
+ #endif
+@@ -5656,4 +5673,6 @@
+ 							for (int r = 0; r < gRoomsLoaded; r++)
+ 								gScenes[r].stageNumber = n ? atoi(n + 6) : 0;
++							arcadeStart(scene, n ? atoi(n + 6) : 0);
++							arcadeColors(st);
+ 							puddlesStart(n ? atoi(n + 6) : 0, st); // (its PuddleRendererObject, the Statue's mask)
+ 							// (story mode: GameInfo.StartStage's challenges, the save's completed ones completed)
+@@ -6030,6 +6049,8 @@
+ 				if (!story)
+ 					saveWriteLater(); // (Stage.Uninit's)
+-				playCredits(top);
+-				playlogNote("credits over");
++				if (!gArcadeCampaign) { // (a bonus campaign's end: straight to the title)
++					playCredits(top);
++					playlogNote("credits over");
++				}
+ 				quit = true;
+ 				toTitle = true;
+@@ -6098,4 +6119,5 @@
+ 				char want[16];
+ 				snprintf(want, sizeof(want), "Stage_%02d", gNextStage);
++				arcadeFilm(top, gNextStage); // (nothing before the game's own)
+ 				for (int k = 0; k < stageCount; k++)
+ 					if (strstr(stagePaths[k], want)) {
+@@ -6134,4 +6156,5 @@
+ 			sceneTick(scene, FRAME_TIME);
+ 			scene->skipPostTick = false;
++			arcadeTick(scene, FRAME_TIME);
+ 			bool pausing = pauseRequest && !scene->frozeThisFrame;
+ 			puddlesTick(scene, FRAME_TIME); // (PuddleRendererObject.Tick: drawing only)
+--- a/source/testinput.h
++++ b/source/testinput.h
+@@ -20,4 +20,11 @@
+ #define hidKeysDown() testKeysDown()
+ #define hidKeysHeld() testKeysHeld()
++#elif defined(ARCADE_TEST) // (the Xbox port's: xbox/arcade/playtest.c)
++#include <3ds.h>
++void testScreen(const char* name);
++u32  testKeysDown(void);
++u32  testKeysHeld(void);
++#define hidKeysDown() testKeysDown()
++#define hidKeysHeld() testKeysHeld()
+ #else
+ #define testScreen(name) ((void)0)

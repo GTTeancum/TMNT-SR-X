@@ -4,11 +4,23 @@ import argparse
 import hashlib
 from pathlib import Path, PurePosixPath
 import os
+import shutil
 import subprocess
 import tempfile
 
 XBOX = Path(__file__).resolve().parents[1]
 SKIP = {"libctru_apt.c", "crash.c", "drawcall.c", "pal.c"}
+
+def patch_tool():
+    """GNU patch from PATH, or the copy Git for Windows ships outside PATH."""
+    found = shutil.which("patch")
+    git = shutil.which("git")
+    if not found and git:
+        found = next((str(q) for d in Path(git).resolve().parents
+                      for q in [d / "usr/bin/patch.exe"] if q.is_file()), None)
+    if not found:
+        raise SystemExit("GNU patch is required (Git for Windows includes it)")
+    return found
 
 def source_files(root):
     rows = []
@@ -36,19 +48,22 @@ def main():
     p.add_argument("--local-coop", action="store_true", help="apply the separate, opt-in Xbox local-play overlay")
     a=p.parse_args()
     rows=source_files(a.root.resolve())
+    patch=patch_tool()
     with tempfile.TemporaryDirectory(prefix="tmnt-engine-") as tmp:
         stage=Path(tmp)
         for rel, src in rows:
             q=stage / rel; q.parent.mkdir(parents=True, exist_ok=True); q.write_bytes(src.read_bytes())
-        subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",str(XBOX / "patches/engine-platform.patch")],cwd=stage,check=True)
+        subprocess.run([patch,"--batch","--fuzz=0","--forward","-s","-p1","-i",str(XBOX / "patches/engine-platform.patch")],cwd=stage,check=True)
         if a.local_coop:
-            subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
+            subprocess.run([patch,"--batch","--fuzz=0","--forward","-s","-p1","-i",
                             str(XBOX / "patches/local-coop.patch")],cwd=stage,check=True)
-        subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
+        subprocess.run([patch,"--batch","--fuzz=0","--forward","-s","-p1","-i",
                         str(XBOX / "patches/cheats.patch")],cwd=stage,check=True)
         variant = "coop" if a.local_coop else "solo"
-        subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
+        subprocess.run([patch,"--batch","--fuzz=0","--forward","-s","-p1","-i",
                         str(XBOX / f"patches/cheats-{variant}.patch")],cwd=stage,check=True)
+        # The bonus arcade campaigns' hooks (xbox/arcade/arcade.c), over either variant
+        subprocess.run([patch,"--batch","--fuzz=0","--forward","-s","-p1","-i",str(XBOX / "patches/arcade.patch")],cwd=stage,check=True)
         sources=sorted(q for q in (stage / "source").glob("*.c") if q.name not in SKIP)
         if len(sources)!=60: raise SystemExit(f"Expected 60 shared translation units; got {len(sources)}")
         if a.stage:
@@ -69,6 +84,6 @@ def main():
                 b=(stage/rel).read_bytes()
                 if not q.is_file() or q.read_bytes()!=b: q.write_bytes(b)
             marker.write_text("TMNT-RS-X staged engine" + (" local co-op" if a.local_coop else "") + "\n")
-    print("Verified 171 original engine sources/headers, eight platform patches, and 60 shared C units." +
+    print("Verified 171 original engine sources/headers, nine platform patches, and 60 shared C units." +
           (" Local co-op overlay included." if a.local_coop else ""))
 if __name__=="__main__": main()

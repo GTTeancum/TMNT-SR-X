@@ -69,6 +69,8 @@ def main():
         sys.exit(__doc__)
     game_dir, romfs_dir = sys.argv[1:3]
     src = os.path.join(game_dir, "Content", "Videos", VIDEO + ".mp4")
+    if not os.path.exists(src):  # (some releases of the game have it as Ogg Theora instead)
+        src = os.path.splitext(src)[0] + ".ogv"
     os.makedirs(os.path.join(romfs_dir, "video"), exist_ok=True)
     out = os.path.join(romfs_dir, "video", VIDEO + ".etc")
     tmp_out = "%s.%d.tmp" % (out, os.getpid())

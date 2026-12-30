@@ -1,0 +1,46 @@
+"""Turtles in Time's areas as Shredder's Revenge levels, as areas.py has the first game's: which are here so far."""
+from types import SimpleNamespace
+
+import numpy as np
+
+from areas import HALF_W, TOP, below, with_top
+from tmnt_rom import FAR, NEAR
+
+AREA = 0x40              # added to an area's number: the campaign's side knows the sequel's by it (arcade.c)
+SEEN = 240               # the pictures' last row: the arcade shows no more, this game 16 more
+VIEW_W = 400
+
+
+def seen_below(art, slant=0, start=0):
+    """The rows under the arcade's screen, which its maps don't have: the last ones again, `slant` pixels further on. The
+    picture begins at column `start`"""
+    more = art[SEEN - 16:SEEN]
+    art[SEEN:] = np.concatenate([more[:, :start + slant], more[:, start:more.shape[1] - slant]], 1)
+    return art
+
+
+def big_apple(rom):
+    """The steel deck over the city, which goes by at half its speed"""
+    width = 2464
+    deck, city = seen_below(rom.layer(0, NEAR)[:, :width].copy(), 16, 32), seen_below(rom.layer(0, FAR)[:, :1440].copy())
+    city[:, :32] = city[:, 32:64][:, ::-1]
+    city = np.concatenate([city, city[:, -64:][:, ::-1]], 1)  # (this screen's wider than the arcade's: more of the bay)
+    level = below([(32, 162), (2304, 162), (2318, 146), (2464, 292)])
+    return SimpleNamespace(area=0, art=deck, floor=level, music="Episode07_Malls_Rooftop_Loop", depth0=256,
+                           path=[(HALF_W, 128), (width - HALF_W, 128)], back=(city, 0.5, 16))
+
+
+def areas(rom):
+    out = [big_apple(rom)]
+    for a in out:
+        a.art = with_top(a.art)
+        a.height, a.width = a.art.shape[:2]
+        a.floor_base = a.depth0 + TOP
+        a.path = [(x, y + TOP - 8) for x, y in a.path]
+        a.front = a.last = a.layers = None
+        a.exit = 0
+        # The far layer's picture, how it moves with the view and where it is: at the arcade's place when the view starts
+        # at its left (`at`, its column there)
+        art, rate, at = a.back
+        a.back = with_top(art), rate - 1, ((1 - rate) * -(VIEW_W / 2) - at) / rate
+    return out

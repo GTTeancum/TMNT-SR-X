@@ -2,6 +2,21 @@
 
 This directory contains the original Xbox platform code for the shared TMN3DS game in the repository root. It does not contain an emulator, firmware, an Xbox executable, or any game data.
 
+## Build natively on Windows
+
+No WSL, MSYS2, bash or make. You need Python 3.12+, Git for Windows, and Visual Studio with its C++ libraries and a Windows SDK. Put these in the git-ignored `toolchain` folder at the repository root:
+
+- `toolchain/llvm`: [Clang/LLVM 19.1.7 for Windows](https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7) (`clang`, `clang++`, `lld-link`, `llvm-lib` and `llvm-ar` from `bin`, plus `lib/clang/19/include`)
+- `toolchain/nxdk`: [nxdk](https://github.com/XboxDev/nxdk) at `848bc0e9b4cfbc07905b95acd63d7a08f82f89dc` with its submodules, cloned with `core.autocrlf=false`
+
+```powershell
+python xbox/tools/build_windows.py check
+python xbox/tools/build_windows.py build
+python xbox/tools/build_windows.py build --local-coop
+```
+
+The results are `xbox/build/solo/disc/default.xbe` and `xbox/build/coop/disc/default.xbe`. The Linux instructions below still describe the original build.
+
 ## Check the engine and platform adapters
 
 From the repository root on Linux, with Python 3, GNU Make, GNU patch and a C compiler:
