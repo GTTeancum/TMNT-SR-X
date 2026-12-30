@@ -64,6 +64,7 @@ enum { SPAWN_RANK = 0x0F, SPAWN_GROUP = 0x30, SPAWN_FROM_LEFT = 0x40 };
 #define ARC_FRAME_RATE   60
 #define ARC_MARGIN       16    // how far off the screen what comes in is placed (0x53A5E)
 #define ARC_LOOSE        12    // the soldiers that come out of something, not off the list
+#define ARC_RUN_STUCK    60    // frames against a wall before a run in is given up
 #define ARC_GIVE_UP      600   // frames with no one left before the count of enemies is no longer believed
 #define ARC_MAX_COLORS   32
 #define ARC_RANK_FRAMES  8192  // the rank goes up by one each time this many frames pass
@@ -76,6 +77,8 @@ static struct {
 	const ArcHeader* head;
 	const ArcSpawn*  spawns;
 	int              pools[ARC_MAX_POOLS];
+	float            runX[ARC_GROUPS][ARC_GROUP_MAX];  // where each was while running in, and for how many frames
+	uint8_t          runStill[ARC_GROUPS][ARC_GROUP_MAX];
 	SceneObject*     slots[ARC_GROUPS][ARC_GROUP_MAX]; // the enemies in, by the arcade's object groups
 	SceneObject*     loose[ARC_LOOSE];
 	Scene*           scene;
@@ -240,6 +243,37 @@ static int rankNow(const Scene* s)
 
 static bool slotFree(const SceneObject* o) { return !o || o->disposed; }
 
+static float onFloor(const Scene* s, float x, float y);
+
+// In the fight at once, where it stands
+static void fightNow(Enemy* e, Scene* s)
+{
+	e->strategy = STRAT_CHARGE_IMMEDIATE_FROM_SPAWN;
+	enemyInitState(e, s);
+	charSetBodyEnabled(&e->c, s, true);
+	charSetVisible(&e->c, true);
+	e->c.shadowVisible = !e->hasShadowOff;
+	e->c.displacementEnabled = true;
+}
+
+// One that runs in against a wall would for good (a street that slants leaves no straight way in): it's put on the
+// screen's floor instead
+static void freeStuckRun(Scene* s, Enemy* e, float* x, uint8_t* still)
+{
+	SceneObject* o = &e->c.obj;
+	*still = e->c.state == ENEMY_RUN_IN && fabsf(o->pos.x - *x) < 0.2f ? *still + 1 : 0;
+	*x = o->pos.x;
+	if (*still < ARC_RUN_STUCK)
+		return;
+	*still = 0;
+	Rect z = sceneScreenZone(s);
+	o->pos.x = fminf(fmaxf(o->pos.x, (float)z.x + 32), (float)(z.x + z.w) - 32);
+	o->pos.y = onFloor(s, o->pos.x, fminf(fmaxf(o->pos.y, (float)z.y + 64), (float)(z.y + z.h) - 16));
+	o->pos.z = 0;
+	e->hasSeekDestination = false;
+	fightNow(e, s);
+}
+
 // Before anything spawns: the slots of enemies gone back to their pool freed (the same object may come in again, in
 // another slot), and those just placed sent in, wherever the screen has moved to since (left to themselves they wait
 // for the camera to see the spot, which it may already have passed)
@@ -252,6 +286,8 @@ static void tickSlots(Scene* s)
 				*slot = NULL;
 			else if (((Enemy*)*slot)->spawnState == SPAWN_WAITING_TO_SPAWN)
 				enemyForceSpawn((Enemy*)*slot, s);
+			else
+				freeStuckRun(s, (Enemy*)*slot, &gArc.runX[g][i], &gArc.runStill[g][i]);
 		}
 	for (int i = 0; i < ARC_LOOSE; i++)
 		if (slotFree(gArc.loose[i]))
@@ -298,6 +334,20 @@ static float onFloor(const Scene* s, float x, float y)
 	return y;
 }
 
+// The nearest depth to y where nothing's in the way of his run in, from past the edge to well inside it
+static float clearRun(const Scene* s, float x, float y, bool left)
+{
+	for (int d = 0; s->map && d < 400; d += 4)
+		for (int way = 1; way >= -1; way -= 2) {
+			int at = -64;
+			while (at <= 96 && standsAt(s, x + (float)(left ? at : -at), y + (float)(way * d)))
+				at += 8;
+			if (at > 96)
+				return y + (float)(way * d);
+		}
+	return onFloor(s, x, onFloor(s, x + (left ? -64 : 64), y));
+}
+
 static int soldierPool(int kind)
 {
 	int i = gArc.head->soldierPools[kind & 0x7F];
@@ -316,12 +366,7 @@ SceneObject* arcSpawnSoldier(Scene* s, int kind, float x, float y, float z)
 	Enemy* e = (Enemy*)o;
 	const Player* p = s->playerCount ? s->players[0] : NULL;
 	charSetFlipped(&e->c, p && p->c.obj.pos.x < x);
-	e->strategy = STRAT_CHARGE_IMMEDIATE_FROM_SPAWN;
-	enemyInitState(e, s);
-	charSetBodyEnabled(&e->c, s, true);
-	charSetVisible(&e->c, true);
-	e->c.shadowVisible = !e->hasShadowOff;
-	e->c.displacementEnabled = true;
+	fightNow(e, s);
 	return gArc.loose[at] = o;
 }
 
@@ -331,8 +376,23 @@ static SceneObject* spawn(Scene* s, const ArcSpawn* r)
 	bool left = r->flags & SPAWN_FROM_LEFT;
 	Rect z = sceneScreenZone(s);
 	Vec3 at = { left ? (float)z.x + 1 : (float)(z.x + z.w) - 2, (float)(gArc.head->floorBase - r->depth), 0 };
-	at.y = onFloor(s, at.x, onFloor(s, at.x + (left ? -64 : 64), at.y)); // (it starts past the edge)
+	bool above = gWorld.sequel && r->height; // (393fc: it drops from there, off a fire escape)
+	if (above) {
+		float depth = at.y;
+		at.x = (float)(r->scroll + r->offset);
+		at.y = onFloor(s, at.x, depth);
+		at.z = (float)r->height + at.y - depth;
+	} else {
+		at.y = clearRun(s, at.x, at.y, left);
+	}
 	SceneObject* o = sceneSpawnPooled(s, soldierPool(r->kind), at);
+	if (o && above) { // (its pool's are set up to run in: again, to fall)
+		Enemy* e = (Enemy*)o;
+		e->strategy = STRAT_FALL_IN_PLACE;
+		enemyInitState(e, s);
+		charSetBodyEnabled(&e->c, s, true);
+		charSetVisible(&e->c, true);
+	}
 	if (o)
 		o->flipped = !left;
 	return o;

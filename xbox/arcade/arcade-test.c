@@ -105,6 +105,8 @@ void playerCutscenePlayAnimation(Player* p, const char* anim) { (void)p; (void)a
 void playerIncreaseCombo(Player* p, bool np) { (void)p; (void)np; }
 void playerIncrementScore(Player* p, int value) { p->score += value; }
 void playerLinkMessages(Player* p) { (void)p; }
+void playerSetClimbOutPosition(Player* p, Vec3 v) { p->climbOutPos = v; }
+bool sceneRectCollidesWithPlayfield(const Scene* s, Rect r, uint16_t mask) { (void)s; (void)r; (void)mask; return false; }
 DamageInfo damageInfoGenerate(const AttackStats* a, SceneObject* owner) { return (DamageInfo){ .valid = true, .attack = a, .owner = owner }; }
 bool charApplyAttackDirect(Character* c, Scene* s, Vec3 from, const DamageInfo* d, int n)
 {

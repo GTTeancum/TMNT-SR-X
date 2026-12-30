@@ -28,6 +28,7 @@ static struct {
 	ObjectVT        objVT;
 	CharacterVT     charVT;
 	AttackStats     attacks[4]; // light, knocking down; the same with fire
+	AttackStats     hole;
 	bool            ready;
 } gActors;
 
@@ -300,6 +301,7 @@ void startAttack(Arc* o, int react, int dmgA, int dmgB)
 	o->damage.valid = false; // (a new one: whoever it hit before can be hit again)
 }
 
+static void findPuppet(Arc* o);
 static void makeAttacks(void)
 {
 	for (int i = 0; i < 4; i++) {
@@ -318,6 +320,29 @@ static void makeAttacks(void)
 			a->knockdownVerticalImpulse = (Impulse){ .speed = 200 };
 		}
 	}
+}
+
+bool arcSwallow(Arc* o, Player* p)
+{
+	AttackStats* a = &gActors.hole;
+	*a = (AttackStats){ .cls = ATTACK_CLASS_ENEMY, .damageType = DAMAGE_HOLE, .damage = 2, .hitDirectionType = HIT_DIR_RELATIVE_TO_PIVOT };
+	if (!o->puppet)
+		findPuppet(o);
+	if (!o->puppet)
+		return false;
+	Vec3 at = { (float)(o->x >> 8), (float)(gWorld.floorBase - (o->y >> 8)), 0 };
+	DamageInfo d = damageInfoGenerate(a, &o->puppet->c.obj);
+	if (!charApplyAttackDirect(&p->c, gWorld.scene, at, &d, -1))
+		return false;
+	for (int way = p->c.obj.flipped ? 64 : -64, i = 0; i < 2; i++, way = -way) { // (behind him, or on the other side)
+		BodyBox b = p->c.box;
+		if (sceneRectCollidesWithPlayfield(gWorld.scene, (Rect){ b.x + (int)at.x + way, b.y + (int)at.y, b.w, b.h }, 0x0083))
+			continue;
+		playerSetClimbOutPosition(p, (Vec3){ at.x + (float)way, at.y, 0 });
+		break;
+	}
+	p->climbOutRepositionDelay = 0.1f;
+	return true;
 }
 
 enum { PLAYER_HALF_W = 12, PLAYER_H = 50, PLAYER_DEPTH = 4, FIRE_AGAIN = 60 };
@@ -368,6 +393,10 @@ static bool puppetHurt(Character* c, Scene* s, const DamageInfo* d)
 	// (0x472E6, with the turtles' own strengths, 0x1D592: 2 off the standing half for a blow, 7 for a strong one, and
 	// 3 off the life once that's out)
 	o->stun -= strong ? 7 : 2;
+#ifdef ARCADE_TEST
+	if (o->boss) // (its player's no good: every blow takes a boss down, to see all of the fight)
+		o->stun = 0;
+#endif
 	if (o->stun <= 0) {
 		o->stun = 0;
 		o->life = o->life > 3 ? o->life - 3 : 0;
@@ -574,6 +603,13 @@ static ArcThink thinkOf(int kind)
 	return think ? think : arcBossThink(kind);
 }
 
+static bool onFloor(int x, int y)
+{
+	uint16_t flags;
+	const CollisionMap* map = gWorld.scene->map;
+	return !map || physicsHeightAt(map, (float)(x >> 8), (float)(gWorld.floorBase - (y >> 8)), &flags) < 1000;
+}
+
 static void tick(Arc* o)
 {
 	Rect zone = sceneScreenZone(gWorld.scene);
@@ -600,14 +636,25 @@ static void tick(Arc* o)
 	uint32_t serial = o->serial;
 	int16_t step = o->step;
 	uint32_t anim = o->anim;
+	int fromX = o->x, fromY = o->y;
 	think(o);
 	if (!o->flags || o->serial != serial || o->kind != kind)
 		return;
 	if (o->step == step && o->anim == anim)
 		tickAnim(o);
-	if (o->boss && o->st == 2 && o->kind != 0x5C && o->kind != 0x65) { // (a boss walks about on the screen, not off it)
+	bool walled = o->kind == 0x116 && o->st > 1; // (his leaps are at the player: into neither the walls nor the next street)
+	if (((o->boss && o->st == 2) || walled) && o->kind != 0x5C && o->kind != 0x65) { // (a boss walks about on the screen, not off it)
 		int low = (zone.x + 24) * 256, high = (zone.x + zone.w - 24) * 256;
 		o->x = o->x < low ? low : o->x > high ? high : o->x;
+	}
+	if (walled && !onFloor(o->x, o->y)) { // (along the wall, if he can)
+		if (onFloor(o->x, fromY)) {
+			o->y = fromY;
+		} else {
+			o->x = fromX;
+			if (!onFloor(fromX, o->y))
+				o->y = fromY;
+		}
 	}
 	hitPlayers(o);
 }

@@ -39,6 +39,7 @@ ENEMIES = {
     # Turtles in Time's, by what they carry
     0x100: "FootSoldier", 0x101: "FootSoldier", 0x102: "FootSoldier", 0x103: "FootKatana", 0x104: "FootShortMelee", 0x105: "FootKunai",
     0x106: "FootSpear", 0x107: "FootAxe", 0x108: "FootKunai", 0x109: "FootBoomerang", 0x10A: "FootDynamite", 0x10B: "FootArbalest",
+    0x10E: "StoneWarrior", 0x10F: "StoneWarriorGrenadier",
 }
 POOL_SIZE = 8
 PUPPETS = 36  # (actors.c's)
@@ -48,7 +49,7 @@ BOSSES = {
     0x0F: ("Bosses\\Shredder\\Shredder", 1, 3), 0x10: ("Bosses\\Bebop\\Bebop", 1, 1),
     0x11: ("Bosses\\Rocksteady\\Rocksteady", 1, 1), 0x1D: ("Bosses\\Traag\\Traag", 0, 1),
     0x1E: ("Enemies\\StoneWarrior\\StoneWarriorBlueStone", 0, 1), 0x65: ("Bosses\\Krang\\Krang", 1, 1),
-    0x115: ("Bosses\\Baxter\\Baxter", 0, 1),
+    0x115: ("Bosses\\Baxter\\Baxter", 0, 1), 0x116: ("Bosses\\Metalhead\\Metalhead", 0, 1),
 }
 
 
@@ -265,7 +266,7 @@ def main():
         scene = f"2d\\Level\\Scene2d\\Stage\\Stage_{number}\\Arcade_{number}"
         art[f"Arcade_{number}"] = area.art
         pictures = [(f"Arcade_{number}", "BG/Main Ground" if not area.layers else "BG/Background 09", 0, 0)]
-        if sequel:
+        if sequel and area.back:
             art[f"Back_{number}"], *moved = area.back
             pictures.insert(0, (f"Back_{number}", "BG/Background 09", *moved))
         if area.front is not None:

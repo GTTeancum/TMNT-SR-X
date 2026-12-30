@@ -87,6 +87,7 @@ typedef struct {
 	int    krangArms, krangBeam; // (6131a, 6131b)
 	int    flyers;               // (6130a)
 	bool   discOut;              // (6130b)
+	bool   holeOpen;             // (5304: someone's gone through the planks)
 	bool   watching;             // the players stand by: a scene of the arcade's plays in the room
 } ArcWorld;
 extern ArcWorld gWorld;
@@ -119,6 +120,7 @@ bool landed(Arc* o);                             // at or under its floor: put o
 void startKnock(Arc* o, int vx, int vz);
 void slowDown(Arc* o, int dx, int dz, int minZ);
 void deleteIfGone(Arc* o);
+bool arcSwallow(Arc* o, Player* p);              // he falls into it, to climb out again beside it (Shredder's Revenge's manhole)
 void arcBeaten(Arc* o, int score);              // it goes down for good: a KO, and its score (a boss's to everyone)
 void leave(Arc* o);                              // deleted, one enemy fewer
 void explodeAt(const Arc* o, int dx, int dz);    // (10f80: a burst in front of it)

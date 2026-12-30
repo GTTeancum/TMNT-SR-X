@@ -3,7 +3,7 @@
 The arcade games' levels, enemy lists and boss behavior, with Shredder's Revenge (SR) characters, sprites and combat.
 Everything runs as native C in the shared engine: no emulation. Everything taken from the arcade comes from the
 player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtles in Time, UK 4-player); nothing from
-them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first level, Big Apple.
+them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first two levels, Big Apple and Alleycat Blues.
 
 | File | What it does |
 | --- | --- |
@@ -89,3 +89,17 @@ Not the arcade's yet:
 | Foot Soldiers once in the fight, and how each comes in | SR's own fighting behavior |
 | Throwing soldiers at the screen | Not in: it would be a new move |
 | Arcade music and voices | SR's |
+
+### Turtles in Time, level 2 (Alleycat Blues)
+
+| Arcade | Now |
+| --- | --- |
+| Barricades, hydrants and their water, planks over a hole, boxing robots, barrel, cone, pizza | The arcade's own sprites |
+| Falling through the planks | SR's own fall into a manhole and climb out |
+| The hole goes after two seconds | It stays in sight, since it can still be fallen into |
+| Stone warriors with a hammer or a gun, out of the doors | SR's Stone Warriors, charging from in front of the door |
+| Soldiers walking down the fire escape | SR's drop from it |
+| Metalhead's laser from the chest | The arcade's laser, from SR's missile launcher pose |
+| Metalhead's jabs, and his combination up close | SR has none: its kick |
+| Metalhead's stretched kick, and his fist up at an angle | SR's stretched punch, straight ahead |
+| Metalhead's shorting out when beaten | SR's fall, with the arcade's flicker and explosions |

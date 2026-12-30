@@ -1,6 +1,6 @@
 # Turtles in Time: how the arcade game is laid out
 
-Notes for the second campaign, read from the player's own `tmnt2.zip` (US 4-player version UAA). Nothing is built yet.
+Notes for the second campaign, read from the player's own `tmnt2.zip` (UK 4-player version UAA). Levels 1 and 2 are built.
 Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0, `063uaa04.e10`/`063uaa05.g10` at 0x40000.
 "Seen" means drawn from the ROMs; "expected" means it follows from the level it's in, not yet drawn.
 
@@ -8,7 +8,7 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 
 | Level | Length (front layer, pixels) | List entries | Boss (object kind) |
 | --- | --- | --- | --- |
-| 1 Big Apple, 3 AM | 2560 | 146 | Baxter (`15`, expected) |
+| 1 Big Apple, 3 AM | 2560 | 146 | Baxter (`15`, seen) |
 | 2 Alleycat Blues | 2560 | 284 | Metalhead (`16`, seen) |
 | 3 Sewer Surfin' | 4096, repeats | 472 | Rat King (`74`, expected) |
 | 4 Prehistoric Turtlesaurus | 2560 | 221 | Cement Man (`17`, expected) |
@@ -40,7 +40,7 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | Kinds | What |
 | --- | --- |
 | `0`-`b`, `12` | Foot Soldiers by weapon and color |
-| `c`-`11` | Stone warriors with different weapons |
+| `c`-`11` | Stone warriors with different weapons (`e` a hammer, `f` a gun) |
 | `18` | Soldiers on surfboards (level 3) |
 | `19`, `1a` | Walking gun machines and hoverboard soldiers (level 7) |
 | `35`, `37` | Pizza and pizza bombs |
@@ -50,13 +50,17 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | `50` | Elevator door that lets soldiers out (level 1) |
 | `7a`, `7b` | Cable that soldiers ride (level 1) |
 | `36`, `3b`, `3c` | Planks on the ship |
-| `32`, `33` | Cones and hydrants |
+| `30`, `31` | Hydrant and its water jets |
+| `32`, `33` | Barricade and cone |
+| `40`, `5c` | Planks over a hole, and the hole that takes whoever walks on them (level 2) |
+| `58`, `59` | Boxing robots, on treads and on a skate |
+| `81` | Door that lets out stone warriors two by two (level 2) |
 | `3d`-`3f`, `41` | Sewer: monsters, spiked mines and other hazards |
 | `43`, `53`, `7e` | Dinosaurs, some with riders (level 4) |
 | `5e` | Horse (level 6) |
 | `55`, `5a`, `5d` | Shredder statue and round robots (level 8) |
 
-Not identified yet: `40`, `42`, `45`, `47`, `49`, `4b`, `54`, `56`, `58`, `59`, `5c`, `73`, `7d`, `7f`, `80`, `81`.
+Not identified yet: `42`, `45`, `47`, `49`, `4b`, `54`, `56`, `73`, `7d`, `7f`, `80`.
 
 ## Bosses and Shredder's Revenge sprites
 

@@ -30,8 +30,21 @@ def big_apple(rom):
                            path=[(HALF_W, 128), (width - HALF_W, 128)], back=(city, 0.5, 16))
 
 
+def alleycat(rom):
+    """The back streets. What's behind them goes by as fast as they do, so it's one picture"""
+    width = 2464
+    near, art = rom.layer(1, NEAR)[:, :width], rom.layer(1, FAR)[:, :width].copy()
+    seen = near[..., 3] > 0
+    art[seen] = near[seen]
+    art[art[..., 3] == 0] = 0, 0, 0, 255    # (the doors: dark)
+    art[:, :32] = art[:, 32:64][:, ::-1]
+    level = below([(32, 189), (545, 189), (560, 214), (745, 214), (758, 189), (2050, 189), (2080, 134), (2370, 134), (2464, 230)])
+    return SimpleNamespace(area=1, art=art, floor=level, music="Episode10_Streets_of_NYC_Alley_Loop", depth0=256,
+                           path=[(HALF_W, 128), (width - HALF_W, 128)], back=None)
+
+
 def areas(rom):
-    out = [big_apple(rom)]
+    out = [big_apple(rom), alleycat(rom)]
     for a in out:
         a.art = with_top(a.art)
         a.height, a.width = a.art.shape[:2]
@@ -41,6 +54,8 @@ def areas(rom):
         a.exit = 0
         # The far layer's picture, how it moves with the view and where it is: at the arcade's place when the view starts
         # at its left (`at`, its column there)
+        if not a.back:
+            continue
         art, rate, at = a.back
         a.back = with_top(art), rate - 1, ((1 - rate) * -(VIEW_W / 2) - at) / rate
     return out

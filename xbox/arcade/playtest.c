@@ -114,12 +114,20 @@ void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int 
 		gHeld |= dx > 0 ? KEY_DRIGHT : KEY_DLEFT;
 	if (fabsf(dy) > 6)
 		gHeld |= dy > 0 ? KEY_DDOWN : KEY_DUP;
+	static int planks; // (once)
+	if (s->stageNumber == 42 && !near && planks < 150 && at.x > 762 && at.x < 786 && fabsf(at.y - 212) > 4) // (onto the planks over the hole)
+		gHeld = at.y > 212 ? KEY_DUP : KEY_DDOWN, planks++;
 	static float lastX;
 	static int still;
 	still = fabsf(at.x - lastX) > 0.2f || (near && fabsf(dx) < 60) ? 0 : still + 1;
 	lastX = at.x;
-	if (still > 6) // (against a wall: the slopes run down to the right)
-		gHeld |= still / 90 % 2 ? KEY_DUP : KEY_DDOWN;
+	static int around; // (frames left of going round what's in the way)
+	if (still > 6)
+		around = 40;
+	if (around > 0) { // (against a wall: the slopes run down to the right)
+		around--;
+		gHeld = (gHeld & ~(u32)(KEY_DUP | KEY_DDOWN)) | (still / 90 % 2 ? KEY_DUP : KEY_DDOWN);
+	}
 	if (s->stageNumber == 29 && !near && at.x > 1600 && at.x < 4300) // (the shaft runs down to the right all the way)
 		gHeld = KEY_DRIGHT | KEY_DDOWN;
 	if (near && fabsf(dz) > 24 && fabsf(dx) < 60 && frame % 60 == 0) // (up there)
