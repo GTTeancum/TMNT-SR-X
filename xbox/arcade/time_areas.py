@@ -43,14 +43,24 @@ def alleycat(rom):
                            path=[(HALF_W, 128), (width - HALF_W, 128)], back=None)
 
 
+def sewer(rom):
+    """The sewer goes by on its own, the same 4096 pixels again and again, until it slows to a stop. Shredder's Revenge has
+    hover boards for the turtles and the Foot: they ride those here"""
+    water = rom.layer(2, NEAR).copy()
+    return SimpleNamespace(area=2, art=np.zeros((256, 480, 4), np.uint8), floor=below([(0, 150), (480, 150)]), depth0=256,
+                           music="Episode05_Sewers_and_Subway_Loop", path=[(HALF_W, 128), (HALF_W + 1, 128)], back=None,
+                           layers=[("Sewer", water, 1, "BG/Main Ground")], rate=4, length=0x8000 - 32, ride="HoverCheapskate")
+
+
 def areas(rom):
-    out = [big_apple(rom), alleycat(rom)]
+    out = [big_apple(rom), alleycat(rom), sewer(rom)]
     for a in out:
         a.art = with_top(a.art)
         a.height, a.width = a.art.shape[:2]
         a.floor_base = a.depth0 + TOP
         a.path = [(x, y + TOP - 8) for x, y in a.path]
-        a.front = a.last = a.layers = None
+        a.front = a.last = None
+        a.layers = getattr(a, "layers", None)
         a.exit = 0
         # The far layer's picture, how it moves with the view and where it is: at the arcade's place when the view starts
         # at its left (`at`, its column there)

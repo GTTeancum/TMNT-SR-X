@@ -559,7 +559,7 @@ static void show(Arc* o)
 	if (o->ownSet) {
 		const char* name = arcBossSprite(o);
 		c->obj.flipped = !isRight(o); // (Shredder's Revenge's face right as drawn, the arcade's left)
-		if (name && (name != o->srAnim || o->anim != o->srFor)) {
+		if (name && (name != o->srAnim || (o->anim != o->srFor && !o->srHold))) {
 			bool again = name == o->srAnim;
 			int a = animFind(c->anim.set, name);
 			if (a >= 0 && !(again && c->anim.set->anims[a].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME)) {

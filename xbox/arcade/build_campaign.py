@@ -49,6 +49,7 @@ BOSSES = {
     0x0F: ("Bosses\\Shredder\\Shredder", 1, 3), 0x10: ("Bosses\\Bebop\\Bebop", 1, 1),
     0x11: ("Bosses\\Rocksteady\\Rocksteady", 1, 1), 0x1D: ("Bosses\\Traag\\Traag", 0, 1),
     0x1E: ("Enemies\\StoneWarrior\\StoneWarriorBlueStone", 0, 1), 0x65: ("Bosses\\Krang\\Krang", 1, 1),
+    0x141: ("Enemies\\PizzaMonster\\PizzaMonster", 0, 8),
     0x115: ("Bosses\\Baxter\\Baxter", 0, 1), 0x116: ("Bosses\\Metalhead\\Metalhead", 0, 1),
 }
 
@@ -117,17 +118,17 @@ def pooled(model, key, name, count, **changes):
 
 
 def road_objects(area, number, work):
-    """The skateboards' area: Shredder's Revenge's own scrolling road, with the arcade's pictures, and boards to ride"""
+    """An area that goes by on its own: Shredder's Revenge's own scrolling road, with the arcade's pictures, and boards to ride"""
     level = read_json(work / "level/Stage_08.json")
     found = {o["type"]: copy.deepcopy(o) for o in level["objects"] if o["type"] in ("AutoScrollController", "VehicleSpawner")}
-    road, rate = found["AutoScrollController"]["props"], [60 * arcade_areas.ROAD_RATE, 0, 0]
+    road, rate = found["AutoScrollController"]["props"], [60 * area.rate, 0, 0]
     base = road["LayerInfos"][0]
     road["LayerInfos"] = [dict(copy.deepcopy(base), Name=name, AnimationSetPath=f"2d\\Animations\\Arcade\\Road_{number}", Animation=name,
                                ParallaxFactorX=factor, ParallaxFactorY=0, ParallaxFactor=[factor, 0], RepeatSpacingX=picture.shape[1],
                                RepeatSpacingY=area.height, RepeatSpacing=[picture.shape[1], area.height], OffsetX=0, OffsetY=0, Offset=[0, 0],
                                Priority=priority, Visible=True) for name, picture, factor, priority in area.layers]
     road.update(InitialSpeed=rate, InitialMaxSpeed=rate, InitialAcceleration=[0, 0, 0])
-    found["VehicleSpawner"]["props"]["VehicleStartingType"] = "CheapskatePlayer"
+    found["VehicleSpawner"]["props"]["VehicleStartingType"] = area.ride + "Player"
     return list(found.values())
 
 
@@ -152,8 +153,9 @@ def level_doc(template, scene, models, used, bosses, area, number, work):
     if area.layers:
         objects += road_objects(area, number, work)
     pools = [copy.deepcopy(p) for p in template["pools"] if not p["key"].startswith(("SceneInstance", "Enemy\\Foot"))]
-    if area.layers:  # (the boards' dust and sparks)
-        pools += [copy.deepcopy(p) for p in read_json(work / "level/Stage_08.json")["pools"] if p["key"].startswith("FX\\Cheapskate")]
+    if area.layers:  # (the boards' dust, sparks and wrecks)
+        boards = ("FX\\Cheapskate", "FX\\Footboard") if area.ride.startswith("Hover") else "FX\\Cheapskate"
+        pools += [copy.deepcopy(p) for p in read_json(work / "level/Stage_08.json")["pools"] if p["key"].startswith(boards)]
     known = {p["key"] for p in pools}
     for kind in {*used, "FootSoldier"}:
         model, source = models[kind]
@@ -165,7 +167,7 @@ def level_doc(template, scene, models, used, bosses, area, number, work):
             for name, value in source[part].items():
                 level[part].setdefault(name, copy.deepcopy(value))
         if kind in used:
-            pools.append(pooled(model, kind, kind, POOL_SIZE))
+            pools.append(pooled(model, kind, kind, POOL_SIZE, **({"VehicleStartingType": area.ride + "Foot"} if area.layers else {})))
     body = models["FootSoldier"][0]  # (what shows the arcade's objects: actors.c gives it its own code)
     pools.append(pooled(body, "Actor", "Actor", PUPPETS, AnimationSet=f"2d\\Animations\\Arcade\\Stage_{number}", ShaderPaletteIndex=0))
     for kind in bosses:
@@ -201,12 +203,12 @@ def crowd_word(crowds):
 
 
 def spawn_file(spawns, area, pools, soldiers, animations, counts, following, offsets, cycles, sequel=False, crowds=()):
-    road = not sequel and area.area == arcade_areas.ROAD
-    end = arcade_areas.ROAD_LENGTH if road else area.width
+    road = bool(area.layers)
+    end = area.length if road else area.width
     base = SEQUEL if sequel else 0
     table = bytes(pools.index(ENEMIES[k]) if k in soldiers else 0xFF for k in range(base, base + 128))
     out = struct.pack("<IHHHHhhhBBHHhhHH", 0x43524154, 3, len(pools), len(spawns), following, 0 if road else 352, end, area.floor_base,
-                      area.area + (time_areas.AREA if sequel else 0), area.last or 0, *counts, arcade_areas.ROAD_RATE if road else 0, area.exit, len(cycles), crowd_word(crowds)) + table
+                      area.area + (time_areas.AREA if sequel else 0), area.last or 0, *counts, area.rate if road else 0, area.exit, len(cycles), crowd_word(crowds)) + table
     for kind in pools:
         out += f"Arcade\\{kind}".encode().ljust(48, b"\0")
     out += animations

@@ -49,12 +49,13 @@ static bool arcadeOwn(int pool) { return !strcmp(gNames[pool], "Arcade\\Actor") 
 static int poolSize(int pool)
 {
 	const char* n = gNames[pool];
-	return !strcmp(n, "Arcade\\Actor") ? 36 : !strcmp(n, "Arcade\\Boss0f") ? 3 : arcadeOwn(pool) ? 1 : BODIES;
+	return !strcmp(n, "Arcade\\Actor") ? 36 : !strcmp(n, "Arcade\\Boss0f") ? 3 : !strcmp(n, "Arcade\\Boss141") ? 8 : arcadeOwn(pool) ? 1 : BODIES;
 }
 static StageCamera gCamera;
 static bool gHeld;
 void cameraSetBlock(StageCamera* c, const int zone[4], float a, float b) { (void)c; (void)zone; (void)a; (void)b; gHeld = true; }
 void cameraClearBlock(StageCamera* c) { (void)c; gHeld = false; }
+AutoScroll* sceneAutoScroll(const Scene* s) { (void)s; return NULL; }
 Rect sceneScreenZone(const Scene* s) { (void)s; return (Rect){ (int)gCameraX, 0, 480, 270 }; }
 SceneObject* sceneSpawnPooled(Scene* s, int pool, Vec3 pos)
 {

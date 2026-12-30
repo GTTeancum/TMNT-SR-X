@@ -1,6 +1,6 @@
 # Turtles in Time: how the arcade game is laid out
 
-Notes for the second campaign, read from the player's own `tmnt2.zip` (UK 4-player version UAA). Levels 1 and 2 are built.
+Notes for the second campaign, read from the player's own `tmnt2.zip` (UK 4-player version UAA). Levels 1 to 3 are built.
 Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0, `063uaa04.e10`/`063uaa05.g10` at 0x40000.
 "Seen" means drawn from the ROMs; "expected" means it follows from the level it's in, not yet drawn.
 
@@ -10,7 +10,7 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | --- | --- | --- | --- |
 | 1 Big Apple, 3 AM | 2560 | 146 | Baxter (`15`, seen) |
 | 2 Alleycat Blues | 2560 | 284 | Metalhead (`16`, seen) |
-| 3 Sewer Surfin' | 4096, repeats | 472 | Rat King (`74`, expected) |
+| 3 Sewer Surfin' | 4096, repeats; 32768 in all | 472 | None: half a minute of Pizza Monsters (`74`, seen) |
 | 4 Prehistoric Turtlesaurus | 2560 | 221 | Cement Man (`17`, expected) |
 | 5 Skull and Crossbones | 2560 | 201 | Tokka and Rahzar (`1b`, `1c`, expected) |
 | 6 Bury My Shell at Wounded Knee | 4352 | 231 | Leatherhead (`77`, seen) |
@@ -55,7 +55,8 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | `40`, `5c` | Planks over a hole, and the hole that takes whoever walks on them (level 2) |
 | `58`, `59` | Boxing robots, on treads and on a skate |
 | `81` | Door that lets out stone warriors two by two (level 2) |
-| `3d`-`3f`, `41` | Sewer: monsters, spiked mines and other hazards |
+| `3d`-`3f` | Sewer: pillars in front, spiked mines, spiked poles from the ceiling |
+| `41`, `74` | Pizza Monster, and the last wave of them |
 | `43`, `53`, `7e` | Dinosaurs, some with riders (level 4) |
 | `5e` | Horse (level 6) |
 | `55`, `5a`, `5d` | Shredder statue and round robots (level 8) |
@@ -64,7 +65,7 @@ Not identified yet: `42`, `45`, `47`, `49`, `4b`, `54`, `56`, `73`, `7d`, `7f`, 
 
 ## Bosses and Shredder's Revenge sprites
 
-SR has Baxter, Metalhead, Rat King, Tokka, Rahzar, Leatherhead, Krang and Super Shredder.
+SR has Baxter, Metalhead, Tokka, Rahzar, Leatherhead, Krang and Super Shredder.
 It has **no Cement Man**. SR's Baxter is the fly with the fist gun, as here. The others' moves are not compared yet.
 
 ## What carries over from the first campaign

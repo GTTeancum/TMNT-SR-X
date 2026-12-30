@@ -50,6 +50,7 @@ struct Arc {
 	DamageInfo damage;       // of the attack it's in
 	Enemy*  puppet;
 	bool    ownSet;          // its puppet has Shredder's Revenge's sprites, not the arcade's
+	bool    srHold;          // the next of its own animations goes on with the same one of those
 	const char* srAnim;      // what its puppet plays then, and for which of its own animations
 	uint32_t srFor;
 };
@@ -87,6 +88,9 @@ typedef struct {
 	int    krangArms, krangBeam; // (6131a, 6131b)
 	int    flyers;               // (6130a)
 	bool   discOut;              // (6130b)
+	int    rate;                 // how fast the screen moves by itself, in 1/256 pixel a frame (0: with the players)
+	int    pikes, pikeStep;      // (5302, 5301: the sewer's spiked poles, how many of the row are in and what they're at)
+	int    monsters;             // (5310: its Pizza Monsters)
 	bool   holeOpen;             // (5304: someone's gone through the planks)
 	bool   watching;             // the players stand by: a scene of the arcade's plays in the room
 } ArcWorld;

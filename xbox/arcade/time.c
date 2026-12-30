@@ -226,6 +226,7 @@ static void elevator(Arc* o) // 428b0: its door opens, and Foot Soldiers come ou
 //@ 137
 static void pizza(Arc* o) // 1361e: `param` players must be in for it to be there
 {
+	o->x -= gWorld.rate;
 	if (!o->st) {
 		if (gWorld.players < (o->param & 0x7F)) {
 			arcDelete(o);
@@ -1759,12 +1760,288 @@ static const char* metalheadSprite(const Arc* o)
 	}
 }
 
-const char* arcTimeSprite(const Arc* o)
+// ---- Sewer Surfin': the screen goes by itself, and what's in the water with it
+
+//@ 13d
+static void pillar(Arc* o) // 134c6: one in front, going by twice as fast
 {
-	return o->kind == 0x115 ? baxterSprite(o) : o->kind == 0x116 ? metalheadSprite(o) : NULL;
+	if (!o->st) {
+		o->front = true;
+		show(o, 0, P(0x18034));
+		o->st = 1;
+	}
+	o->x -= 2 * gWorld.rate;
+	deleteIfGone(o);
 }
 
-bool arcTimeBoss(int kind) { return kind == 0x115 || kind == 0x116; }
+//@ 13e = 1b
+static void mine(Arc* o) // 134e8
+{
+	if (!o->st) {
+		setHurt(o, 4, 0, 1, 2, 0x10, 8);
+		show(o, AF_ATTACKS, P(0x1802c));
+		o->st = 1;
+	}
+	o->x -= gWorld.rate;
+	deleteIfGone(o);
+}
+
+//@ 13f = 1b
+static void pike(Arc* o) // 13932: six spiked poles from the ceiling in a slanted row, stabbing down together as the first says
+{
+	enum { ROW = 6, UP = 0x60 * 256, DOWN = 1, HELD, RISING }; // (pikeStep)
+	bool leads = o->param & 0x80;
+	o->x -= gWorld.rate;
+	switch (o->st) {
+	case 0:
+		setHurt(o, 5, 0, 1, 2, 0x10, 5);
+		show(o, AF_ATTACKS, P(0x18030));
+		gWorld.pikeStep = 0;
+		gWorld.pikes = leads ? 1 : gWorld.pikes + 1;
+		o->st = 1;
+		break;
+	case 1:
+		if (gWorld.pikes >= ROW) {
+			o->timer = 1;
+			o->st = 2;
+		}
+		break;
+	case 2:
+		if (leads && --o->timer < 0)
+			gWorld.pikeStep = DOWN;
+		if (gWorld.pikeStep == DOWN) {
+			o->damage.valid = false;
+			o->st = 3;
+		}
+		break;
+	case 3:
+		o->z -= 16 * 256;
+		if (o->z > 0)
+			break;
+		o->z = 0;
+		if (leads) {
+			o->timer = 8;
+			gWorld.pikeStep = HELD;
+			sound("Object_Barrel_Hit");
+		}
+		o->st = 5;
+		break;
+	case 5:
+		if (leads && --o->timer < 0)
+			gWorld.pikeStep = RISING;
+		if (gWorld.pikeStep == RISING)
+			o->st = 6;
+		break;
+	default:
+		o->z += 8 * 256;
+		if (o->z < UP)
+			break;
+		o->z = UP;
+		o->st = 2;
+		if (leads) {
+			o->timer = arcRandom(16) + 4;
+			gWorld.pikeStep = 0;
+		}
+	}
+	deleteIfGone(o);
+}
+
+// A Pizza Monster: comes up out of the water beside a player, claws at him or drops on him with a kick, and is gone
+// again. `param` 2 or more: so many frames until it comes. phase counts how long it's been in all, v2f how long it stays
+enum { LURKING = 1, RIPPLING, EMERGING, CLAWING = 5, LEAPING, KICKING, SINKING, BURSTING };
+
+static void homeIn(Arc* o) // 14154: along its player's depth
+{
+	int dy = playerY(o->target) - (o->y >> 8);
+	o->vy = abs(dy) < 4 ? 0 : dy > 0 ? 0x200 : -0x200;
+	moveAll(o);
+}
+
+static bool comeUpBy(Arc* o) // 1417e: beside any player who's up
+{
+	static const int16_t kBeside[8] = { 0x50, -0x50, 0x70, -0x70, 0x90, -0x90, 0xB0, -0xB0 };
+	Player* p = randomPlayer();
+	if (!p)
+		return false;
+	int beside = kBeside[arcRandom(8)];
+	o->target = p;
+	right(o, beside < 0);
+	o->x = (playerX(p) + beside) * 256;
+	o->y = playerY(p) * 256;
+	o->z = 0;
+	return true;
+}
+
+static void monsterGone(Arc* o)
+{
+	gWorld.monsters--;
+	leave(o);
+}
+
+static void sink(Arc* o) // 14080
+{
+	off(o, AF_ATTACKS | AF_HURTABLE);
+	o->coll &= ~AC_SHADOW;
+	o->vx = o->vy = o->vz = o->z = 0;
+	sound("PizzaMonster_LeapEnd");
+	arcAnim(o, P(0x1804c));
+	o->st = SINKING;
+}
+
+//@ 141 = ef
+static void pizzaMonster(Arc* o) // 13e12
+{
+	static const uint8_t kWait[8] = { 0x70, 0x60, 0x50, 0x40, 0x30, 0x20, 0x10, 0x08 };
+	if (o->st >= RIPPLING && o->st != BLOWN && o->st <= KICKING)
+		o->phase++;
+	switch (o->st) {
+	case 0:
+		setHurt(o, 0, 0, 1, 3, 1, 8);
+		o->v2f = o->param ? 900 : 600;
+		gWorld.enemies++;
+		gWorld.monsters++;
+		o->st = LURKING;
+		break;
+	case LURKING:
+		if (o->param >= 2) {
+			o->param--;
+			break;
+		}
+		if (++o->phase > o->v2f) {
+			monsterGone(o);
+			return;
+		}
+		if (!comeUpBy(o))
+			break;
+		o->stun = 1;
+		o->vx = o->vz = 0;
+		o->timer = 28;
+		o->srHold = false;
+		show(o, 0, P(0x18050));
+		o->st = RIPPLING;
+		break;
+	case RIPPLING:
+		homeIn(o);
+		if (count(&o->timer)) {
+			o->srHold = true;
+			arcAnim(o, P(0x1803c));
+			o->st = EMERGING;
+		}
+		break;
+	case EMERGING:
+		if (!animDone(o))
+			break;
+		o->z = 16 * 256;
+		o->coll |= AC_SHADOW;
+		o->damage.valid = false;
+		on(o, AF_ATTACKS | AF_HURTABLE);
+		sound("PizzaMonster_LeapStart");
+		if (arcRandom(2)) {
+			arcAnim(o, P(0x18038));
+			o->vz = 0x380;
+			o->st = LEAPING;
+		} else {
+			arcAnim(o, P(0x18040));
+			sound("PizzaMonster_RangedMelee");
+			o->vx = ahead(o, 0x400);
+			o->vz = 0x280;
+			o->st = CLAWING;
+		}
+		break;
+	case CLAWING:
+		homeIn(o);
+		o->vz -= 0x20;
+		if (o->z < 0)
+			sink(o);
+		break;
+	case LEAPING:
+		homeIn(o);
+		if (o->z < 0x6000)
+			break;
+		sound("PizzaMonster_RangedMelee");
+		o->vx = ahead(o, 0x600);
+		o->vy = 0;
+		o->vz = -0x400;
+		arcAnim(o, P(0x18044));
+		o->st = KICKING;
+		break;
+	case KICKING:
+		moveAll(o);
+		if (o->z < 0)
+			sink(o);
+		break;
+	case BLOWN: // 14114
+		off(o, AF_ATTACKS | AF_HURTABLE);
+		arcBeaten(o, SOLDIER_SCORE);
+		sound("PizzaMonster_LeapEnd");
+		arcAnim(o, P(0x18048));
+		o->st = BURSTING;
+		break;
+	case SINKING:
+		if (!animDone(o))
+			break;
+		off(o, AF_SHOWN);
+		o->param = kWait[arcRandom(8)];
+		o->st = LURKING;
+		break;
+	case BURSTING:
+		if (animDone(o))
+			monsterGone(o);
+		break;
+	}
+}
+
+// SR's own animations for it: it has no claws in the air, and leaps instead
+static const char* monsterSprite(const Arc* o)
+{
+	switch (o->st) {
+	case RIPPLING: case EMERGING: return "Leapgroundstart";
+	case CLAWING: return o->vz > 0x100 ? "Leapascend" : o->vz > -0x100 ? "Leapapex" : "Leapdescend";
+	case LEAPING: return "Leapascend";
+	case KICKING: return "Leapdescend";
+	case SINKING: return "Leapgroundend";
+	case BURSTING: case BLOWN: return "Death";
+	default: return "Idle"; // (out of sight)
+	}
+}
+
+//@ 174 > 141
+static void lastStand(Arc* o) // 14260: the screen has stopped: Pizza Monsters for half a minute, so many at once
+{
+	static const uint8_t kMost[5] = { 3, 3, 6, 7, 8 }, kFew[5] = { 0, 0, 3, 3, 3 }; // (1437e, 1438e)
+	int rank = gWorld.rank < 4 ? gWorld.rank : 4;
+	switch (o->st) {
+	case 0:
+		gWorld.enemies++;
+		o->st = 1;
+		return;
+	case 1:
+		if (!gWorld.rate && gWorld.enemies == 1 && !arcSoldiersIn())
+			o->st = 2;
+		return;
+	case 2:
+		arcNew(0x141, 16, 0, 0, 0);
+		o->timer = 0x14;
+		o->st = gWorld.monsters + 1 < kMost[rank] ? 3 : 5;
+		break;
+	case 3:
+		if (--o->timer < 0)
+			o->st = 2;
+		break;
+	default:
+		if (gWorld.monsters <= kFew[rank])
+			o->st = 2;
+	}
+	if (++o->phase >= 0x708)
+		leave(o);
+}
+
+const char* arcTimeSprite(const Arc* o)
+{
+	return o->kind == 0x115 ? baxterSprite(o) : o->kind == 0x116 ? metalheadSprite(o) : o->kind == 0x141 ? monsterSprite(o) : NULL;
+}
+
+bool arcTimeBoss(int kind) { return kind == 0x115 || kind == 0x116 || kind == 0x141; }
 
 ArcThink arcTimeThink(int kind)
 {
@@ -1781,7 +2058,11 @@ ArcThink arcTimeThink(int kind)
 	case 0x133: return cone;
 	case 0x137: return pizza;
 	case 0x138: return wreckingBall;
+	case 0x13D: return pillar;
+	case 0x13E: return mine;
+	case 0x13F: return pike;
 	case 0x140: return planks;
+	case 0x141: return pizzaMonster;
 	case 0x146: return barrel;
 	case 0x148: return eyeBeam;
 	case 0x14C: return giantKrang;
@@ -1790,6 +2071,7 @@ ArcThink arcTimeThink(int kind)
 	case 0x150: return elevator;
 	case 0x158: return boxer;
 	case 0x15C: return hole;
+	case 0x174: return lastStand;
 	case 0x17A: return poleSpawner;
 	case 0x17B: return poleRider;
 	case 0x181: return warriorDoor;

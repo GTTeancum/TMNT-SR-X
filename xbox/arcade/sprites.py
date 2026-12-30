@@ -292,13 +292,15 @@ class Sprites:
         return pack_anims.pack_set(doc, "arcade-art", str(romfs), out, cache)
 
 
-TALL = {0x5473E: 4}   # what the sequel stretches: the cable, to the top of the screen
+# What the sequel stretches to the screen's height, and how far up its foot is then: the cable (where it was), the sewer's
+# pillars in front (the ground)
+TALL = {0x5473E: (4, None), 0x118034: (4, 0)}
 
 
 class TimeSprites(Sprites):
     """The sequel's: other sprites, and the attack box from its middle"""
     cycles = {}
-    tall = 1   # (how many times its height it's stretched to)
+    tall, foot = 1, None   # (how many times its height it's stretched to, and from where)
     size = 0   # (the hurt box's number, of the kind whose animation is being read)
 
     def valid(self, at, size=16):
@@ -328,8 +330,8 @@ class TimeSprites(Sprites):
             art = np.concatenate([np.concatenate(line, 1) for line in cells])
             if bits & 0x100:    # (its right half is its left's mirror image)
                 art[:, 8 * columns:] = art[:, :8 * columns][:, ::-1]
-            if bits & 0x200:
-                art[8 * rows:] = art[:8 * rows][::-1]
+            if bits & 0x200:    # (its top half is its bottom's)
+                art[:8 * rows] = art[8 * rows:][::-1]
             if bits & 0x4000:
                 art = art[:, ::-1]
             if bits & 0x8000:
@@ -345,6 +347,8 @@ class TimeSprites(Sprites):
         if self.tall > 1:
             top -= (self.tall - 1) * len(image)
             image = image.repeat(self.tall, 0)
+            if self.foot is not None:
+                top = -self.foot - len(image)
         return image, left, top
 
 
@@ -357,7 +361,8 @@ def area_sprites(rom, area, kinds, redrawn=(), clothes=None):
     sprites, table, missing = (TimeSprites if hasattr(rom, "crowds") else Sprites)(rom, area, clothes), [], []
     sizes = {key: known[k][4] for k in objects for key in known[k][0]}
     for key in sorted(keys):
-        sprites.drawn, sprites.size, sprites.tall = key in drawn, sizes[key], TALL.get(key, 1)
+        sprites.drawn, sprites.size = key in drawn, sizes[key]
+        sprites.tall, sprites.foot = TALL.get(key, (1, None))
         first = sprites.animation(key)
         if first is None:
             missing.append(key)

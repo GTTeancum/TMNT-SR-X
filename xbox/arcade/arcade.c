@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 
 #include "actors.h"
+#include "autoscroll.h"
 #include "camera.h"
 #include "physics.h"
 #include "data.h"
@@ -84,6 +85,7 @@ static struct {
 	Scene*           scene;
 	int              next, nextObject, scroll; // (the list is gone through twice: the soldiers, the objects)
 	int              frames, alone;
+	int              part;         // (of a pixel the screen has moved by itself, in 256ths)
 	float            time;
 	size_t           size;
 	struct {
@@ -404,6 +406,24 @@ static bool isObject(const ArcSpawn* r) { return arcKnown(kindOf(r)); }
 // The sequel's 32B26: how many can be in before the screen waits for them
 static int crowdNow(void) { return (gArc.head->crowd >> 3 * (gWorld.rank < 4 ? gWorld.rank : 4) & 7) + 1; }
 
+// The screen moving by itself. The sequel's slows to a stop at its end (46E44, 32BF8)
+static void rollOn(Scene* s)
+{
+	static const struct { uint8_t left; uint16_t rate; } kSlowing[] = { { 192, 0x380 }, { 160, 0x300 }, { 128, 0x280 }, { 96, 0x200 },
+		                                                                { 64, 0x180 }, { 32, 0x100 }, { 16, 0x80 }, { 0, 0 } };
+	int left = gArc.head->scrollEnd - gArc.scroll, rate = gArc.head->scrollRate * 256;
+	for (size_t i = 0; gWorld.sequel && i < sizeof(kSlowing) / sizeof(kSlowing[0]); i++)
+		if (left <= kSlowing[i].left)
+			rate = kSlowing[i].rate;
+	gWorld.rate = rate;
+	gArc.part += rate;
+	gArc.scroll += gArc.part >> 8;
+	gArc.part &= 0xFF;
+	AutoScroll* road = sceneAutoScroll(s);
+	if (road)
+		road->speed.x = road->maxSpeed.x = (float)rate * ARC_FRAME_RATE / 256;
+}
+
 static void holdScreen(Scene* s, bool hold)
 {
 	if (gArc.held == hold)
@@ -427,7 +447,9 @@ static void nextSpawn(Scene* s)
 	const ArcSpawn* r = &gArc.spawns[gArc.next];
 	if (gArc.scroll < r->scroll)
 		return;
-	if ((r->flags & SPAWN_RANK) <= gWorld.rank && soldierPool(r->kind) >= 0) {
+	// (35B9C: where the screen can't wait for them, those who are too many never come)
+	bool tooMany = gArc.head->scrollRate && gArc.head->crowd && !(r->flags & SPAWN_GROUP) && arcSoldiersIn() + gWorld.enemies >= crowdNow();
+	if ((r->flags & SPAWN_RANK) <= gWorld.rank && soldierPool(r->kind) >= 0 && !tooMany) {
 		SceneObject** slot = freeSlot((r->flags & SPAWN_GROUP) >> 4);
 		if (!slot)
 			return;
@@ -530,7 +552,7 @@ void arcadeTick(Scene* s, float dt)
 		if (!gArc.head->scrollRate && at->x < ARC_LEFT + 16)
 			at->x = ARC_LEFT + 16;
 		if (gArc.head->scrollRate) // (whoever comes in, whenever: the level's own spawner only hears of some)
-			charSetVehicleType(&s->players[i]->c, VEHICLE_CHEAPSKATE_PLAYER);
+			charSetVehicleType(&s->players[i]->c, gWorld.sequel ? VEHICLE_HOVER_CHEAPSKATE_PLAYER : VEHICLE_CHEAPSKATE_PLAYER);
 	}
 	if (gArc.ended) {
 #ifdef ARCADE_TEST
@@ -542,10 +564,10 @@ void arcadeTick(Scene* s, float dt)
 	gArc.time += dt;
 	gArc.frames++;
 	gWorld.rank = rankNow(s);
-	if (gArc.head->crowd)
+	if (gArc.head->crowd && !gArc.head->scrollRate)
 		holdScreen(s, gArc.scroll < gArc.head->scrollEnd && arcSoldiersIn() + gWorld.enemies >= crowdNow());
 	if (gArc.head->scrollRate)
-		gArc.scroll += gArc.head->scrollRate;
+		rollOn(s);
 	else
 		for (int i = 0; i < s->playerCount && !gArc.held; i++) {
 			int reach = (int)s->players[i]->c.obj.pos.x + ARC_LEAD;

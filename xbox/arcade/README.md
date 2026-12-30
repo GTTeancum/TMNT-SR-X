@@ -103,3 +103,14 @@ Not the arcade's yet:
 | Metalhead's jabs, and his combination up close | SR has none: its kick |
 | Metalhead's stretched kick, and his fist up at an angle | SR's stretched punch, straight ahead |
 | Metalhead's shorting out when beaten | SR's fall, with the arcade's flicker and explosions |
+
+### Turtles in Time, level 3 (Sewer Surfin')
+
+| Arcade | Now |
+| --- | --- |
+| Surfboards | SR's hover boards, for turtles and soldiers |
+| Spiked mines, ceiling spikes, pillars in front, pizza | The arcade's own sprites |
+| Foot Soldiers on boards, and how each comes in | SR's own fighting behavior |
+| Pizza Monsters, and the last wave of them (there is no other boss) | The arcade's behavior with SR's sprite |
+| Pizza Monster's claw swipe out of the water | SR has none in the air: its leap |
+| The water's changing colors | Left out |

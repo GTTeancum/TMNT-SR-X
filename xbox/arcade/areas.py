@@ -88,7 +88,8 @@ def areas(rom):
     city, road = rom.layer(6, FAR), rom.layer(6, NEAR)[:, :2048]
     out.append(SimpleNamespace(area=ROAD, art=np.zeros((256, 480, 4), np.uint8), floor=below([(0, 136), (480, 136)]), depth0=256,
                                music="Episode08_Skyline_Loop", path=[(HALF_W, 128), (HALF_W + 1, 128)],
-                               layers=[("City", city, 0.25, "BG/Background 05"), ("Road", road, 1, "BG/Main Ground")]))
+                               layers=[("City", city, 0.25, "BG/Background 05"), ("Road", road, 1, "BG/Main Ground")],
+                               rate=ROAD_RATE, length=ROAD_LENGTH, ride="Cheapskate"))
     out.append(flat(7, 2080, rom_floor(rom, 7, 16), "Episode12_Secret_Laboratory_Loop"))
     art, floor = shaft(rom)
     out.append(SimpleNamespace(area=8, art=art, floor=floor, depth0=256, music="Episode13_Technodrome_Loop",
@@ -119,6 +120,9 @@ def heightmap(a):
     floor[:, :ends[0]], floor[:, ends[-1] + 1:] = floor[:, ends[:1]], floor[:, ends[-1:]]
     floor = floor.ravel()
     pick = lambda wall, open_: np.where(floor, open_, wall).tolist()
-    masks = pick(128, 0)
-    return {"width": columns, "height": rows, "tileSize": TILE, "heights": pick(32767, 0), "flags": pick(0x100, 0x100),
-            "pitHeights": [0] * len(masks), "tileMasks": masks, "tileMasksFlipped": masks, "tileIds": pick(5, 0)}
+    # Hover boards go over a pit, as in Shredder's Revenge: whoever is beaten on one never lands, but falls out of sight
+    pit = (getattr(a, "ride", None) or "").startswith("Hover")
+    masks = pick(128, 0x200 if pit else 0)
+    return {"width": columns, "height": rows, "tileSize": TILE, "heights": pick(32767, -128 if pit else 0),
+            "flags": pick(0x100, 0x200 if pit else 0x100),
+            "pitHeights": [0] * len(masks), "tileMasks": masks, "tileMasksFlipped": masks, "tileIds": pick(5, 13 if pit else 0)}

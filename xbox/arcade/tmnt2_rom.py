@@ -17,6 +17,7 @@ import numpy as np
 from tmnt_rom import FAR, NEAR, Spawn
 
 AREAS = 9
+SURFER = 0x18            # a Foot Soldier on a surfboard: its setting is which kind of soldier he is
 SEQUEL = 0x100           # added to its object kinds, so none is taken for the first game's (arcade.h)
 LEVEL_OF = 0x5642        # per area: a word pair, its level the second byte
 FAR_LAYERS, NEAR_LAYERS = 0x46BA2, 0x46C56  # per area, 18 bytes: map, blocks, how it scrolls, what changes in it
@@ -133,6 +134,8 @@ class Tmnt2Rom:
         while self.n(address, 2) != 0xFFFF:
             flags, kind, parameter = (self.n(address + i, 1) for i in (5, 6, 7))
             rank = -(-(flags & 0x1F) // 4)
+            if kind == SURFER:
+                kind, parameter = parameter, 0
             found.append(Spawn(self.n(address, 2) - 32, self.n(address + 2, 2), self.n(address + 4, 1),
                                rank | (flags & 0x60) >> 1 | (flags & 0x80) >> 1, SEQUEL | kind, parameter))
             address += 8
