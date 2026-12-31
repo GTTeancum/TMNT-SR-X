@@ -12,6 +12,8 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `tmnt2_rom.py`, `time_areas.py` | The same two for Turtles in Time |
 | `sprites.py` | The arcade objects' animations, found by the addresses `hazards.c` and `bosses.c` name |
 | `build_campaign.py` | Turns it all into the port's stages (Stage 21 to 30; Turtles in Time's from 41) |
+| `boss_colors.py` | The bosses' arcade colors, for the campaigns' stages only |
+| `hero_colors.py` | More colors for the heroes at the character select; run it after the game's conversion |
 | `arcade.c` | The arcade's level logic: scroll-driven lists, slot limits, difficulty rank, when an area ends |
 | `actors.c` | The arcade's objects: animation steps, hits, damage, and the engine bodies that show them |
 | `hazards.c`, `bosses.c` | What each hazard and boss does, frame by frame, as the arcade's own code has it |
@@ -23,6 +25,25 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `../patches/arcade.patch` | The engine's hooks, the campaign choice under Arcade Mode, areas that run on without a score screen |
 
 Rule: arcade behavior is kept; SR sprites are used where a move fits, the arcade's own where none does.
+
+## Colors
+
+Shredder's Revenge's own sprites, with other palettes. The sets follow the look of well-known color mods, but are made
+here: no mod's files are used.
+
+| Set, in the order the character select has them after the game's own | Who has it |
+| --- | --- |
+| Turtles in Time Colors (the SNES game's, a green for each turtle) | The turtles |
+| Mirage Comic Colors | The turtles, April, Splinter, Casey |
+| Mirage Comic Colors, own masks | The turtles |
+| 1987 Cartoon Colors | The turtles, Casey |
+| Arcade Colors (read from `tmnt.zip`) | The turtles |
+| Turtles in Time Colors, arcade (read from `tmnt2.zip`) | The turtles |
+
+    python xbox/arcade/hero_colors.py tmnt.zip tmnt2.zip --game <PC game dir> --work <converter work dir> --data <TMN3DS data dir>
+
+The bosses have their arcade colors in the two campaigns; SR's own story keeps its own. Granitor's boots stay the color of
+his helmet (one color in SR's palette, two in the arcade), and TMNT Arcade's Krang is SR's as he is.
 
 ## The gap list: where SR falls short
 

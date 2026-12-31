@@ -43,14 +43,14 @@ typedef struct {
 } Bot;
 static Bot gBots[SCENE_MAX_PLAYERS]; // (by who plays, not by who's in)
 
-// The disc's start.txt: "START=<stage> <campaign> <players>", with 0 for the campaign's first stage. 0 players:
-// one, who can be beaten
-static struct { int stage, campaign, players; } gStart = { -1, 1, 1 };
+// The disc's start.txt: "START=<stage> <campaign> <players> <hero> <colors>", with 0 for the campaign's first stage.
+// 0 players: one, who can be beaten. hero: so many down from the first; colors: so many sets back from his usual
+static struct { int stage, campaign, players, hero, colors; } gStart = { -1, 1, 1, 0, 0 };
 static void readStart(void)
 {
 	if (gStart.stage >= 0)
 		return;
-	char text[16] = "";
+	char text[24] = "";
 	FILE* f = fopen("D:\\start.txt", "r");
 	if (f) {
 		fread(text, 1, sizeof(text) - 1, f);
@@ -63,6 +63,8 @@ static void readStart(void)
 	gStart.stage = (int)strtol(at, &at, 10);
 	gStart.campaign = (int)strtol(at, &at, 10);
 	gStart.players = (int)strtol(at, &at, 10);
+	gStart.hero = (int)strtol(at, &at, 10);
+	gStart.colors = (int)strtol(at, &at, 10);
 }
 
 void testScreen(const char* name)
@@ -92,8 +94,15 @@ u32 testKeysDown(void)
 	readStart();
 	if (gStart.campaign == 2 && !strcmp(gScreen, "mainmenu") && gFrame == SECOND_CAMPAIGN)
 		keys |= KEY_DOWN;
-	if (!strcmp(gScreen, "charselect") && gFrame >= 150 && gFrame % 60 == 30) // (hero, colors, then on once everyone's ready)
-		keys |= KEY_A;
+	if (!strcmp(gScreen, "charselect")) { // (hero, colors, then on once everyone's ready)
+		int hero = 150 + 20 * gStart.hero, colors = hero + 30 + 60 * gStart.colors;
+		if (gFrame >= 150 && gFrame < hero && gFrame % 20 == 10)
+			keys |= KEY_DOWN;
+		if (gFrame > hero && gFrame < colors && (gFrame - hero) % 60 == 30) // (each long enough to be seen)
+			keys |= KEY_LEFT;
+		if (gFrame == hero || (gFrame > colors && gFrame % 60 == 30))
+			keys |= KEY_A;
+	}
 	return keys;
 }
 

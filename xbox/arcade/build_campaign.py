@@ -26,6 +26,7 @@ from tmnt2_rom import SEQUEL, Tmnt2Rom  # noqa: E402
 from tmnt_rom import TmntRom  # noqa: E402
 
 import areas as arcade_areas  # noqa: E402
+import boss_colors  # noqa: E402
 import scenes as arcade_scenes  # noqa: E402
 import sprites as arcade_sprites  # noqa: E402
 import time_areas  # noqa: E402
@@ -146,7 +147,7 @@ def road_objects(area, number, work):
     return list(found.values())
 
 
-def level_doc(template, scene, models, used, bosses, area, number, work):
+def level_doc(template, scene, models, used, bosses, area, number, work, data):
     level = {k: copy.deepcopy(v) for k, v in template.items() if k not in ("objects", "pools", "cutscenes", "groups")}
     wanted = {"BeatEmUpCamera", "WaypointContainer", "PlayerSpawnPoint"}
     objects = [copy.deepcopy(o) for o in template["objects"] if o["type"] in wanted]
@@ -194,6 +195,7 @@ def level_doc(template, scene, models, used, bosses, area, number, work):
     pools.append(pooled(body, "Actor", "Actor", PUPPETS, AnimationSet=f"2d\\Animations\\Arcade\\Stage_{number}", ShaderPaletteIndex=0))
     for kind in bosses:
         art, row, count = BOSSES[kind]
+        art = boss_colors.pack(data, art, kind)
         pools.append(pooled(body, f"Boss{kind:02x}", f"Boss{kind:02x}", count, AnimationSet=f"2d\\Animations\\{art}", ShaderPaletteIndex=row))
     level.update(scene=scene, objects=objects, pools=pools, cutscenes={}, groups={})
     return level
@@ -331,7 +333,7 @@ def main():
         used = sorted({ENEMIES[k] for k in soldiers})
         level = work / "arcade" / f"Stage_{number}.json"
         level.parent.mkdir(exist_ok=True)
-        level.write_text(json.dumps(level_doc(level_template, scene, models, used, sorted(objects & set(BOSSES)), area, number, work)),
+        level.write_text(json.dumps(level_doc(level_template, scene, models, used, sorted(objects & set(BOSSES)), area, number, work, data)),
                          encoding="utf-8")
         (data / "level").mkdir(exist_ok=True)
         sys.argv = ["pack_level.py", str(level), str(data / "level" / f"Stage_{number}.lvl")]
