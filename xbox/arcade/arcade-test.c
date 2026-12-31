@@ -90,7 +90,13 @@ const AudioHooks* gAudioHooks;
 void scenePlaySound(Scene* s, const char* name) { (void)s; gSounds++; if (!name[0]) gBad++; }
 void sceneCameraShake(Scene* s, float x, float y, float t) { (void)s; (void)x; (void)y; (void)t; }
 void sceneInvalidate(Scene* s, SceneObject* o) { (void)s; (void)o; }
-void sceneBroadcast(Scene* s, SceneObject* from, int message, const void* param) { (void)s; (void)from; (void)message; (void)param; }
+void sceneBroadcast(Scene* s, SceneObject* from, int message, const void* param)
+{
+	(void)from;
+	(void)param;
+	for (int i = 0; i < s->playerCount && message == MSG_CUTSCENE_LOCK; i++)
+		s->players[i]->c.state = PLAYER_STATE_CUTSCENE;
+}
 void charSetBodyEnabled(Character* c, Scene* s, bool on) { (void)s; c->bodyEnabled = on; }
 void charSetVisible(Character* c, bool on) { c->visible = on; }
 void charSetVehicleType(Character* c, uint8_t type) { c->vehicleType = type; }
@@ -172,10 +178,13 @@ int main(int argc, char** argv)
 			gPlayers[i].c.obj.pos = (Vec3){ 120 + 8.0f * i, 200, 0 };
 			gPlayers[i].c.hp = 100;
 			gPlayers[i].c.cvt = &gCharVT;
+			gPlayers[i].currentCutscene = arcadeCutsceneLock(&s); // (as the engine brings one in: before the level starts)
 		}
 		arcadeStart(&s, stage);
 		if (!gArc.blob)
 			return 1;
+		for (int i = 0; i < players; i++)
+			gBad += gPlayers[i].currentCutscene != NULL; // (still held by the last level's end)
 		int frames = 0, end = gArc.head->scrollRate ? 480 : gArc.head->scrollEnd, most = 0;
 		for (; frames < 60 * 900 && !s.levelCompletionRequested; frames++) {
 			for (int p = 0; p < POOLS; p++)

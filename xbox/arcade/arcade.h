@@ -12,6 +12,7 @@ extern int gArcadeCampaign;
 
 // Their stages, numbered past the game's own: Stage_21 on, Stage_41 on
 #define ARCADE_TMNT_STAGE  21
+#define ARCADE_TMNT_END    31 // (its ending: a scene, no stage)
 #define ARCADE_TIME_STAGE  41
 #define ARCADE_STAGE(n)    ((n) >= ARCADE_TMNT_STAGE)
 // A stage's number in its own campaign
@@ -36,5 +37,8 @@ SceneObject* arcadeCutsceneLock(const Scene* s);
 bool arcadeHoldsGo(const Scene* s);
 // Keeps the view on what the level has drawn, and still up and down in the burning rooms
 void arcadeHoldView(float* x, float* y);
+// Which turtle had the best score as the last stage ended (Leonardo first, Michelangelo, Donatello, Raphael; he stands in for
+// the rest)
+int arcadeHero(void);
 // The arcade's scene before a stage, if it has one, to its end or until A or START (film.c)
 void arcadeFilm(C3D_RenderTarget* top, int stage);

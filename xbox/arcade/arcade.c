@@ -103,8 +103,24 @@ static struct {
 	int              gone;
 	const uint8_t*   palettes;     // (the stage's)
 	int              paletteCount;
-	bool             ended, lastCame, exitCame, cleared, gaveUp, held;
+	bool             ended, lastCame, exitCame, cleared, gaveUp, held, watching;
 } gArc;
+
+static int gHero;
+int arcadeHero(void) { return gHero; }
+
+static void findHero(const Scene* s) // 2c538
+{
+	static const char* const kTurtles[4] = { "Leo", "Mic", "Don", "Rap" };
+	const Player* best = NULL;
+	for (int i = 0; i < s->playerCount; i++)
+		if (!best || s->players[i]->score > best->score)
+			best = s->players[i];
+	gHero = 0;
+	for (int k = 0; best && best->chr && k < 4; k++)
+		if (!strncmp(best->chr->name, kTurtles[k], 3))
+			gHero = k;
+}
 
 int arcadeFirstStage(int campaign)
 {
@@ -161,6 +177,8 @@ void arcadeStop(void)
 void arcadeStart(Scene* s, int stage)
 {
 	arcadeStop();
+	for (int i = 0; i < s->playerCount; i++) // (the last level's end held them, and they came into this one before it was let go;
+		s->players[i]->currentCutscene = NULL; // one playing alone isn't told of anything yet, so no message)
 	if (!ARCADE_STAGE(stage))
 		return;
 	size_t size;
@@ -620,6 +638,10 @@ void arcadeTick(Scene* s, float dt)
 	nextSpawn(s);
 	nextObjects(s);
 	actorsTick(s);
+	if (gWorld.watching && !gArc.watching) { // (the players look for a lock only when told of one)
+		gArc.watching = true;
+		sceneBroadcast(s, NULL, MSG_CUTSCENE_LOCK, NULL);
+	}
 	if (gWorld.allClear && !gArc.cleared) {
 		gArc.cleared = true;
 		gArc.next = gArc.nextObject = gArc.head->spawnCount;
@@ -657,8 +679,11 @@ void arcadeTick(Scene* s, float dt)
 			return;
 	}
 	gArc.ended = true;
+	findHero(s);
 	if (!gArc.head->nextStage) // (the campaign's over: the score, and the players' poses)
 		sceneBroadcast(s, NULL, MSG_LEVEL_COMPLETE, NULL);
+	for (int i = 0; i < s->playerCount && gWorld.watching; i++) // (they've left: no poses)
+		s->players[i]->shouldCelebrate = s->players[i]->shouldCelebrateWithVO = false;
 	s->levelCompletionRequested = true;
 	printf("arcade: area %d clear\n", gArc.head->area);
 }

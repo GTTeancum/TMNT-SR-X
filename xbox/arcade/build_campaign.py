@@ -319,6 +319,13 @@ def main():
         if missing:
             print(f"  nothing at {' '.join(hex(k) for k in missing)}")
         figures.pack(f"Stage_{number}", pack_anims, data, f"anim/Arcade/Stage_{number}.anm")
+        if not sequel:   # (a film has the sounds of the stage it's before, the ending the last one's)
+            (data / "arcade").mkdir(exist_ok=True)
+            for before in {area.area, area.area + (area.area == arcade_scenes.ENDS - 1)} & set(arcade_scenes.SCENES):
+                film, heard = arcade_scenes.film(rom, before, f"Stage_{number}")
+                (data / "arcade" / f"Stage_{number - area.area + before}.flm").write_bytes(film)
+                print(f"  its scene: {len(film) / 1048576:.1f} MB")
+                names |= heard
         soldiers |= (kinds - objects) & set(ENEMIES)
         used = sorted({ENEMIES[k] for k in soldiers})
         level = work / "arcade" / f"Stage_{number}.json"
@@ -332,10 +339,6 @@ def main():
         (data / "arcade" / f"Stage_{number}.arc").write_bytes(
             spawn_file(spawns, area, used, soldiers, animations, counts, following,
                        rom.offset, rom.scenery_cycles(area.area), sequel, rom.crowds(area.area) if sequel else ()))
-        if not sequel and area.area in arcade_scenes.SCENES:
-            film = arcade_scenes.film(rom, area.area)
-            (data / "arcade" / f"Stage_{number}.flm").write_bytes(film)
-            print(f"  its scene: {len(film) / 1048576:.1f} MB")
         print(f"Stage {number}: area {area.area}, {area.width}x{area.height}, {len(spawns)} spawns, {len(figures.frames)} figures; left out: " +
               (" ".join(f"{k:02x}" for k in sorted(kinds - objects - soldiers)) or "nothing"))
         scene_json = work / f"arcade_scene_{number}.json"  # (its music)

@@ -84,10 +84,11 @@ def areas(rom):
     out.append(SimpleNamespace(area=2, art=rom.picture(2)[:, :2560], depth0=768, music="Episode10_Streets_of_NYC_Alley_Loop", path=path,
                                extra=[Spawn(0x120 + 320, 0, 0, 0, 0xF8, 0)],
                                floor=lambda x, y: walls(x, y) & (y < np.interp(x, *zip(*path)) + 128)))  # (no lower than the screen)
-    sewer = flat(3, 1280, [(32, 130), (1160, 130), (1225, 192), (1280, 192)], "Episode05_Sewers_and_Subway_Loop")
+    sewer = flat(3, 1280, [(32, 130), (1160, 130), (1225, 192), (1280, 192)], "Episode05_Sewers_and_Subway_Loop", exit=0xEE)
     sewer.art, sewer.front = rom.layer(3, FAR)[:256, :1280], rom.layer(3, NEAR)[:256, :1280]  # (its pipes)
     out.append(sewer)
-    out.append(flat(4, 1328, [(16, 138), (1328, 138)], "Episode06_Crystal_Palace_Mall_Loop"))
+    out.append(flat(4, 1328, [(16, 138), (1328, 138)], "Episode06_Crystal_Palace_Mall_Loop", exit=0xFB,
+                    extra=[Spawn(0x330 + 320, 0, 0, 0, 0xFE, 0)]))
     out.append(flat(5, 2080, [(0, 130), (2080, 130)], "Episode03_Broadway_Loop", rows=96,
                     extra=[Spawn(at + 320, 0, 0, 0, 0xF9, i) for i, at in enumerate((0x100, 0x300, 0x500))]))
     city, road = rom.layer(6, FAR), [rom.layer(6, NEAR)[:, 256 * i:256 * i + 256] for i in range(6)]
@@ -104,7 +105,7 @@ def areas(rom):
     art, floor = shaft(rom)
     out.append(SimpleNamespace(area=8, art=art, floor=floor, depth0=256, music="Episode13_Technodrome_Loop", extra=[Spawn(SHAFT.dock, 0, 0, 0, 0xFA, 0)],
                                path=[(240, 128), (1568, 128), (4128, 2688), (4448, 2688)]))
-    out.append(flat(9, 512, [(16, 150), (56, 130), (470, 130), (512, 168)], "BOSS_Krang_Loop"))
+    out.append(flat(9, 512, [(16, 150), (56, 130), (470, 130), (512, 168)], "BOSS_Krang_Loop", exit=0xFD))
     for a in out:
         a.art = with_top(a.art)
         a.height, a.width = a.art.shape[:2]

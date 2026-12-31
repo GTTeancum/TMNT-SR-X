@@ -16,7 +16,7 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `actors.c` | The arcade's objects: animation steps, hits, damage, and the engine bodies that show them |
 | `hazards.c`, `bosses.c` | What each hazard and boss does, frame by frame, as the arcade's own code has it |
 | `time.c` | Turtles in Time's hazards and bosses, the same way |
-| `scenes.py`, `film.c` | The scenes without players: the intro and the story picture, drawn from the ROM, and what plays them |
+| `scenes.py`, `film.c` | The scenes without players: the intro, the pictures between areas and the ending, drawn from the ROM, and what plays them |
 | `arcade-test.c` | PC check: every area played through by one to four stand-in players |
 | `playtest.c` | A test build that plays the campaigns by itself, with one to four players |
 | `TURTLES-IN-TIME.md` | How the second arcade game is laid out, for its campaign |
@@ -39,6 +39,7 @@ Shown with the arcade's own sprites, because SR has no match:
 | Flying bugs with guns | Area 7 |
 | Splinter, tied up or carried by Mousers, then free | Area 7 |
 | April against the desk, and Shredder carrying her off | Area 1 |
+| April tied up by the lift, then free; the Party Wagon | Area 4 |
 | Every hazard and prop: fire, Rocksteady's drill, giant balls, elevator doors, lamps, hydrants, signs, cones, drums, presses, mines, tires, wall guns, laser gates, freezing hands, jets | Everywhere |
 | All bullets, bolts, missiles and explosions | Everywhere |
 
@@ -48,7 +49,7 @@ Characters to redraw in SR's style later (the arcade's own until then; SR's near
 | --- | --- |
 | April in her apartment | 2 |
 | Shredder carrying April off (and his walk in, to change with it) | 10 |
-| April tied up, the close-up in a story scene not in yet | 3 |
+| April tied up in the car park, then waving | 4 |
 | Splinter tied up, carried by Mousers and set free | 12 |
 | Baxter Stockman in his pod | 10 |
 | Krang out of his body | 8 |
@@ -80,7 +81,11 @@ Not the arcade's yet:
 | Moving scenery: the shop's television, the cars, the bridge, the factory's girders, the platform down the shaft | In, from the arcade's own pictures |
 | The bend at the end of area 6's road | Left out |
 | Speech bubbles during play (April's "help", the television's, the bosses' lines) | Left out |
-| The other story scenes: April's rescue, the ending | Left out |
+| April's captors after area 3, the Party Wagon and her thanks after area 4, the crash after area 6 | In, from the arcade's own pictures, with SR's music and voices |
+| Her thanks go to the best score | If that's not one of the turtles, Leonardo gets them |
+| The other players looking on as she does | Left out |
+| The ending: the way out, the Technodrome's end, the epilogue, the staff | In, from the arcade's own pictures, after SR's score screen |
+| How the players leave areas 2, 5 and 6 (a leap, a run, into the van) | They stop where they are and the next area starts |
 
 ### Turtles in Time, level 1 (Big Apple)
 

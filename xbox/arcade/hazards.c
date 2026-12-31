@@ -2242,6 +2242,25 @@ static void splinter(Arc* o) // 1f3c0: on his rope by the shaft, struggling now 
 	}
 }
 
+// A scene the players stand by for, at a level's end: true once they all do (the engine's own state for it starts by idling
+// them). They're held until the next level: none walks back in
+static bool standBy(Arc* o)
+{
+	enum { STATE = PLAYER_STATE_CUTSCENE, TOO_LONG = 5 * 60 };
+	Scene* s = gWorld.scene;
+	gWorld.watching = true;
+	bool ready = true;
+	for (int i = 0; i < s->playerCount; i++) {
+		const Player* p = s->players[i];
+		if (charIsDead(&p->c) ? p->lifeCount > 0 : p->c.state != STATE)
+			ready = false;
+	}
+	if (!ready && ++o->phase < TOO_LONG)
+		return false;
+	o->phase = 0;
+	return true;
+}
+
 //@ f7 > f6
 static void rescue(Arc* o) // 2b506, 2ce72: he's let down, and sends the turtles down the shaft
 {
@@ -2251,7 +2270,8 @@ static void rescue(Arc* o) // 2b506, 2ce72: he's let down, and sends the turtles
 	Scene* s = gWorld.scene;
 	switch (o->st) {
 	case 0:
-		gWorld.watching = true;
+		if (!standBy(o))
+			break;
 		memset(way, 0, sizeof(way));
 		him = arcFind(0xF6);
 		if (!him) // (never seen: not before the shaft)
@@ -2327,9 +2347,9 @@ static void rescue(Arc* o) // 2b506, 2ce72: he's let down, and sends the turtles
 				way[i].speed -= 0x20;
 				if (way[i].z < 0) { // (gone, down the shaft)
 					way[i].st = 4;
-					charSetVisible(&p->c, false);
 					*at = (Vec3){ SHAFT_X, (float)(gWorld.floorBase - JUMP_FROM), 0 }; // (on the floor: the level can't end with him in the wall)
 					playerCutscenePlayAnimation(p, p->chr ? p->chr->idleAnim : "Idle");
+					charSetVisible(&p->c, false);
 					p->c.speed = (Vec3){ 0, 0, 0 };
 					charSyncBodyPosition(&p->c);
 					continue;
@@ -2346,7 +2366,6 @@ static void rescue(Arc* o) // 2b506, 2ce72: he's let down, and sends the turtles
 		}
 		if (left)
 			break;
-		gWorld.watching = false;
 		if (him)
 			arcDelete(him);
 		arcDelete(o);
@@ -2373,7 +2392,8 @@ static void escape(Arc* o) // 2b728: Shredder takes April and leaps out of the w
 	Scene* s = gWorld.scene;
 	switch (o->st) {
 	case 0:
-		gWorld.watching = true;
+		if (!standBy(o))
+			break;
 		o->timer = 0x20;
 		o->st = 1;
 		break;
@@ -2427,7 +2447,6 @@ static void escape(Arc* o) // 2b728: Shredder takes April and leaps out of the w
 		float dx = (float)(OUT_X * 256 - o->x), dy = (float)(OUT_Y * 256 - o->y), far = sqrtf(dx * dx + dy * dy);
 		if (dx <= 0x300 || far < 1) {
 			sound("Object_GlassBreak_01");
-			gWorld.watching = false;
 			arcDelete(o);
 			break;
 		}
@@ -2446,6 +2465,312 @@ static void escape(Arc* o) // 2b728: Shredder takes April and leaps out of the w
 			charSyncBodyPosition(&p->c);
 		}
 	}
+	}
+}
+
+// ---- The ways out that the players take by themselves
+
+static void playersPlay(bool run) // (or they stand)
+{
+	Scene* s = gWorld.scene;
+	for (int i = 0; i < s->playerCount; i++) {
+		Player* p = s->players[i];
+		if (p->chr && !charIsDead(&p->c))
+			playerCutscenePlayAnimation(p, run ? p->chr->runAnim : p->chr->idleAnim);
+	}
+}
+
+static void place(Player* p, float x, float y, int z) // (y: the arcade's; z in 1/256 pixel)
+{
+	p->c.obj.pos = (Vec3){ x, (float)gWorld.floorBase - y, (float)z / 256 };
+	p->c.speed = (Vec3){ 0, 0, 0 };
+	charSyncBodyPosition(&p->c);
+}
+
+static bool walkTo(Player* p, int x, int y, float speed) // a step there; true once he is
+{
+	float px = x - p->c.obj.pos.x, py = (float)(gWorld.floorBase - y) - p->c.obj.pos.y, away = sqrtf(px * px + py * py);
+	bool there = away <= speed;
+	if (!there) {
+		if (fabsf(px) > speed)
+			charSetFlipped(&p->c, px < 0);
+		px *= speed / away;
+		py *= speed / away;
+	}
+	place(p, p->c.obj.pos.x + px, (float)gWorld.floorBase - p->c.obj.pos.y - py, 0);
+	return there;
+}
+
+static void isOut(Player* p, int x, int y) // out of sight, on the floor: the level can't end with him in the air or in a wall
+{
+	place(p, x, y, 0);
+	if (p->chr)
+		playerCutscenePlayAnimation(p, p->chr->idleAnim);
+	charSetVisible(&p->c, false); // (last: an animation started shows him)
+}
+
+//@ fe
+static void bound(Arc* o) // 1f252: April by the car park's lift, struggling now and again
+{
+	if (!o->st) {
+		o->st = 1;
+		o->x = (0x4d0 - 0x60 - ARC_LAYER_DX) * 256;
+		o->y = 0xF000;
+		show(o, 0, A(0x2e11a));
+	} else if (o->st == 1 && !FRAME(0xFF)) {
+		o->phase = !o->phase;
+		if (o->phase)
+			o->animT = 0;
+		else
+			arcAnim(o, A(0x2e11a));
+	}
+}
+
+//@ fc
+static void wagonDoor(Arc* o) // (moved by the van)
+{
+	if (!o->st) {
+		o->st = 1;
+		show(o, 0, A(0x2d8e2));
+	}
+}
+
+//@ fb > fc fe
+static void wagon(Arc* o) // 2b400, 2bef4: the Party Wagon picks up April and the turtles
+{
+	enum { AT = 1328 - 320 - 0x60 - ARC_LAYER_DX, STOPS = AT + 0x168, DEPTH = 0xA0, SPEED = 0x7A0, SLOWS = 0x14, OPEN = 64 * 256, DOOR_X = AT + 0xD0, DOOR_Y = 0x50,
+	       GONE = 1328 + 240 };
+	static struct { uint8_t st; int wait, z, speed; } way[SCENE_MAX_PLAYERS];
+	static Arc* door;
+	Scene* s = gWorld.scene;
+	bool left = false;
+	switch (o->st) {
+	case 0:
+		if (!standBy(o))
+			break;
+		memset(way, 0, sizeof(way));
+		door = arcFind(0xFE);
+		if (door) {
+			door->st = 2;
+			arcAnim(door, A(0x2e134));
+			sound("VO\\April\\Victory");
+		}
+		playersPlay(true);
+		o->st = 1;
+		break;
+	case 1: // each to his place
+		for (int i = 0; i < s->playerCount; i++) {
+			Player* p = s->players[i];
+			if (charIsDead(&p->c) || way[i].st)
+				continue;
+			if (!walkTo(p, AT + 0xA0 + 0x40 * (i & 3), 0x40, 2)) {
+				left = true;
+				continue;
+			}
+			way[i].st = 1;
+			charSetFlipped(&p->c, playerX(p) > DOOR_X);
+			if (p->chr)
+				playerCutscenePlayAnimation(p, p->chr->idleAnim);
+		}
+		if (left)
+			break;
+		o->vx = SPEED;
+		o->x = STOPS * 256;
+		for (int v = SPEED - SLOWS; v > 0; v -= SLOWS)
+			o->x -= v;
+		o->y = DEPTH * 256;
+		show(o, 0, A(0x2d8c8));
+		door = arcNew(0xFC, 0, o->x >> 8, DEPTH - 4, 0);
+		sound("FootSoldier_CarRoll");
+		o->st = 2;
+		break;
+	case 2:
+		o->vx -= SLOWS;
+		if (o->vx == SPEED - 60 * SLOWS)
+			sound("Tenderizer_TireScreech_01");
+		if (o->vx > 0) {
+			o->x += o->vx;
+			break;
+		}
+		if (arcFind(0xFE))
+			arcDelete(arcFind(0xFE)); // (she's in)
+		sound("Object_SlidingDoors");
+		o->timer = OPEN;
+		o->st = 3;
+		break;
+	case 3:
+		o->timer -= 0x300;
+		if (o->timer > 0)
+			break;
+		playersPlay(true);
+		o->st = 4;
+		break;
+	case 4: // and in they leap
+		for (int i = 0; i < s->playerCount; i++) {
+			Player* p = s->players[i];
+			if (charIsDead(&p->c) || way[i].st == 4)
+				continue;
+			left = true;
+			if (way[i].st == 1) {
+				if (walkTo(p, DOOR_X, DOOR_Y, 2)) {
+					way[i].st = 2;
+					way[i].wait = 8;
+					playerCutscenePlayAnimation(p, p->chr ? p->chr->idleAnim : "Idle");
+				}
+			} else if (way[i].wait) {
+				if (count(&way[i].wait)) {
+					way[i].speed = 0x400;
+					playerCutscenePlayAnimation(p, "JumpUp");
+				}
+			} else {
+				way[i].z += way[i].speed;
+				way[i].speed -= 0x40;
+				if (way[i].st == 2 && way[i].speed < 0) {
+					way[i].st = 3;
+					playerCutscenePlayAnimation(p, "JumpFall");
+				}
+				if (way[i].st == 3 && way[i].z < 0x1800) {
+					way[i].st = 4;
+					isOut(p, DOOR_X, DOOR_Y);
+				} else {
+					place(p, DOOR_X, DOOR_Y, way[i].z);
+				}
+			}
+		}
+		if (left)
+			break;
+		sound("Object_SlidingDoors");
+		o->t23 = OPEN; // (how far it's open)
+		o->timer = 0x97;
+		o->st = 5;
+		break;
+	case 5: { // the engine
+		static const int16_t kShakes[8][2] = { { 0x200, 0 }, { -0x200, 0x200 }, { 0x200, -0x200 }, { -0x200, 0 }, { 0, 0x200 }, { 0, -0x200 }, { 0x200, 0 }, { -0x200, 0 } };
+		if (o->t23 > 0) {
+			o->t23 -= 0x300;
+		} else if (!FRAME(1)) {
+			o->x += kShakes[o->v2f & 7][0];
+			o->y += kShakes[o->v2f++ & 7][1];
+		}
+		if (!count(&o->timer))
+			break;
+		o->x = STOPS * 256;
+		o->y = DEPTH * 256;
+		sound("FootSoldier_CarRam");
+		o->st = 6;
+		break;
+	}
+	default:
+		o->x += 0x600;
+		if (o->x >> 8 < GONE)
+			break;
+		if (door)
+			arcDelete(door);
+		arcDelete(o);
+		return;
+	}
+	if (o->st >= 2 && door) { // (0x2c18e: it slides back along the side)
+		int open = o->st < 3 ? 0 : o->st == 3 ? OPEN - o->timer : o->st == 4 ? OPEN : o->t23 > 0 ? o->t23 : 0;
+		door->x = o->x - (open < OPEN ? open : OPEN);
+		door->y = o->y - 0x400;
+	}
+}
+
+//@ ee
+static void ladder(Arc* o) // 2bca4: out of the sewer
+{
+	enum { LADDER = 1144, UNDER = 0x78, TOP = 0xE000 };
+	static struct { uint8_t st; int wait, z; } way[SCENE_MAX_PLAYERS];
+	Scene* s = gWorld.scene;
+	bool left = false;
+	if (!o->st) {
+		if (!standBy(o))
+			return;
+		memset(way, 0, sizeof(way));
+		playersPlay(true);
+		o->st = 1;
+	}
+	for (int i = 0; i < s->playerCount; i++) {
+		Player* p = s->players[i];
+		if (charIsDead(&p->c) || way[i].st == 3)
+			continue;
+		left = true;
+		if (way[i].st == 0) {
+			if (!walkTo(p, LADDER, UNDER, 3))
+				continue;
+			way[i].st = 1;
+			way[i].wait = 0x20;
+			playerCutscenePlayAnimation(p, p->chr ? p->chr->idleAnim : "Idle");
+		} else if (way[i].st == 1) {
+			if (!count(&way[i].wait))
+				continue;
+			way[i].st = 2;
+			playerCutscenePlayAnimation(p, "JumpUp");
+		} else {
+			way[i].z += 0x800;
+			if (way[i].z >= TOP) {
+				way[i].st = 3;
+				isOut(p, LADDER, UNDER);
+			} else {
+				place(p, LADDER, UNDER, way[i].z);
+			}
+		}
+	}
+	if (left)
+		return;
+	arcDelete(o);
+}
+
+//@ fd
+static void collapse(Arc* o) // 2d600: the Technodrome comes apart, and they run for it
+{
+	enum { OUT_X = -32, INSIDE = 64 };
+	Scene* s = gWorld.scene;
+	bool left = false;
+	if (o->st && !FRAME(7))
+		shake(4);
+	if (o->st && !FRAME(31))
+		sound(FRAME(32) ? "Object_Explosion_01" : "Object_Explosion_03");
+	switch (o->st) {
+	case 0:
+		if (!standBy(o))
+			break;
+		if (!o->timer)
+			o->timer = 0x40;
+		if (!count(&o->timer))
+			break;
+		playersPlay(false);
+		sound("Object_WarpPortalRumble");
+		o->timer = 0x10;
+		o->st = 1;
+		break;
+	case 1:
+		if (!count(&o->timer))
+			break;
+		playersPlay(true);
+		o->st = 2;
+		break;
+	case 2:
+		o->phase++;
+		for (int i = 0; i < s->playerCount; i++) {
+			Player* p = s->players[i];
+			if (charIsDead(&p->c) || o->v2f >> i & 1)
+				continue;
+			left = true;
+			if (walkTo(p, OUT_X, playerY(p), 3) || o->phase > 6 * 60) { // (whatever holds him up)
+				o->v2f |= 1 << i;
+				isOut(p, INSIDE, 0x40);
+			}
+		}
+		if (left)
+			break;
+		o->timer = 0x80;
+		o->st = 3;
+		break;
+	default:
+		if (!count(&o->timer))
+			break;
+		arcDelete(o);
 	}
 }
 
@@ -2610,6 +2935,11 @@ ArcThink arcHazardThink(int kind)
 	case 0xF5: return carried;
 	case 0xF6: return splinter;
 	case 0xF7: return rescue;
+	case 0xFB: return wagon;
+	case 0xFC: return wagonDoor;
+	case 0xFD: return collapse;
+	case 0xFE: return bound;
+	case 0xEE: return ladder;
 	case 0x54: return bug;
 	case 0x55: return bugShot;
 	case 0x04: return shuriken;

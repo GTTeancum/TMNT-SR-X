@@ -23,6 +23,7 @@ PICTURES = {0x1F0D8: "april", 0x1F118: "shredder", 0x1FAA8: "car", 0x1E6C0: "pla
 SIZES = 0x53756   # the hurt boxes: a half width and a height, words
 MAX_STEPS = 256
 CYCLES = {0: (0xD134, 14), 9: (0xD27A, 8)}   # an area's list of colours that change, in the sprite palette they're in: its fires burn by them
+LOADED = {0x2E11A: (13, 0xCA04), 0x2E134: (13, 0xCA04)}   # animations with a palette of their own, loaded over the area's
 CELL_X, CELL_Y = (0, 1, 4, 5, 16, 17, 20, 21), (0, 2, 8, 10, 32, 34, 40, 42)
 SPRITE_SIZES = ((1, 1), (2, 1), (1, 2), (2, 2), (4, 2), (2, 4), (4, 4), (8, 8))
 
@@ -269,6 +270,12 @@ class Sprites:
         plain = self.colours
         if key in self.dress:
             self.colours = dressed(plain, *self.dress[key])
+        elif key in LOADED:
+            tint, at = LOADED[key]
+            self.colours = plain.copy()
+            for pen in range(16):
+                value = self.rom.n(at + 2 * pen, 2)
+                self.colours[16 * (16 + tint) + pen] = [(value >> s & 31) * 255 // 31 for s in (0, 5, 10)]
         try:
             return self.add(key)
         finally:
