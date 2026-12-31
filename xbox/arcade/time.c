@@ -6,6 +6,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { ROAMING = 2, STRIKING = 3, BLOWN = 4, REACTING = 5, SHIFTING = 6 };
 #define WHIRLWIND_TIME 7 // (seconds: its pizza's in Shredder's Revenge)
@@ -257,18 +258,17 @@ static void pizza(Arc* o) // 1361e: `param` players must be in for it to be ther
 	deleteIfGone(o);
 }
 
-//@ 146 = 1b > 14f
-static void barrel(Arc* o) // 13cea: hit, it burns a second, then goes up
+static void burnable(Arc* o, uint32_t standing, uint32_t burning, uint32_t going) // hit, it burns a second, then goes up
 {
 	switch (o->st) {
 	case 0:
 		setHurt(o, 5, 0, 1, 3, 0x10, 8);
-		show(o, AF_HURTABLE, P(0x18014));
+		show(o, AF_HURTABLE, standing);
 		o->st = 1;
 		break;
 	case BLOWN:
 		off(o, AF_HURTABLE);
-		arcAnim(o, P(0x1800c));
+		arcAnim(o, burning);
 		sound("Object_Barrel_Hit");
 		o->timer = 0x3C;
 		o->st = 2;
@@ -276,7 +276,7 @@ static void barrel(Arc* o) // 13cea: hit, it burns a second, then goes up
 	case 2:
 		if (!count(&o->timer))
 			return;
-		arcAnim(o, P(0x18010));
+		arcAnim(o, going);
 		arcChild(o, 0x14F, 1, 0, -2, 0);
 		sound("Object_ExplodingBarrel");
 		shake(3);
@@ -288,6 +288,12 @@ static void barrel(Arc* o) // 13cea: hit, it burns a second, then goes up
 		return;
 	}
 	deleteIfGone(o);
+}
+
+//@ 146 = 1b > 14f
+static void barrel(Arc* o) // 13cea
+{
+	burnable(o, P(0x18014), P(0x1800c), P(0x18010));
 }
 
 //@ 14f
@@ -2708,12 +2714,642 @@ static void cementMan(Arc* o)
 	}
 }
 
+// ---- Skull and Crossbones
+
+//@ 13b
+static void rigging(Arc* o) // 13406: a rope in front of everyone
+{
+	if (!o->st) {
+		o->front = true;
+		show(o, 0, P(0x18018));
+		o->st = 1;
+	}
+	deleteIfGone(o);
+}
+
+//@ 13c
+static void mast(Arc* o) // 13410
+{
+	if (!o->st) {
+		show(o, 0, P(0x1801c));
+		o->st = 1;
+	}
+	deleteIfGone(o);
+}
+
+//@ 136
+static void loosePlank(Arc* o) // 13598: part of the deck, until someone steps on its end and has the other in his face
+{
+	enum { END = -24, REACH = 13, DEPTH = 5 }; // (its attack box, and a player's)
+	if (!o->st) {
+		setHurt(o, 2, 0, 0, 2, 0x10, 4);
+		arcAnim(o, P(0x17fc0));
+		o->st = 1;
+	} else if (o->st == 2) {
+		if (animDone(o)) {
+			arcDelete(o);
+			return;
+		}
+	} else if (o->flags & AF_HAS_HIT) {
+		off(o, AF_ATTACKS);
+		o->y += 0x1000;
+		show(o, 0, P(0x17fc4));
+		sound("Object_Crate");
+		o->st = 2;
+		return;
+	} else {
+		off(o, AF_SHOWN | AF_ATTACKS);
+		for (int i = 0; i < gWorld.scene->playerCount && screenX(o) < 0x200; i++) {
+			const Player* p = gWorld.scene->players[i];
+			if (playerIn(p) && !playerDown(p) && !playerZ(p) && abs(playerX(p) - (o->x >> 8) - END) <= REACH && abs(playerY(p) - (o->y >> 8)) <= DEPTH)
+				on(o, AF_SHOWN | AF_ATTACKS);
+		}
+	}
+	deleteIfGone(o);
+}
+
+//@ 147 = 1b > 14f
+static void fireworks(Arc* o) // 13cce: a crate of them, as a barrel
+{
+	burnable(o, P(0x18094), P(0x1809c), P(0x180a0));
+}
+
+// ---- Tokka and Rahzar
+
+//@ 1f0
+static void pup(Arc* o) // what's left of one of them: a turtle (0) or a wolf cub, for three seconds
+{
+	if (!o->st) {
+		show(o, 0, o->param ? A(0x61b5e) : A(0x61430));
+		o->timer = 0xB4;
+		o->st = 1;
+		return;
+	}
+	if (--o->timer < 0x3C) {
+		if (FRAME(1))
+			on(o, AF_SHOWN);
+		else
+			off(o, AF_SHOWN);
+	}
+	if (o->timer <= 0)
+		arcDelete(o);
+}
+
+//@ 11b 11c = 1 > 1f0
+// The pair, by the same code but for their numbers. Their moves by the arcade's: 68-6b and 6c-6f how they go about (beside
+// the player, three jumps, a roar), 4d and 51 a blow, 4e and 52 a charge, 4f and 53 both at once from the two sides, 28 and
+// 29 a taunt, 64 and 66 hit, 65 and 67 knocked back, 6b' and 6c' run into each other (HOPS here).
+// Their fields: param the strength one has left, timer how long a move has, v40-v46 its own. What they share: pairHurt how
+// many are being hit, pairSide who's on which side of the player, grabTimer until they charge together, grabReady 0x40 for
+// each that's in its place then (0x80: go, or no charge), grabSides the sides taken.
+enum { HOPS = 0x6C, READY = 0x80 };
+static bool isTokka(const Arc* o) { return o->kind == 0x11B; }
+static void stand(Arc* o, int next) { pose(o, isTokka(o) ? A(0x611f4) : A(0x61976), next); }
+static void walk(Arc* o, int next) { pose(o, isTokka(o) ? A(0x61252) : A(0x619b4), next); }
+static void squat(Arc* o, int next) { pose(o, isTokka(o) ? A(0x61288) : A(0x619ea), next); }
+static void touchDown(Arc* o, int next)
+{
+	sound("Boss_Land");
+	pose(o, isTokka(o) ? A(0x612c6) : A(0x61a20), next);
+}
+static bool edgeOn(const Arc* o, bool toRight) { return o->coll & (toRight ? AC_RIGHT : AC_LEFT); }
+
+static void line(Arc* o, int speed, int near) // along the player's depth
+{
+	o->vy = o->distY <= near ? 0 : o->dir >= 0x80 ? speed : -speed;
+}
+
+static void pairWalk(Arc* o)
+{
+	bool tokka = isTokka(o);
+	o->timer--;
+	switch (o->move) {
+	case 0x68: case 0x6C: // 3f878
+		if (!o->sub) {
+			o->timer = 0xB4;
+			o->v40 = 1;
+			o->vx = o->vy = 0;
+			walk(o, 1);
+		} else if (o->sub == 1) {
+			if (o->distY <= 8 && o->distX <= 0x30) {
+				o->v40 = tokka ? 0x20 : 0x10;
+				stand(o, 2);
+				break;
+			}
+			if (count(&o->v40)) {
+				int speed = tokka ? 0x120 : 0x1C0;
+				face(o);
+				go(o, dirTo(o, playerX(o->target) + (gWorld.pairSide == tokka ? 0x20 : -0x20), playerY(o->target)), speed, speed);
+				o->v40 = tokka ? 0x10 : 8;
+			}
+			moveFlat(o);
+		} else if (count(&o->v40)) {
+			o->v40 = tokka ? 0x20 : 0x10;
+			if (o->distY > 8 || o->distX > 0x30) {
+				o->v40 = 1;
+				walk(o, 1);
+			}
+		}
+		break;
+	case 0x69: case 0x6D: // 3f95e: three jumps
+		o->timer = 1;
+		if (!o->sub) {
+			o->v41 = 3;
+			squat(o, 1);
+		} else if (o->sub == 1) {
+			if (!animDone(o))
+				break;
+			int far = o->distX + o->distY;
+			face(o);
+			o->vx = o->vy = 0;
+			if (far < 0x20 || far >= 0x30)
+				go(o, o->dir + (far < 0x20 ? 0x80 : 0), 0x100, 0x100);
+			o->vz = 0x500;
+			pose(o, tokka ? A(0x612a2) : A(0x619fc), 2);
+		} else if (o->sub == 2) {
+			moveAll(o);
+			o->vz -= 0x40;
+			if (!landed(o))
+				break;
+			o->vz = 0;
+			if (count(&o->v41)) {
+				touchDown(o, 3);
+			} else {
+				sound("Boss_Land");
+				squat(o, 1);
+			}
+		} else if (animDone(o)) {
+			o->timer = 0;
+		}
+		break;
+	default: // 3fa84
+		if (!o->sub) {
+			o->timer = tokka ? 0xC6 : 0x78;
+			o->v40 = 1;
+			stand(o, 1);
+		} else if (count(&o->v40)) {
+			o->v40 = 8;
+			face(o);
+		}
+	}
+}
+
+static void pairRoam(Arc* o) // 3ef3c
+{
+	static const uint16_t kCharge[8] = { 0x258, 0x2D0, 0x348, 0x3C0, 0x438, 0x4B0, 0x528, 0x5A0 }; // (48dd0)
+	bool tokka = isTokka(o);
+	if (count(&gWorld.pairSideTimer)) {
+		gWorld.pairSide = !gWorld.pairSide;
+		gWorld.pairSideTimer = 0x1E0;
+	}
+	if (!o->z) {
+		int x = screenX(o);
+		if (playerDown(o->target)) {
+			enter(o, SHIFTING, tokka ? 0x28 : 0x29);
+			return;
+		}
+		if (!gWorld.pairHurt) {
+			if (count(&gWorld.grabTimer)) {
+				gWorld.grabTimer = kCharge[arcRandom(8)];
+				gWorld.grabTarget = o->target;
+				gWorld.grabReady = gWorld.grabSides = 0;
+			}
+			if (!(gWorld.grabReady & READY)) {
+				enter(o, STRIKING, tokka ? 0x4F : 0x53);
+				return;
+			}
+		}
+		if (x >= 0xF0 && x <= 0x250 && o->distX < 0x100 && o->distY <= 8) {
+			int close = tokka ? 0x38 : 0x3F, most = tokka ? 0x80 : 0xC0;
+			bool blow = o->distX <= close;
+			if (o->distX <= most && arcRandom(100) < (blow ? 40 : 30)) {
+				enter(o, STRIKING, (tokka ? 0x4D : 0x51) + !blow);
+				return;
+			}
+		}
+	}
+	if (o->timer <= 0) {
+		int chance = arcRandom(100);
+		o->move = (tokka ? 0x68 : 0x6C) + (chance < 50 ? 0 : chance < 85 ? 1 : 3);
+		o->sub = 0;
+	}
+	pairWalk(o);
+}
+
+static void pairPush(Arc* o) { o->gotReact = isRight(o) ? 0 : 0x80; } // 4005c: back the way it came
+
+// They run into each other: Tokka goes up on Rahzar (it's one picture in the arcade), and down they both come
+static bool collide(Arc* o)
+{
+	Arc* tokka = arcFind(0x11B);
+	if (!tokka || tokka->st != STRIKING || tokka->move != 0x4F || tokka->sub < 3 || abs((o->x - tokka->x) >> 8) >= 0x20 ||
+	    abs((o->y - tokka->y) >> 8) >= 0x10)
+		return false;
+	sound("Tokka_Rahzar_BigKO");
+	shake(3);
+	Arc* both[2] = { o, tokka };
+	tokka->x = o->x + ahead(o, 0x2000);
+	tokka->y = o->y;
+	for (int i = 0; i < 2; i++) {
+		Arc* b = both[i];
+		pairPush(b);
+		off(b, AF_ATTACKS | AF_HURTABLE);
+		enter(b, REACTING, HOPS);
+		b->vx = b->vy = 0;
+		b->vz = 0x600;
+		b->z = 256;
+	}
+	return true;
+}
+
+static void pairCharge(Arc* o) // 3fbb6, 3fe96: to the two sides of the screen, then at each other
+{
+	bool tokka = isTokka(o);
+	if (o->sub < 3 && gWorld.pairHurt) {
+		backToRoam(o);
+		return;
+	}
+	switch (o->sub) {
+	case 0: {
+		bool toRight = screenX(o) >= 0x1A0;
+		if (gWorld.grabSides & (toRight ? 2 : 1))
+			toRight = !toRight;
+		gWorld.grabSides |= toRight ? 2 : 1;
+		right(o, toRight);
+		o->vx = ahead(o, 0x280);
+		if (gWorld.grabTarget && playerIn(gWorld.grabTarget))
+			o->target = gWorld.grabTarget;
+		walk(o, 1);
+		break;
+	}
+	case 1: { // (and to the middle of the deck)
+		int off_ = (o->y >> 8) - 0x40;
+		o->vy = abs(off_) < 8 ? 0 : off_ < 0 ? 0x180 : -0x180;
+		moveFlat(o);
+		if (!edgeOn(o, isRight(o)))
+			break;
+		gWorld.grabReady += 0x40;
+		right(o, !isRight(o));
+		stand(o, 2);
+		break;
+	}
+	case 2:
+		if (!(gWorld.grabReady & READY))
+			break;
+		off(o, AF_HURTABLE);
+		startAttack(o, 0, 3, 3);
+		o->v40 = 4;
+		o->v41 = 2;
+		o->vx = ahead(o, 0x400);
+		o->vy = 0;
+		if (tokka) {
+			squat(o, 3);
+		} else {
+			sound("Tokka_Rahzar_Appear");
+			pose(o, A(0x61a5a), 3);
+		}
+		break;
+	case 3:
+		if (!tokka) { // 3ff34
+			if (collide(o))
+				break;
+			on(o, AF_ATTACKS);
+			if (count(&o->v40)) {
+				o->v40 = 4;
+				line(o, 0x100, 2);
+			}
+			moveFlat(o);
+			if (edgeOn(o, o->vx > 0))
+				backToRoam(o);
+			break;
+		}
+		if (!animDone(o))
+			break;
+		o->vx = ahead(o, 0x800);
+		line(o, 0x140, 2);
+		o->z = 0x1000;
+		o->v40 = 0x12;
+		o->damage.valid = false;
+		sound("Tokka_Spin");
+		pose(o, A(0x612f8), 4);
+		break;
+	case 4: // 3fd58
+		on(o, AF_ATTACKS);
+		if (!count(&o->v40)) {
+			line(o, 0x140, 2);
+			moveFlat(o);
+			break;
+		}
+		o->z = 0;
+		off(o, AF_ATTACKS);
+		if (count(&o->v41))
+			pose(o, A(0x612ac), 5);
+		else
+			squat(o, 3);
+		break;
+	default:
+		if (animDone(o))
+			backToRoam(o);
+	}
+}
+
+static void pairAttack(Arc* o)
+{
+	switch (o->move) {
+	case 0x4F: case 0x53:
+		pairCharge(o);
+		break;
+	case 0x4E: // 3fb12
+		if (!o->sub) {
+			startAttack(o, 0, 1, 3);
+			squat(o, 1);
+		} else if (o->sub == 1) {
+			if (!animDone(o))
+				break;
+			o->vx = ahead(o, 0x800);
+			o->vy = 0;
+			o->z = 0x1000;
+			o->v40 = 0x10;
+			sound("Tokka_Spin");
+			pose(o, A(0x612f8), 2);
+		} else if (o->sub == 2) {
+			on(o, AF_ATTACKS);
+			if (!count(&o->v40)) {
+				moveFlat(o);
+				break;
+			}
+			o->z = 0;
+			off(o, AF_ATTACKS);
+			pose(o, A(0x612ac), 3);
+		} else if (animDone(o)) {
+			backToRoam(o);
+		}
+		break;
+	case 0x52: // 3fdd6
+		if (!o->sub) {
+			startAttack(o, 0, 1, 3);
+			o->v40 = 4;
+			o->vx = ahead(o, 0x400);
+			o->vy = 0;
+			pose(o, A(0x61a5a), 1);
+			break;
+		}
+		on(o, AF_ATTACKS);
+		if (count(&o->v40)) {
+			o->v40 = 4;
+			line(o, 0x180, 8);
+		}
+		moveFlat(o);
+		if (edgeOn(o, o->vx > 0))
+			backToRoam(o);
+		break;
+	default: // 3fad8
+		if (!o->sub) {
+			startAttack(o, 0, 2, 2);
+			on(o, AF_ATTACKS);
+			sound("Tokka_Slash");
+			if (isTokka(o))
+				pose(o, A(0x6135a), 1);
+			else
+				pose(o, A(0x61aa0), 1);
+		} else if (animDone(o)) {
+			backToRoam(o);
+		}
+	}
+}
+
+static void pairBlown(Arc* o) // 3f0e0
+{
+	static const uint8_t kTakes[4] = { 8, 7, 6, 6 };
+	bool tokka = isTokka(o), stagger = o->stun > 0 && o->z <= 0;
+	gWorld.pairHurt++;
+	gWorld.grabReady = READY;
+	gWorld.grabSides = 0;
+	off(o, AF_HURTABLE | AF_ATTACKS);
+	sound("Ennemy_WallSplat");
+	if (o->stun <= 0) {
+		int takes = perPlayers(kTakes);
+		o->param = (uint8_t)(o->param > takes ? o->param - takes : 0);
+		o->stun = stunNow();
+	}
+	enter(o, REACTING, (tokka ? 0x64 : 0x66) + !stagger);
+}
+
+static void pairReact(Arc* o)
+{
+	static const uint8_t kAnswers[4] = { 10, 15, 20, 25 }; // (48de0)
+	bool tokka = isTokka(o);
+	if (o->move == HOPS) { // 404ea, 40562
+		moveAll(o);
+		o->vz -= 0x40;
+		if (o->z > 256 || o->vz > 0)
+			return;
+		o->z = 256;
+		o->stun = o->stun > 3 ? o->stun - 3 : 1;
+		pairBlown(o);
+		return;
+	}
+	if (o->move == 0x64 || o->move == 0x66) { // 40074
+		if (!o->sub) {
+			o->timer = 0x14;
+			right(o, !(o->gotReact & 0x80));
+			pose(o, tokka ? A(0x6139c) : A(0x61ad2), 1);
+		} else if (count(&o->timer)) {
+			if (o->sub == 1 && arcRandom(100) < perPlayers(kAnswers)) {
+				o->timer = 0x24;
+				o->sub = 2;
+				return;
+			}
+			bool answers = o->sub == 2;
+			gWorld.pairHurt--;
+			backToRoam(o);
+			if (answers)
+				enter(o, STRIKING, tokka ? 0x4D : 0x51);
+		}
+		return;
+	}
+	switch (o->sub) { // 4011a
+	case 0:
+		right(o, !(o->gotReact & 0x80));
+		o->vx = ahead(o, -0x400);
+		o->vy = 0;
+		o->vz = 0x300;
+		pose(o, tokka ? A(0x613ca) : A(0x61b00), 1);
+		break;
+	case 1:
+		moveAll(o);
+		slowDown(o, 0x20, -0x40, -0x400);
+		if (!landed(o))
+			break;
+		o->vz = 0;
+		sound("Boss_Land");
+		pose(o, tokka ? A(0x613d4) : A(0x61b0a), 2);
+		break;
+	case 2:
+		moveFlat(o);
+		slowDown(o, 0x20, 0, 0);
+		if (!animDone(o))
+			break;
+		o->timer = o->param ? 0x1E : 0x58;
+		o->sub = o->param ? 3 : 5;
+		break;
+	case 3:
+		if (count(&o->timer))
+			pose(o, tokka ? A(0x6140e) : A(0x61b44), 4);
+		break;
+	case 4:
+		if (animDone(o)) {
+			gWorld.pairHurt--; // (beaten, it's never taken off: the other one goes on alone)
+			backToRoam(o);
+		}
+		break;
+	case 5: // 4023c: it shrinks, flashing (here it only flashes)
+		if (!o->beaten) {
+			arcBeaten(o, BOSS_SCORE);
+			sound("Tokka_Rahzar_KO");
+			if (!--gWorld.bosses) {
+				gWorld.allClear = true;
+				if (gAudioHooks && gAudioHooks->stopMusic)
+					gAudioHooks->stopMusic(1);
+			}
+		}
+		if (o->timer & 2)
+			on(o, AF_SHOWN);
+		else
+			off(o, AF_SHOWN);
+		if (!count(&o->timer))
+			break;
+		off(o, AF_SHOWN);
+		arcChild(o, 0x1F0, !tokka, 0, 0, 0);
+		o->timer = 0xB4;
+		o->sub = 6;
+		break;
+	default:
+		if (count(&o->timer))
+			leave(o);
+	}
+}
+
+static void pairMember(Arc* o)
+{
+	static const uint8_t kStrength[4] = { 0x20, 0x30, 0x40, 0x50 }; // (48dc8)
+	bool tokka = isTokka(o);
+	if (!o->target || count(&o->t23)) {
+		o->t23 = 0x3C;
+		if (gWorld.players || !o->target)
+			o->target = nearestPlayer(o);
+	}
+	distTo(o, o->target);
+	// (Shredder's Revenge has him walk, not run)
+	if (o->puppet && o->srAnim && !strcmp(o->srAnim, "Walk"))
+		o->puppet->c.anim.playSpeed = o->st == STRIKING && abs(o->vx) >= 0x400 ? 2.5f : 1;
+	switch (o->st) {
+	case 0: // 3eeb8, 3f250
+		o->boss = true;
+		gWorld.bosses++;
+		gWorld.enemies++;
+		gWorld.grabReady = READY;
+		gWorld.grabTimer = 0x3C0;
+		gWorld.pairSideTimer = 0x1E0;
+		setHurt(o, 0, 0, stunNow(), 0, 0, tokka ? 6 : 8);
+		o->param = kStrength[gWorld.scene->difficulty & 3];
+		o->st = 1;
+		break;
+	case 1: // 3f2be, 3f6ec: down from the cabin, once the two are the only ones left
+		if (!o->sub) {
+			if (arcSoldiersIn() || gWorld.enemies > 2 || !gWorld.listDone || gWorld.bosses < 2)
+				break;
+			o->vx = -0x180;
+			on(o, AF_SHOWN);
+			walk(o, 1);
+			if (tokka && gAudioHooks && gAudioHooks->playMusic)
+				gAudioHooks->playMusic("BOSS_Main_Loop_A", "", true, false, 1);
+		} else if (o->sub == 1) {
+			moveFlat(o);
+			if (screenX(o) <= 0x238)
+				squat(o, 2);
+		} else if (o->sub == 2) {
+			if (!animDone(o))
+				break;
+			o->vx = -0x300; // (further than the arcade's, over the rail)
+			o->vy = 0;
+			o->vz = 0x480;
+			sound("Tokka_Rahzar_Appear");
+			pose(o, tokka ? A(0x612a2) : A(0x619fc), 3);
+		} else if (o->sub == 3) {
+			moveAll(o);
+			o->vz -= 0x40;
+			if (!landed(o))
+				break;
+			o->vz = 0;
+			touchDown(o, 4);
+		} else if (animDone(o)) {
+			backToRoam(o);
+		}
+		break;
+	case ROAMING:  pairRoam(o); break;
+	case STRIKING: pairAttack(o); break;
+	case BLOWN:    pairBlown(o); break;
+	case REACTING: pairReact(o); break;
+	default: // 3f7e8: a step back, and a roar
+		if (!o->sub) {
+			int speed = tokka ? 0x120 : 0x1C0;
+			go(o, o->dir + 0x80, speed, speed);
+			o->timer = tokka ? 0x1C : 0x12;
+			face(o);
+			walk(o, 1);
+		} else if (o->sub == 1) {
+			moveFlat(o);
+			if (count(&o->timer))
+				stand(o, 2);
+		} else if (!playerDown(o->target)) {
+			backToRoam(o);
+		}
+	}
+}
+
+// SR's own animations for the two. Tokka has none for a jump, and Rahzar none for a run
+static const char* pairSprite(const Arc* o)
+{
+	bool tokka = isTokka(o);
+	switch (o->st) {
+	case 0: return "Idle";
+	case 1:
+		if (o->sub < 2)
+			return "Walk";
+		return tokka ? "Idle" : o->sub == 2 ? "Jumpantic" : o->sub == 3 ? "Jumploop" : "Jumpend";
+	case ROAMING:
+		if (o->move == 0x69 || o->move == 0x6D)
+			return tokka ? "Idle" : o->sub < 2 ? "Jumpantic" : o->sub == 2 ? "Jumploop" : "Jumpend";
+		return o->sub == 1 && (o->move == 0x68 || o->move == 0x6C) ? "Walk" : "Idle";
+	case STRIKING:
+		if (o->move == 0x4D)
+			return "Slash";
+		if (o->move == 0x51)
+			return "Kick";
+		if (!tokka)
+			return o->move == 0x53 && o->sub == 2 ? "Idle" : "Walk";
+		int at = o->move == 0x4E ? o->sub + 2 : o->sub;
+		return at < 2 ? "Walk" : at == 2 && o->move == 0x4F ? "Idle" : at <= 3 ? "Spinningshellantic" : at == 4 ? "Spinningshellloop" : "Spinningshellend";
+	case BLOWN: return "Hitstun";
+	case REACTING:
+		if (o->move == 0x64 || o->move == 0x66 || o->move == HOPS)
+			return "Hitstun";
+		if (o->sub < 2)
+			return tokka ? "Falldescending" : "FallDescending";
+		return o->sub == 4 ? tokka ? "Spinningshellend" : "Getup" : "Kosurvival";
+	default: return o->sub < 2 ? "Walk" : "Idle";
+	}
+}
+
 const char* arcTimeSprite(const Arc* o)
 {
+	if (o->kind == 0x11B || o->kind == 0x11C)
+		return pairSprite(o);
 	return o->kind == 0x115 ? baxterSprite(o) : o->kind == 0x116 ? metalheadSprite(o) : o->kind == 0x141 ? monsterSprite(o) : NULL;
 }
 
-bool arcTimeBoss(int kind) { return kind == 0x115 || kind == 0x116 || kind == 0x141; }
+bool arcTimeBoss(int kind) { return kind == 0x115 || kind == 0x116 || kind == 0x11B || kind == 0x11C || kind == 0x141; }
 
 ArcThink arcTimeThink(int kind)
 {
@@ -2721,6 +3357,7 @@ ArcThink arcTimeThink(int kind)
 	case 0x115: return baxter;
 	case 0x116: return metalhead;
 	case 0x117: return cementMan;
+	case 0x11B: case 0x11C: return pairMember;
 	case 0x11F: return droppedGun;
 	case 0x125: return bullet;
 	case 0x126: return lightning;
@@ -2731,8 +3368,11 @@ ArcThink arcTimeThink(int kind)
 	case 0x132: return barricade;
 	case 0x133: return cone;
 	case 0x135: return foreground;
+	case 0x136: return loosePlank;
 	case 0x137: return pizza;
 	case 0x138: return wreckingBall;
+	case 0x13B: return rigging;
+	case 0x13C: return mast;
 	case 0x13D: return pillar;
 	case 0x13E: return mine;
 	case 0x13F: return pike;
@@ -2741,6 +3381,7 @@ ArcThink arcTimeThink(int kind)
 	case 0x142: return stalactite;
 	case 0x143: return pteranodon;
 	case 0x146: return barrel;
+	case 0x147: return fireworks;
 	case 0x148: return eyeBeam;
 	case 0x14A: return egg;
 	case 0x14C: return giantKrang;
@@ -2756,6 +3397,7 @@ ArcThink arcTimeThink(int kind)
 	case 0x17E: return carrier;
 	case 0x17F: return lurker;
 	case 0x181: return warriorDoor;
+	case 0x1F0: return pup;
 	default: return NULL;
 	}
 }

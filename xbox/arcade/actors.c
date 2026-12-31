@@ -619,6 +619,12 @@ static void tick(Arc* o)
 		o->coll |= AC_LEFT;
 	if (x >= zone.x + zone.w - 32)
 		o->coll |= AC_RIGHT;
+	if (o->kind == 0x11B || o->kind == 0x11C) { // (the ship's rails end their charges as the screen's edges do)
+		if (!onFloor(o->x - 0x800, o->y))
+			o->coll |= AC_LEFT;
+		if (!onFloor(o->x + 0x800, o->y))
+			o->coll |= AC_RIGHT;
+	}
 	if (!o->fresh && (x < zone.x - 64 || x > zone.x + zone.w + 96))
 		on(o, AF_GONE);
 	else if (x >= zone.x && x <= zone.x + zone.w) {
@@ -642,7 +648,7 @@ static void tick(Arc* o)
 		return;
 	if (o->step == step && o->anim == anim)
 		tickAnim(o);
-	bool walled = o->kind == 0x116 && o->st > 1; // (his leaps are at the player: into neither the walls nor the next street)
+	bool walled = (o->kind == 0x116 || o->kind == 0x11B || o->kind == 0x11C) && o->st > 1; // (his leaps are at the player: into neither the walls nor the next street)
 	if (((o->boss && o->st == 2) || walled) && o->kind != 0x5C && o->kind != 0x65) { // (a boss walks about on the screen, not off it)
 		int low = (zone.x + 24) * 256, high = (zone.x + zone.w - 24) * 256;
 		o->x = o->x < low ? low : o->x > high ? high : o->x;

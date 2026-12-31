@@ -134,8 +134,12 @@ void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int 
 		gHeld |= KEY_B, gDown |= KEY_B;
 	if (near && fabsf(dx) < 46 && fabsf(dy) < 12 && frame % 12 == 0)
 		gHeld |= ATTACK, gDown |= ATTACK;
+	static Vec3 before; // (a standoff: everyone in it is told)
+	bool stuck = frame % 300 == 0 && fabsf(before.x - at.x) + fabsf(before.y - at.y) < 8;
 	if (frame % 300 == 0)
-		for (int i = 0; i < count && count <= 4; i++) {
+		before = at;
+	if (frame % 300 == 0)
+		for (int i = 0; i < count && (count <= 4 || stuck); i++) {
 			const Enemy* e = (const Enemy*)enemies[i];
 			if (e->c.obj.keepFromPoolRemoval)
 				continue; // (one of the arcade's own)

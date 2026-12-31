@@ -296,11 +296,16 @@ class Sprites:
 # What the sequel stretches to the screen's height, and how far up its foot is then: the cable (where it was), the sewer's
 # pillars in front (the ground)
 TALL = {0x5473E: (4, None), 0x118034: (4, 0)}
+# What it carries on past the arcade's screen, to this game's edges: how many more rows above and below, the last few again
+# (the ship's ropes and masts)
+LONGER = {0x118018: (32, 24), 0x11801C: (32, 0)}
+AGAIN = 8
 
 
 class TimeSprites(Sprites):
     """The sequel's: other sprites, and the attack box from its middle"""
     cycles = {}
+    longer = 0, 0
     tall, foot = 1, None   # (how many times its height it's stretched to, and from where)
     size = 0   # (the hurt box's number, of the kind whose animation is being read)
 
@@ -350,7 +355,9 @@ class TimeSprites(Sprites):
             image = image.repeat(self.tall, 0)
             if self.foot is not None:
                 top = -self.foot - len(image)
-        return image, left, top
+        more = [rows // AGAIN for rows in self.longer]
+        image = np.concatenate([image[:AGAIN]] * more[0] + [image] + [image[-AGAIN:]] * more[1])
+        return image, left, top - AGAIN * more[0]
 
 
 def area_sprites(rom, area, kinds, redrawn=(), clothes=None):
@@ -364,6 +371,7 @@ def area_sprites(rom, area, kinds, redrawn=(), clothes=None):
     for key in sorted(keys):
         sprites.drawn, sprites.size = key in drawn, sizes[key]
         sprites.tall, sprites.foot = TALL.get(key, (1, None))
+        sprites.longer = LONGER.get(key, (0, 0))
         first = sprites.animation(key)
         if first is None:
             missing.append(key)

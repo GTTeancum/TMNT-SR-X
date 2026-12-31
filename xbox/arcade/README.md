@@ -3,7 +3,7 @@
 The arcade games' levels, enemy lists and boss behavior, with Shredder's Revenge (SR) characters, sprites and combat.
 Everything runs as native C in the shared engine: no emulation. Everything taken from the arcade comes from the
 player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtles in Time, UK 4-player); nothing from
-them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first four levels.
+them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first five levels.
 
 | File | What it does |
 | --- | --- |
@@ -124,4 +124,17 @@ Not the arcade's yet:
 | Dinosaurs with riders, Pteranodons with eggs or soldiers, stalactites, swamp splashes, trunks and rocks in front | The arcade's own sprites, the soldiers in SR's colors |
 | Stone warriors with bare fists or a hammer | SR's Stone Warriors |
 | Foot Soldiers once off a dinosaur or a Pteranodon | SR's own fighting behavior |
-| Bomb pizza (levels 2 and 4) | SR's whirlwind, for as long as SR's own pizza gives |
+| Bomb pizza (levels 2, 4 and 5) | SR's whirlwind, for as long as SR's own pizza gives |
+
+### Turtles in Time, level 5 (Skull and Crossbones)
+
+| Arcade | Now |
+| --- | --- |
+| Tokka and Rahzar, with the arcade's moves | SR's sprites. SR's Tokka has no jump and no kick (he stands and slashes), its Rahzar no run (he walks fast) and no claw swipe (he kicks) |
+| One picture of the two tangled up when they run into each other | Both of them, hit |
+| The beaten one shrinks into a baby turtle or a wolf cub | It flashes at one size, then the arcade's own cub |
+| Loose planks, masts, ropes, crates of fireworks | The arcade's own sprites |
+| The screen flashing as a crate burns, and the lightning near the end | Left out |
+| The start at the ship's bow | The view starts at the stairs, where the deck begins |
+| The masts' feet are in the way | Everyone walks past them: SR's soldiers can't find their way around things |
+| Foot archers | SR's crossbow soldiers |

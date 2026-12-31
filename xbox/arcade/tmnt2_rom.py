@@ -27,6 +27,7 @@ PALETTE_GROUPS = ((32, 8), (48, 8), (64, 8), (0, 16), (16, 16), (96, 16), (80, 1
 FAR_COLORS, NEAR_COLORS = 48, 64
 LATER_COLORS = {3: (640, 96)}  # an area's near layer has other colors from this column on: the cave's and the desert's
 ENCOUNTERS = 0x35B40     # per area: its spawn list, ended by ffff
+WALLS = 0x465D2          # by the word after a block's color: which of its 4x4 tiles are walls
 ENTRY = 0x47904          # per kind: how far off the screen it comes in, how far up and down it's still on it
 CROWDS = 0x46E72         # per level, 16 bytes by rank: with so many in, the screen waits
 HURT_SIZES = 0x472C0     # a half width and a height, words
@@ -112,6 +113,18 @@ class Tmnt2Rom:
                 if key not in cache:
                     cache[key] = self._block(blocks + offset, banks, key[1], colors)
                 out[row * 32:row * 32 + 32, column * 32:column * 32 + 32] = cache[key]
+        return out
+
+    def walls(self, area):
+        """The near tilemap's walls, by 8x8 tile: 0 floor, the others closed (32772)"""
+        n, record = self.n, NEAR_LAYERS + 18 * area
+        source, blocks = n(record, 4), n(record + 4, 4)
+        stride = n(source + 2, 2)
+        out = np.zeros((MAP_ROWS * 4, stride // 2 * 4), np.uint8)
+        for row in range(MAP_ROWS):
+            for column in range(stride // 2):
+                at = WALLS + n(blocks + n(source + 4 + row * stride + 2 * column, 2) + 18, 2)
+                out[row * 4:row * 4 + 4, column * 4:column * 4 + 4] = np.frombuffer(bytes(self.program[at:at + 16]), np.uint8).reshape(4, 4)
         return out
 
     def _block(self, address, banks, base, colors):

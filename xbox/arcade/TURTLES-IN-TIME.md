@@ -1,6 +1,6 @@
 # Turtles in Time: how the arcade game is laid out
 
-Notes for the second campaign, read from the player's own `tmnt2.zip` (UK 4-player version UAA). Levels 1 to 4 are built.
+Notes for the second campaign, read from the player's own `tmnt2.zip` (UK 4-player version UAA). Levels 1 to 5 are built.
 Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0, `063uaa04.e10`/`063uaa05.g10` at 0x40000.
 "Seen" means drawn from the ROMs; "expected" means it follows from the level it's in, not yet drawn.
 
@@ -12,7 +12,7 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | 2 Alleycat Blues | 2560 | 284 | Metalhead (`16`, seen) |
 | 3 Sewer Surfin' | 4096, repeats; 32768 in all | 472 | None: half a minute of Pizza Monsters (`74`, seen) |
 | 4 Prehistoric Turtlesaurus | 2560 | 221 | Cement Man (`17`, seen) |
-| 5 Skull and Crossbones | 2560 | 201 | Tokka and Rahzar (`1b`, `1c`, expected) |
+| 5 Skull and Crossbones | 2560 | 201 | Tokka and Rahzar (`1b`, `1c`, seen) |
 | 6 Bury My Shell at Wounded Knee | 4352 | 231 | Leatherhead (`77`, seen) |
 | 7 Neon Night-Riders | 512, repeats | 438 | Krang (`13`, `14`, seen) |
 | 8 Starbase | 4352 | 283 | A pink saucer (`82`, seen; Krang's, expected) |
@@ -25,6 +25,8 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
   map changes, scroll changes. A map is two words (first row, bytes a row), then words that are offsets into the blocks.
   A block is 4x4 tile numbers and a color word. The front layer of levels 1, 2, 4, 5 and 8 has see-through parts
   over a back layer that moves at its own speed.
+- **Walls**: the word after a block's color is an offset into `0x465d2`: 4x4 bytes, one a tile. 0 is floor, `4`, `8`, `c` and
+  `10` are closed.
 - **Tile banks and colors**: 8 bytes a level at `0x63fc`; bytes 5 and 6 are the banks. Colors: `0xa74c` has a list per
   level with eight groups: text, back, front, then sprites 0, 16, 96, 80, 112. Level 4's front layer turns to the second
   half of its list (loaded with the sprites, at 96) from the cave on: the desert is the jungle's tiles in other colors.
@@ -46,12 +48,13 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | `19`, `1a` | Walking gun machines and hoverboard soldiers (level 7) |
 | `35` | Tree trunks and rocks in front (level 4) |
 | `37` | Pizza; with `80` in its setting a bomb pizza, that sets whoever takes it spinning |
+| `45`, `47` | Lightning flash (left out) and a crate of fireworks (level 5) |
+| `54` | Foot Soldier with a bow (level 5) |
 | `38`, `46` | Wrecking ball, exploding barrel (level 1) |
 | `39`, `3a` | Barrels |
 | `4c`, `48` | Giant Krang and his eye beams (level 1) |
 | `50` | Elevator door that lets soldiers out (level 1) |
 | `7a`, `7b` | Cable that soldiers ride (level 1) |
-| `36`, `3b`, `3c` | Planks on the ship |
 | `30`, `31` | Hydrant and its water jets |
 | `32`, `33` | Barricade and cone |
 | `40`, `5c` | Planks over a hole, and the hole that takes whoever walks on them (level 2) |
@@ -59,6 +62,8 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | `81` | Door that lets out stone warriors two by two (level 2) |
 | `3d`-`3f` | Sewer: pillars in front, spiked mines, spiked poles from the ceiling |
 | `41`, `74` | Pizza Monster, and the last wave of them |
+| `36` | Loose planks that spring up under a foot (level 5) |
+| `3b`, `3c` | Ropes in front, and masts (level 5) |
 | `42` | Stalactites that fall on whoever's under them (level 4) |
 | `43`, `4a` | Pteranodon with an egg to drop, and the egg (level 4) |
 | `53` | Fire-breathing dinosaur with a rider (level 4) |
@@ -67,7 +72,7 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | `5e` | Horse (level 6) |
 | `55`, `5a`, `5d` | Shredder statue and round robots (level 8) |
 
-Not identified yet: `45`, `47`, `49`, `4b`, `54`, `56`, `73`, `7d`, `80`.
+Not identified yet: `49`, `4b`, `56`, `73`, `7d`, `80`.
 
 ## Bosses and Shredder's Revenge sprites
 

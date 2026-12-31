@@ -81,6 +81,8 @@ typedef struct {
 	uint8_t grabReady, grabSides;
 	int    grabTimer;
 	Player* grabTarget;
+	int    pairHurt, pairSideTimer; // (5250, 5256: Tokka and Rahzar's)
+	bool   pairSide;             // (5255)
 	bool   pairIn;               // 6123d: the garage's van is through the wall, Bebop and Rocksteady with it
 	int    pillar;               // 61310: the presses' common step
 	int    clones, shredderHit, cloneTurn; // Shredder's

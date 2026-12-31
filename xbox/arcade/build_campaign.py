@@ -40,6 +40,7 @@ ENEMIES = {
     0x100: "FootSoldier", 0x101: "FootSoldier", 0x102: "FootSoldier", 0x103: "FootKatana", 0x104: "FootShortMelee", 0x105: "FootKunai",
     0x106: "FootSpear", 0x107: "FootAxe", 0x108: "FootKunai", 0x109: "FootBoomerang", 0x10A: "FootDynamite", 0x10B: "FootArbalest",
     0x10C: "StoneWarrior", 0x10D: "StoneWarrior", 0x10E: "StoneWarrior", 0x10F: "StoneWarriorGrenadier",
+    0x154: "FootArbalest",
 }
 POOL_SIZE = 8
 PUPPETS = 36  # (actors.c's)
@@ -51,6 +52,7 @@ BOSSES = {
     0x1E: ("Enemies\\StoneWarrior\\StoneWarriorBlueStone", 0, 1), 0x65: ("Bosses\\Krang\\Krang", 1, 1),
     0x141: ("Enemies\\PizzaMonster\\PizzaMonster", 0, 8),
     0x115: ("Bosses\\Baxter\\Baxter", 0, 1), 0x116: ("Bosses\\Metalhead\\Metalhead", 0, 1),
+    0x11B: ("Bosses\\Tokka\\Tokka", 0, 1), 0x11C: ("Bosses\\Rahzar\\Rahzar", 0, 1),
 }
 
 
@@ -59,7 +61,7 @@ def read_json(path):
 
 
 def player_start(area):
-    return [120, area.path[0][1] + 72, 0]
+    return [getattr(area, "start", 0) + 120, area.path[0][1] + 72, 0]
 
 
 def stage_doc(template, scene, art, area, intro):
@@ -207,7 +209,7 @@ def spawn_file(spawns, area, pools, soldiers, animations, counts, following, off
     end = area.length if road else area.width
     base = SEQUEL if sequel else 0
     table = bytes(pools.index(ENEMIES[k]) if k in soldiers else 0xFF for k in range(base, base + 128))
-    out = struct.pack("<IHHHHhhhBBHHhhHH", 0x43524154, 3, len(pools), len(spawns), following, 0 if road else 352, end, area.floor_base,
+    out = struct.pack("<IHHHHhhhBBHHhhHH", 0x43524154, 3, len(pools), len(spawns), following, 0 if road else getattr(area, "start", 0) + 352, end, area.floor_base,
                       area.area + (time_areas.AREA if sequel else 0), area.last or 0, *counts, area.rate if road else 0, area.exit, len(cycles), crowd_word(crowds)) + table
     for kind in pools:
         out += f"Arcade\\{kind}".encode().ljust(48, b"\0")
