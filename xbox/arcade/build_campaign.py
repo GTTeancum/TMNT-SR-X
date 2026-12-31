@@ -319,11 +319,12 @@ def main():
         if missing:
             print(f"  nothing at {' '.join(hex(k) for k in missing)}")
         figures.pack(f"Stage_{number}", pack_anims, data, f"anim/Arcade/Stage_{number}.anm")
-        if not sequel:   # (a film has the sounds of the stage it's before, the ending the last one's)
-            (data / "arcade").mkdir(exist_ok=True)
-            for before in {area.area, area.area + (area.area == arcade_scenes.ENDS - 1)} & set(arcade_scenes.SCENES):
+        (data / "arcade").mkdir(exist_ok=True)
+        for ahead in range(1 if following else 2):   # (a film has the sounds of the stage it's before, the ending the last one's)
+            before = area.area + ahead + (SEQUEL if sequel else 0)
+            if before in arcade_scenes.SCENES:
                 film, heard = arcade_scenes.film(rom, before, f"Stage_{number}")
-                (data / "arcade" / f"Stage_{number - area.area + before}.flm").write_bytes(film)
+                (data / "arcade" / f"Stage_{number + ahead}.flm").write_bytes(film)
                 print(f"  its scene: {len(film) / 1048576:.1f} MB")
                 names |= heard
         soldiers |= (kinds - objects) & set(ENEMIES)

@@ -198,7 +198,7 @@ void arcadeFilm(C3D_RenderTarget* top, int stage)
 		memset(tex.data, 0, tex.size);
 		printf("film: stage %d, %d frames\n", stage, (int)h->frameCount);
 		// (the ending isn't lost to a button still going from the fight)
-		play(top, blob, size, h, pixels, &tex, stage == ARCADE_TMNT_END ? KEY_START : KEY_A | KEY_START);
+		play(top, blob, size, h, pixels, &tex, stage == ARCADE_TMNT_END || stage == ARCADE_TIME_END ? KEY_START : KEY_A | KEY_START);
 		C3D_TexDelete(&tex);
 	} else {
 		printf("film: stage %d not shown\n", stage);

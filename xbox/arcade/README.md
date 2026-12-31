@@ -16,7 +16,7 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `actors.c` | The arcade's objects: animation steps, hits, damage, and the engine bodies that show them |
 | `hazards.c`, `bosses.c` | What each hazard and boss does, frame by frame, as the arcade's own code has it |
 | `time.c` | Turtles in Time's hazards and bosses, the same way |
-| `scenes.py`, `film.c` | The scenes without players: the intro, the pictures between areas and the ending, drawn from the ROM, and what plays them |
+| `scenes.py`, `film.c` | The scenes without players: the intro, the pictures between areas and both endings, drawn from the ROMs, and what plays them |
 | `arcade-test.c` | PC check: every area played through by one to four stand-in players |
 | `playtest.c` | A test build that plays the campaigns by itself, with one to four players |
 | `TURTLES-IN-TIME.md` | How the second arcade game is laid out, for its campaign |
@@ -186,4 +186,4 @@ Not the arcade's yet:
 | Shredder with a sword of light, without his cape | SR's Shredder has no sword and keeps his cape: his claws, his flying kick and his fire, with the arcade's moves and reach |
 | Throwing his cape off | Not there |
 | What his sword and his hand throw | The arcade's own sprites |
-| The way home and the ending | SR's score screen, then the title |
+| The ending: the Statue of Liberty's return, the staff, the last card | In, from the arcade's own pictures, after SR's score screen |

@@ -126,7 +126,7 @@ int arcadeFirstStage(int campaign)
 {
 #ifdef ARCADE_TEST
 	extern int arcadeTestStage(void);
-	if (campaign == ARCADE_TMNT && arcadeTestStage())
+	if (arcadeTestStage() && (arcadeTestStage() >= ARCADE_TIME_STAGE) == (campaign == ARCADE_TURTLES_IN_TIME))
 		return arcadeTestStage();
 #endif
 	return campaign == ARCADE_TURTLES_IN_TIME ? ARCADE_TIME_STAGE : ARCADE_TMNT_STAGE;

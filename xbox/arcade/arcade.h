@@ -12,8 +12,9 @@ extern int gArcadeCampaign;
 
 // Their stages, numbered past the game's own: Stage_21 on, Stage_41 on
 #define ARCADE_TMNT_STAGE  21
-#define ARCADE_TMNT_END    31 // (its ending: a scene, no stage)
+#define ARCADE_TMNT_END    31 // (their endings: scenes, no stages)
 #define ARCADE_TIME_STAGE  41
+#define ARCADE_TIME_END    50
 #define ARCADE_STAGE(n)    ((n) >= ARCADE_TMNT_STAGE)
 // A stage's number in its own campaign
 #define ARCADE_LEVEL(n)    ((n) - ((n) >= ARCADE_TIME_STAGE ? ARCADE_TIME_STAGE - 1 : ARCADE_STAGE(n) ? ARCADE_TMNT_STAGE - 1 : 0))

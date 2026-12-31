@@ -127,17 +127,20 @@ class Tmnt2Rom:
                 out[row * 4:row * 4 + 4, column * 4:column * 4 + 4] = np.frombuffer(bytes(self.program[at:at + 16]), np.uint8).reshape(4, 4)
         return out
 
+    def tile(self, color, code, banks):
+        """A tile's pens, by its color byte and its code"""
+        bank = banks[color >> 2 & 3]
+        high = (color & 3) << 8 | (color & 0x10) << 6 | (bank & 3) << 11 | bank >> 2 << 13
+        return self.tiles[(code | high) % len(self.tiles)]
+
     def _block(self, address, banks, base, colors):
         """A 4x4 block of tiles: sixteen codes, then their color and the rest of their number"""
         block = np.zeros((32, 32, 4), np.uint8)
         if address + 18 > len(self.program):
             return block
         color = self.n(address + 17, 1)
-        bank = banks[color >> 2 & 3]
-        color = color & 0xF3 | (bank & 3) << 2
-        high = (color & 3) << 8 | (color & 0x10) << 6 | (color & 0xC) << 9 | bank >> 2 << 13
         for i in range(16):
-            pens = self.tiles[(self.n(address + i, 1) | high) % len(self.tiles)]
+            pens = self.tile(color, self.n(address + i, 1), banks)
             pixels = colors[(base + (color >> 5)) * 16 + pens.astype(int)]
             pixels[pens == 0] = 0
             block[i // 4 * 8:i // 4 * 8 + 8, i % 4 * 8:i % 4 * 8 + 8] = pixels
