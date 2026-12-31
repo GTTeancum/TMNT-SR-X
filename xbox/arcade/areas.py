@@ -15,7 +15,7 @@ HALF_W, MIDDLE = 240, HEIGHT // 2  # (the camera's frame, 480 wide)
 
 ROAD, ROAD_LENGTH, ROAD_RATE = 6, 32513, 6  # the skateboards' area: how far it runs, at how many pixels a frame
 FIRE_EDGE = 216   # the fire along the front hides what's under this row: no one walks lower (the arcade lets them)
-SHAFT = SimpleNamespace(low=1168, high=1389, cut=1500, longer=1024, period=128, width=4688, height=2816)
+SHAFT = SimpleNamespace(low=1168, high=1389, cut=1500, longer=1024, period=128, width=4688, height=2816, dock=1408)
 
 
 def below(corners):
@@ -53,6 +53,9 @@ def shaft(rom):
     out[..., 3] = 255
     keep = inside & near
     out[keep] = source[fy[keep], fx[keep]]
+    wall = rom.layer(8, NEAR)[:, 1024:1088]   # (the last room's: 1f690)
+    spot = out[-256:, 4608:4672]
+    spot[wall[..., 3] > 0] = wall[wall[..., 3] > 0]
     # (wider than the arcade's screen, the frame sees past the shaft's shadow: more of it)
     beyond = (x - y < s.low) & (x - y > 900) & (y >= 256) & ~out[..., :3].any(2)
     out[beyond, :3] = source[500, 1440, :3]
@@ -79,21 +82,27 @@ def areas(rom):
            flat(1, 480, before_fire([(32, 226), (90, 176), (424, 176), (480, 236)]), room, last=0xF1, exit=0xF4)]
     path, walls = [(240, 128), (1440, 128), (1824, 512), (2320, 512)], rom_floor(rom, 2, 0)
     out.append(SimpleNamespace(area=2, art=rom.picture(2)[:, :2560], depth0=768, music="Episode10_Streets_of_NYC_Alley_Loop", path=path,
+                               extra=[Spawn(0x120 + 320, 0, 0, 0, 0xF8, 0)],
                                floor=lambda x, y: walls(x, y) & (y < np.interp(x, *zip(*path)) + 128)))  # (no lower than the screen)
     sewer = flat(3, 1280, [(32, 130), (1160, 130), (1225, 192), (1280, 192)], "Episode05_Sewers_and_Subway_Loop")
     sewer.art, sewer.front = rom.layer(3, FAR)[:256, :1280], rom.layer(3, NEAR)[:256, :1280]  # (its pipes)
     out.append(sewer)
     out.append(flat(4, 1328, [(16, 138), (1328, 138)], "Episode06_Crystal_Palace_Mall_Loop"))
-    out.append(flat(5, 2080, [(0, 130), (2080, 130)], "Episode03_Broadway_Loop", rows=96))
-    city, road = rom.layer(6, FAR), rom.layer(6, NEAR)[:, :2048]
+    out.append(flat(5, 2080, [(0, 130), (2080, 130)], "Episode03_Broadway_Loop", rows=96,
+                    extra=[Spawn(at + 320, 0, 0, 0, 0xF9, i) for i, at in enumerate((0x100, 0x300, 0x500))]))
+    city, road = rom.layer(6, FAR), [rom.layer(6, NEAR)[:, 256 * i:256 * i + 256] for i in range(6)]
     out.append(SimpleNamespace(area=ROAD, art=np.zeros((256, 480, 4), np.uint8), floor=below([(0, 136), (480, 136)]), depth0=256,
                                music="Episode08_Skyline_Loop", path=[(HALF_W, 128), (HALF_W + 1, 128)],
-                               layers=[("City", city, 0.25, "BG/Background 05", 0, city.shape[1]), ("Road", road, 1, "BG/Main Ground", 0, road.shape[1])],
+                               layers=[("City", city, 0.25, "BG/Background 05", 0, city.shape[1]), ("Road0", road[0], 1, "BG/Main Ground", 0, 256)],
+                               pieces={f"Road{i}": piece for i, piece in enumerate(road)},   # (arcade.c's roadAhead)
                                rate=ROAD_RATE, length=ROAD_LENGTH, ride="Cheapskate"))
-    out.append(flat(7, 2080, rom_floor(rom, 7, 16), "Episode12_Secret_Laboratory_Loop", exit=0xF7,
+    # The girders in front (1f314) go by at 1.25 times the rest's speed; from 0x600 on the next one's taken away
+    girders = rom.layer(7, NEAR)
+    girders = np.concatenate([girders] * 5, 1)[:, :4 * 512 + 176]
+    out.append(flat(7, 2080, rom_floor(rom, 7, 16), "Episode12_Secret_Laboratory_Loop", exit=0xF7, front=girders, front_rate=1.25, front_at=-8,
                     extra=[Spawn(0, 0, 0, 0, 0xF5, 0), Spawn(0x4B0, 0, 0, 0, 0xF1, 1), Spawn(0x7A0, 0, 0, 0, 0xF6, 0)]))
     art, floor = shaft(rom)
-    out.append(SimpleNamespace(area=8, art=art, floor=floor, depth0=256, music="Episode13_Technodrome_Loop",
+    out.append(SimpleNamespace(area=8, art=art, floor=floor, depth0=256, music="Episode13_Technodrome_Loop", extra=[Spawn(SHAFT.dock, 0, 0, 0, 0xFA, 0)],
                                path=[(240, 128), (1568, 128), (4128, 2688), (4448, 2688)]))
     out.append(flat(9, 512, [(16, 150), (56, 130), (470, 130), (512, 168)], "BOSS_Krang_Loop"))
     for a in out:
@@ -104,6 +113,8 @@ def areas(rom):
         for name in ("front", "last", "layers"):
             if not hasattr(a, name):
                 setattr(a, name, None)
+        a.front_rate = getattr(a, "front_rate", 1)
+        a.front_at = getattr(a, "front_at", 0)
         a.exit = getattr(a, "exit", 0)   # (what plays out once it's clear)
         a.extra = getattr(a, "extra", [])   # (what comes from the arcade's own code for the area, not off its list)
     return out

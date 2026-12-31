@@ -54,6 +54,7 @@ static int poolSize(int pool)
 static StageCamera gCamera;
 static bool gHeld;
 void cameraSetBlock(StageCamera* c, const int zone[4], float a, float b) { (void)c; (void)zone; (void)a; (void)b; gHeld = true; }
+float cameraFlatRatio(const StageCamera* c, float x, float y) { (void)c; (void)x; (void)y; return 0; }
 void cameraClearBlock(StageCamera* c) { (void)c; gHeld = false; }
 AutoScroll* sceneAutoScroll(const Scene* s) { (void)s; return NULL; }
 Rect sceneScreenZone(const Scene* s) { (void)s; return (Rect){ (int)gCameraX, 0, 480, 270 }; }
@@ -212,7 +213,9 @@ int main(int argc, char** argv)
 			}
 			if (!gHeld)
 				gCameraX = fminf(fmaxf(gPlayers[0].c.obj.pos.x - 240, gCameraX), (float)(end - 480));
+			gCamera.x = gCameraX;
 			arcadeTick(&s, 1 / 60.0f);
+			gCameraX = gCamera.x; // (the platform down the shaft takes it along)
 			gBad += twice();
 			if (trace && frames % trace == 0) {
 				printf("  %d s: x %d, scroll %d, next %d/%d of %d, soldiers %d, counted %d, bosses %d:", frames / 60, (int)gPlayers[0].c.obj.pos.x,

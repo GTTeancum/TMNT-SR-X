@@ -1,7 +1,7 @@
 """The arcade objects' animations for one area: read from the ROM, by where actors.c's calls say each is.
 
 hazards.c and bosses.c name them: A(address) is an animation, P(address) where the pointer to one is, PT(address, i, n)
-such a pointer in a table of n, S(address) one sprite by itself, COL(one of those, colour) the same in another palette. "//@ kinds > kinds" lines say
+such a pointer in a table of n, S(address) one sprite by itself, T(address) one of PICTURES, COL(one of those, colour) the same in another palette. "//@ kinds > kinds" lines say
 which of the arcade's object kinds the code after them is for, and which more they make. The sequel's are in time.c: its
 hurt boxes are the object's, not the animation's, so a kind's line can give its size's number ("//@ kinds = size > kinds").
 """
@@ -16,7 +16,10 @@ import tmnt2_rom
 import tmnt_rom
 
 HERE = Path(__file__).resolve().parent
-POINTER, SPRITE, BAND = 0x100000, 0x200000, 0x400000
+POINTER, SPRITE, BAND, PICTURE = 0x100000, 0x200000, 0x400000, 0x800000
+# Scenery that moves by itself, which the arcade's code writes into the near layer: by where its tiles' codes (the
+# platform's: its layer's record) are, the function of Sprites that draws it
+PICTURES = {0x1F0D8: "april", 0x1F118: "shredder", 0x1FAA8: "car", 0x1E6C0: "platform"}
 SIZES = 0x53756   # the hurt boxes: a half width and a height, words
 MAX_STEPS = 256
 CYCLES = {0: (0xD134, 14), 9: (0xD27A, 8)}   # an area's list of colours that change, in the sprite palette they're in: its fires burn by them
@@ -39,7 +42,7 @@ def arguments(text, at):
 
 def keys_in(text):
     keys, at = set(), 0
-    while found := re.compile(r"\b(A|P|PT|S|L|COL)\(").search(text, at):
+    while found := re.compile(r"\b(A|P|PT|S|L|T|COL)\(").search(text, at):
         call, (args, end) = found[1], arguments(text, found.end() - 1)
         at = end
         if call == "COL":
@@ -47,7 +50,7 @@ def keys_in(text):
         elif call == "PT":
             keys |= {(int(args[0], 0) + 4 * i) | POINTER for i in range(int(args[2], 0))}
         else:
-            keys.add(int(args[0], 0) | {"P": POINTER, "S": SPRITE, "L": BAND}.get(call, 0))
+            keys.add(int(args[0], 0) | {"P": POINTER, "S": SPRITE, "L": BAND, "T": PICTURE}.get(call, 0))
     return keys
 
 
@@ -203,6 +206,64 @@ class Sprites:
         self.steps.append((0, 0, 0, 0, 0, 0, first, -1, 0, 0))
         return first
 
+    def tiles(self, cells):
+        """A picture of near layer tiles: rows of (attribute, code)"""
+        n = self.rom.n
+        banks = [n(tmnt_rom.TILE_BANKS + 2 * self.area + (i >> 1), 1) >> (4 * (i & 1)) & 15 for i in range(4)]
+        image = np.zeros((8 * len(cells), 8 * len(cells[0]), 4), np.uint8)
+        for y, row in enumerate(cells):
+            for x, (attribute, code) in enumerate(row):
+                pens = self.rom.tile(attribute, code, banks).astype(int)
+                spot = image[8 * y:8 * y + 8, 8 * x:8 * x + 8]
+                spot[..., :3] = self.colours[(32 + (attribute >> 5)) * 16 + pens]
+                spot[..., 3] = (pens > 0) * 255
+        return image
+
+    def codes(self, at, attribute, columns, rows):
+        return [[(attribute, self.rom.n(at + columns * y + x, 1)) for x in range(columns)] for y in range(rows)]
+
+    def april(self, _):
+        """1f0d8, 1f158: her face on the shop window's television, talking"""
+        face, images = self.codes(0x1F0D8, 0x28, 8, 8), []
+        for i in range(5):
+            cells = [list(row) for row in face]
+            for y in range(3 * (i > 0)):
+                at = self.rom.n(0x1F158 + 4 * (i - 1), 4)
+                cells[3 + y][2:5] = [(0x28, self.rom.n(at + 3 * y + x, 1)) for x in range(3)]
+            images.append(self.tiles(cells))
+        return [(0x10, images[0])] + [(8, image) for image in images[1:]], 1, 0, 0, (0,) * 5
+
+    def shredder(self, _):
+        """1f118: and his"""
+        return [(1, self.tiles(self.codes(0x1F118, 8, 8, 8)))], 0, 0, 0, (0,) * 5
+
+    def car(self, colour):
+        """1f93c, 1f8b8: Foot soldiers in an open car, its wheels turning, and (4a95c) what it hits"""
+        n, images = self.rom.n, []
+        for turn, (front, rear) in enumerate(((0x1FBE0, 0x1FBF0), (0x1FC00, 0x1FC10))):
+            cells = [[(n(0x1FAA8 + 24 * y + x, 1) + colour & 255, n(0x1F970 + 24 * y + x, 1)) for x in range(24)] for y in range(13)]
+            for at, column in ((front, 3), (rear, 14)):
+                for y, row in enumerate(self.codes(at, 0x34 + turn + colour & 255, 4, 4)):
+                    cells[9 + y][column:column + 4] = row
+            images.append(self.tiles(cells))
+        return [(4, image) for image in images], 0, -96, -72, (0x11, 0x59, 0x0C, 0, 0x0C)
+
+    def platform(self, _):
+        """The near layer's only other picture there: the platform down the shaft"""
+        image = self.rom.layer(self.area, tmnt_rom.NEAR)[128:256, 384:696].copy()
+        for color, (mark, _) in self.rom.scenery_cycles(self.area).items():
+            image[(image[..., :3] == mark).all(-1), :3] = self.colours[color]
+        return [(1, image)], 0, 0, 0, (0,) * 5
+
+    def picture(self, at, colour):
+        images, again, left, top, attack = getattr(self, PICTURES[at])(colour or 0)
+        first = len(self.steps)
+        for time, image in images:
+            self.steps.append((time, 0, 0, *attack[:3], 0, len(self.frames), *attack[3:]))
+            self.frames.append((image, left, top, (0, 0)))
+        self.steps.append((0, 0, 0, 0, 0, 0, first + again, -1, 0, 0))
+        return first
+
     def animation(self, key):
         """An animation as steps() adds it, in the clothes it's to have"""
         plain = self.colours
@@ -230,6 +291,8 @@ class Sprites:
         colour, at = (key >> 24) - 1 if key >> 24 else None, key & 0xFFFFF
         if key & BAND:
             return self.band(at)
+        if key & PICTURE:
+            return self.picture(at, colour)
         if key & POINTER:
             at = n(at, 4)
         if not self.valid(at):

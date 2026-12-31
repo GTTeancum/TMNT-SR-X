@@ -59,9 +59,13 @@ static void ballSpawner(Arc* o) // f8d2
 }
 
 //@ 60 6e
-static void giantBall(Arc* o) // f940, and faa0 on the Technodrome's slope
+static void giantBall(Arc* o) // f940, and faa0 across the Technodrome's platform on its way down
 {
 	bool slope = o->kind == 0x6E;
+	if (slope && o->st) { // (fb8a)
+		o->x += gWorld.riding;
+		o->y -= gWorld.riding;
+	}
 	switch (o->st) {
 	case 0:
 		setHurt(o, slope ? 0x87 : 7, 16, 16, slope ? 4 : 3, 0x10, 8);
@@ -86,8 +90,6 @@ static void giantBall(Arc* o) // f940, and faa0 on the Technodrome's slope
 		break;
 	default:
 		moveAll(o);
-		if (slope)
-			o->y -= o->vx; // (down the slope, which the arcade's screen does by scrolling)
 		o->vz -= slope ? 0x40 : 0x60;
 		if (o->y < 0 && !slope) {
 			arcDelete(o);
@@ -2447,9 +2449,159 @@ static void escape(Arc* o) // 2b728: Shredder takes April and leaps out of the w
 	}
 }
 
+// ---- Scenery that moves by itself
+
+//@ f8
+static void television(Arc* o) // 1eeaa: in the shop's window, April and then Shredder
+{
+	enum { APRIL = 0x10, SHREDDER = 0xA0, HE_SPEAKS = 0xB0, OVER = 0x170, GONE_BY = 480 + 320 };
+	if (!o->st) {
+		o->st = 1;
+		o->x = 480 * 256;
+		o->y = (gWorld.floorBase - 16 - 128) * 256;
+		o->z = 64 * 256;
+		show(o, 0, T(0x1f0d8));
+		return;
+	}
+	o->timer++;
+	if (o->timer == APRIL) {
+		sound("VO\\April\\KnockedDown_ALT1");
+	} else if (o->timer == SHREDDER) {
+		arcAnim(o, T(0x1f118));
+	} else if (o->timer == HE_SPEAKS) {
+		sound("VO\\Shredder\\Callout_ALT1");
+	} else if (o->timer >= OVER || gWorld.scroll >= GONE_BY) {
+		arcDelete(o);
+	}
+}
+
+//@ f9
+static void car(Arc* o) // 1f848, 4a97e: Foot soldiers driving by, over whoever's in the way
+{
+	enum { HALF = 96 };
+	Rect zone = sceneScreenZone(gWorld.scene);
+	if (!o->st) {
+		o->st = 1;
+		o->x = (zone.x - HALF) * 256;
+		o->y = 0x6000;
+		o->z = 0;
+		setHurt(o, 0x87, 16, 16, 4, 3, 0x10);
+		show(o, AF_ATTACKS, o->param == 0 ? T(0x1faa8) : o->param == 1 ? COL(T(0x1faa8), 0x40) : COL(T(0x1faa8), 0x80));
+		sound("Object_CheapSkate_Speed");
+	}
+	o->x += 0x480;
+	if (o->x >> 8 > zone.x + zone.w + HALF)
+		arcDelete(o);
+}
+
+// The way down is the picture's, at 45 degrees: the camera's middle goes from (BEND, 128 lines down) on
+enum { BEND = 1568, WAY = 2560, SLOWS = 2176 };
+
+static void rideCamera(int down)
+{
+	StageCamera* c = gWorld.scene->camera;
+	float x = (float)(BEND + down), y = (float)(136 + down);
+	c->x = c->destX = x - CAMERA_FRAME_W / 2.0f;
+	c->y = c->destY = y - CAMERA_FRAME_H / 2.0f;
+	c->speedX = c->speedY = c->pathSpeed = 0;
+	c->pathRatio = cameraFlatRatio(c, x, y);
+	c->dragRatio = -1;
+	int zone[4] = { (int)c->x, (int)c->y, CAMERA_FRAME_W, CAMERA_FRAME_H };
+	cameraSetBlock(c, zone, c->pathRatio, c->pathRatio);
+}
+
+//@ fa
+static void platform(Arc* o) // 1f420: once everyone's on it, down the shaft. param 1: the edge it stops at
+{
+	enum { LEFT = 1408, TOP_ROW = 128, ABOARD = 1680, BACK = 1672, FRONT = 1836, LOWEST = 238, WAITS = 30, FULL = 0x400, LAST = 0x100 };
+	Scene* s = gWorld.scene;
+	const int base = gWorld.floorBase * 256;
+	if (o->param) {
+		if (!o->st) {
+			o->st = 1;
+			o->x = (LEFT + WAY + 352 - ARC_LAYER_DX) * 256;
+			o->y = base - (16 + TOP_ROW + WAY) * 256;
+			show(o, 0, A(0x2db6c));
+		}
+		return;
+	}
+	switch (o->st) {
+	case 0:
+		o->phase = o->v24 = 0; // (how far down it is, and how fast it goes)
+		o->timer = WAITS;
+		show(o, 0, T(0x1e6c0));
+		o->st = 1;
+		break;
+	case 1: {
+		bool aboard = !arcSoldiersIn() && s->camera->x + CAMERA_FRAME_W / 2 >= BEND - 1;
+		if (s->camera->x + CAMERA_FRAME_W / 2 > BEND) // (no further without it)
+			rideCamera(0);
+		for (int i = 0; i < s->playerCount; i++) {
+			const Vec3* at = &s->players[i]->c.obj.pos;
+			aboard &= charIsDead(&s->players[i]->c) || at->x + at->y - 16 > ABOARD;
+		}
+		if (!aboard)
+			o->timer = WAITS;
+		else if (count(&o->timer)) {
+			arcNew(0xFA, 1, 0, 0, 0);
+			sound("Object_GarageDoorOpen");
+			o->st = 2;
+		}
+		break;
+	}
+	case 2: {
+		bool slowing = o->phase >= SLOWS * 256;
+		if (slowing && o->v24 == 0x110)
+			sound("Object_SlidingDoors");
+		o->v24 += slowing ? -0x10 : 4;
+		o->v24 = o->v24 > FULL ? FULL : slowing && o->v24 < LAST ? LAST : o->v24;
+		int before = o->phase >> 8;
+		o->phase += o->v24;
+		if (o->phase >= WAY * 256)
+			o->phase = WAY * 256;
+		int down = o->phase >> 8;
+		gWorld.riding = o->v24;
+		rideCamera(down);
+		for (int i = 0; i < s->playerCount; i++) {
+			Vec3* at = &s->players[i]->c.obj.pos;
+			at->x += (float)(down - before);
+			at->y += (float)(down - before);
+		}
+		if (o->phase == WAY * 256) {
+			gWorld.riding = 0;
+			sound("Object_ElevatorStop");
+			shake(2);
+			cameraClearBlock(s->camera);
+			o->st = 3;
+		}
+		break;
+	}
+	default: // (there: everyone's free to go)
+		break;
+	}
+	int down = o->phase >> 8;
+	o->x = (LEFT + down) * 256;
+	o->y = base - (16 + TOP_ROW + down) * 256;
+	for (int i = 0; i < s->playerCount && o->st < 3; i++) { // (off it there's only the shaft)
+		Player* p = s->players[i];
+		Vec3* at = &p->c.obj.pos;
+		float along = at->x + at->y - 16 - 2.0f * (float)down;
+		float off = along > FRONT ? along - FRONT : o->st == 2 && along < BACK ? along - BACK : 0;
+		at->x -= off / 2;
+		at->y -= off / 2;
+		float low = at->y - 16 - (float)down - LOWEST;
+		if (o->st == 2 && low > 0)
+			at->y -= low;
+		charSyncBodyPosition(&p->c);
+	}
+}
+
 ArcThink arcHazardThink(int kind)
 {
 	switch (kind) {
+	case 0xF8: return television;
+	case 0xF9: return car;
+	case 0xFA: return platform;
 	case 0xF0: return band;
 	case 0xF1: return drill;
 	case 0xF2: return drillPiece;

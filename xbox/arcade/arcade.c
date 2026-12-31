@@ -418,9 +418,26 @@ static bool isObject(const ArcSpawn* r) { return arcKnown(kindOf(r)); }
 // The sequel's 32B26: how many can be in before the screen waits for them
 static int crowdNow(void) { return (gArc.head->crowd >> 3 * (gWorld.rank < 4 ? gWorld.rank : 4) & 7) + 1; }
 
+// The skateboards' road (1fcae): 512 pixels of it 21 times, the way onto the bridge, 512 of that 21 times, the way off it,
+// and the first again to the end. Its layer lays down 256 at a time; this names the next
+static void roadAhead(Scene* s)
+{
+	enum { PIECE = 256, ONTO = 42, ON = 43, OFF = 85 };
+	static const char* const kPieces[] = { "Road0", "Road1", "Road2", "Road3", "Road4", "Road5" };
+	AutoScroll* road = sceneAutoScroll(s);
+	for (int i = 0; road && !gWorld.sequel && i < road->layerCount; i++) {
+		ScrollLayer* l = &road->layers[i];
+		if (!l->set || !l->info || strncmp(l->info->animation, "Road", 4))
+			continue;
+		int next = (int)(l->lastSpawnPos[0] + l->repeatLength[0]) / PIECE;
+		l->animation = kPieces[next < ONTO ? next & 1 : next < ON ? 2 : next < OFF ? 3 + ((next - ON) & 1) : next == OFF ? 5 : next & 1];
+	}
+}
+
 // The screen moving by itself. The sequel's slows to a stop at its end (46E44, 32BF8)
 static void rollOn(Scene* s)
 {
+	roadAhead(s);
 	static const struct { uint8_t left; uint16_t rate; } kSlowing[] = { { 192, 0x380 }, { 160, 0x300 }, { 128, 0x280 }, { 96, 0x200 },
 		                                                                { 64, 0x180 }, { 32, 0x100 }, { 16, 0x80 }, { 0, 0 } };
 	int left = gArc.head->scrollEnd - gArc.scroll, rate = gArc.head->scrollRate * 256;
@@ -478,7 +495,7 @@ static void nextSpawn(Scene* s)
 static void nextObjects(Scene* s)
 {
 	Rect z = sceneScreenZone(s);
-	int edge = gArc.head->scrollRate ? gArc.scroll : z.x + z.w > gArc.scroll ? z.x + z.w : gArc.scroll;
+	int edge = gWorld.riding ? z.x + z.w / 2 + 160 : gArc.head->scrollRate ? gArc.scroll : z.x + z.w > gArc.scroll ? z.x + z.w : gArc.scroll;
 	for (; gArc.nextObject < gArc.head->spawnCount; gArc.nextObject++) {
 		const ArcSpawn* r = &gArc.spawns[gArc.nextObject];
 		if (edge < r->scroll)
@@ -549,7 +566,7 @@ void arcadeHoldView(float* x, float* y)
 bool arcadeHoldsGo(const Scene* s)
 {
 	return gArc.blob && s == gArc.scene &&
-	       (gArc.held || gArc.scroll >= gArc.head->scrollEnd || arcSoldiersIn() || actorsBosses() || gWorld.enemies > 0);
+	       (gArc.held || gWorld.riding || gArc.scroll >= gArc.head->scrollEnd || arcSoldiersIn() || actorsBosses() || gWorld.enemies > 0);
 }
 
 void arcadeTick(Scene* s, float dt)

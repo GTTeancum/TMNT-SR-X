@@ -259,15 +259,18 @@ class TmntRom:
             raise ValueError(f"area {area}: unrecognized block map")
         return offsets, blocks, size
 
+    def tile(self, attribute, code, banks):
+        """A tile's pens, as the tilemap chip finds it from its attribute byte and its code"""
+        bank = banks[attribute >> 2 & 3]
+        return self.tiles[(code | (attribute & 3) << 8 | (attribute & 0x10) << 6 | (bank & 3) << 11 | (bank >> 2) << 13) % len(self.tiles)]
+
     def _block(self, address, codes, banks, rgba, which):
         """A 4x4 block of tiles: an attribute byte, sixteen bytes of walls in some areas, then sixteen tile codes"""
         attribute = self.n(address, 1)
-        bank = banks[attribute >> 2 & 3]
-        high = (attribute & 3) << 8 | (attribute & 0x10) << 6 | (bank & 3) << 11 | (bank >> 2) << 13
         color = (40 if which == FAR else 32) + (attribute >> 5)
         block = np.zeros((32, 32, 4), np.uint8)
         for i in range(16):
-            pens = self.tiles[(self.n(address + codes + i, 1) | high) % len(self.tiles)]
+            pens = self.tile(attribute, self.n(address + codes + i, 1), banks)
             pixels = rgba[color * 16 + pens.astype(int)]
             if which == NEAR:
                 pixels[pens == 0] = 0

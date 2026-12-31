@@ -65,6 +65,7 @@ struct Arc {
 #define PT(address, index, n)   ((address##u + 4u * (uint32_t)(index)) | ARC_POINTER) // ...in a table of n
 #define S(address)              (address##u | 0x200000u)              // one sprite by itself (a shadow's place in an object)
 #define L(address)              (address##u | 0x400000u)              // a band of the near layer that the arcade redraws as it burns
+#define T(address)              (address##u | 0x800000u)              // a picture of the scenery's own tiles that moves by itself (sprites.py's PICTURES)
 #define COL(key, colour)        ((key) | ((uint32_t)(colour) + 1) << 24) // in another of the area's palettes
 void arcAnim(Arc* o, uint32_t key);
 static inline bool animDone(const Arc* o) { return !o->animT; }
@@ -98,6 +99,7 @@ typedef struct {
 	bool   robotsGo;             // (5311: Krang's saucer is done with them)
 	bool   holeOpen;             // (5304: someone's gone through the planks)
 	bool   hold;                 // the screen waits (633c3)
+	int    riding;               // the Technodrome's platform on its way down: how fast, in 1/256 pixel a frame both ways
 	bool   watching;             // the players stand by: a scene of the arcade's plays in the room
 } ArcWorld;
 extern ArcWorld gWorld;

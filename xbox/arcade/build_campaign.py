@@ -245,7 +245,7 @@ def spawn_file(spawns, area, pools, soldiers, animations, counts, following, off
 def road_pictures(area, number, data, pack_anims):
     """The scrolling layers' pictures, as the animation set they're drawn from"""
     cache, animations, names = {}, [], []
-    for name, picture in {layer[0]: layer[1] for layer in area.layers}.items():
+    for name, picture in ({layer[0]: layer[1] for layer in area.layers} | getattr(area, "pieces", {})).items():
         names.append(name)
         cache[os.path.join(os.path.dirname("arcade-art/2d/Animations/Arcade/x"), name + ".zxnb")] = arcade_areas.with_top(picture)
         animations.append({"name": name, "cycleOnLastFrame": False, "freezeOnAllowedFrames": False, "frames": [
@@ -295,8 +295,9 @@ def main():
             art[f"Back_{number}"], *moved = area.back
             pictures[:0] = [(f"Back_{number}", "BG/Background 09", *moved)] * (2 if area.passing else 1)  # (one after the other)
         if area.front is not None:
+            rate = area.front_rate
             art[f"Front_{number}"] = arcade_areas.with_top(area.front)
-            pictures.append((f"Front_{number}", "Foreground", 0, 0))
+            pictures.append((f"Front_{number}", "Foreground", rate - 1, ((1 - rate) * -(time_areas.VIEW_W / 2) - area.front_at) / rate))
         intro = area.music.replace("_Loop_A", "_Intro").replace("_Loop", "_Intro")
         if not (data / "music" / f"{intro}.mus").is_file():
             intro = ""

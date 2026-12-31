@@ -35,6 +35,7 @@ Shown with the arcade's own sprites, because SR has no match:
 | Soldiers coming out of doors, manholes, windows and water (SR soldiers once they're out) | Everywhere |
 | Soldiers on skateboards | Area 6 |
 | Choppers and their shots and bombs | Area 6 |
+| Foot Soldiers driving by in open cars | Area 5 |
 | Flying bugs with guns | Area 7 |
 | Splinter, tied up or carried by Mousers, then free | Area 7 |
 | April against the desk, and Shredder carrying her off | Area 1 |
@@ -70,15 +71,15 @@ Not the arcade's yet:
 | --- | --- |
 | Foot Soldiers, Mousers and Roadkill Rodneys once in the fight | SR's own fighting behavior |
 | Arcade music and voices | SR's |
-| The factory's front pillars and the Technodrome's moving platform (separate scenery in front) | Left out |
 | Area 3's object `a4` | Not identified, left out |
 | Soldiers in hiding (doors, corners, windows, manholes, water) | The arcade's sprites in the colors of the Shredder's Revenge soldier each becomes; the dynamite thrower stays one, where the arcade's turns ordinary |
 | Boss sizes | Shredder's Revenge's own: Rocksteady stands 116 pixels tall, the arcade's 74; the turtles match |
 | How low anyone walks in the two burning rooms | The flames' edge; the arcade lets them wade in, hidden to the waist |
 | The intro, April's capture and the story picture after it | In, with SR's music and voices |
 | Area 7: Splinter carried off, the drill and its flying bugs, his rescue and the picture after it | In, with SR's music and voices |
-| Moving scenery in areas 2, 5, 6 and 8 | Left out |
-| Speech bubbles during play (April's "help", the bosses' lines) | Left out |
+| Moving scenery: the shop's television, the cars, the bridge, the factory's girders, the platform down the shaft | In, from the arcade's own pictures |
+| The bend at the end of area 6's road | Left out |
+| Speech bubbles during play (April's "help", the television's, the bosses' lines) | Left out |
 | The other story scenes: April's rescue, the ending | Left out |
 
 ### Turtles in Time, level 1 (Big Apple)
