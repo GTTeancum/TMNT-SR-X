@@ -512,6 +512,8 @@ static Enemy* takePuppet(Scene* s, int pool)
 	return e;
 }
 
+static const char* layerOf(const Arc* o) { return o->front ? "Foreground" : o->back ? BACK_LAYER : NULL; }
+
 static void findPuppet(Arc* o)
 {
 	Enemy* e = NULL;
@@ -533,7 +535,7 @@ static void findPuppet(Arc* o)
 	c->collisionMask = 0;
 	c->displacementEnabled = false;
 	c->canStepHop = false;
-	c->renderLayer = o->front ? "Foreground" : o->back ? BACK_LAYER : NULL;
+	c->renderLayer = layerOf(o);
 	charSetBodyEnabled(c, gWorld.scene, true);
 	sceneInvalidate(gWorld.scene, &c->obj);
 }
@@ -550,6 +552,11 @@ static void show(Arc* o)
 		return;
 	Character* c = &o->puppet->c;
 	c->visible = shown;
+	c->scale = o->zoom ? (float)o->zoom / ZOOM_FULL : 1;
+	if (c->renderLayer != layerOf(o)) {
+		c->renderLayer = layerOf(o);
+		sceneInvalidate(gWorld.scene, &c->obj);
+	}
 	c->hp = c->maxHP = 9999;
 	c->canBeHurt = o->flags & AF_HURTABLE;
 	c->shadowVisible = o->coll & AC_SHADOW || o->boss;
@@ -648,7 +655,7 @@ static void tick(Arc* o)
 		return;
 	if (o->step == step && o->anim == anim)
 		tickAnim(o);
-	bool walled = (o->kind == 0x116 || o->kind == 0x11B || o->kind == 0x11C) && o->st > 1; // (his leaps are at the player: into neither the walls nor the next street)
+	bool walled = (o->kind == 0x116 || o->kind == 0x11B || o->kind == 0x11C || o->kind == 0x177 || o->kind == 0x11D) && o->st > 1; // (his leaps are at the player: into neither the walls nor the next street)
 	if (((o->boss && o->st == 2) || walled) && o->kind != 0x5C && o->kind != 0x65) { // (a boss walks about on the screen, not off it)
 		int low = (zone.x + 24) * 256, high = (zone.x + zone.w - 24) * 256;
 		o->x = o->x < low ? low : o->x > high ? high : o->x;

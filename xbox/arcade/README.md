@@ -3,7 +3,7 @@
 The arcade games' levels, enemy lists and boss behavior, with Shredder's Revenge (SR) characters, sprites and combat.
 Everything runs as native C in the shared engine: no emulation. Everything taken from the arcade comes from the
 player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtles in Time, UK 4-player); nothing from
-them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first five levels.
+them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtles in Time, all nine levels.
 
 | File | What it does |
 | --- | --- |
@@ -138,3 +138,43 @@ Not the arcade's yet:
 | The start at the ship's bow | The view starts at the stairs, where the deck begins |
 | The masts' feet are in the way | Everyone walks past them: SR's soldiers can't find their way around things |
 | Foot archers | SR's crossbow soldiers |
+
+### Turtles in Time, level 6 (Bury My Shell at Wounded Knee)
+
+| Arcade | Now |
+| --- | --- |
+| Leatherhead, with the arcade's moves | SR's sprites. SR's Leatherhead has no knife, no kick and no run on all fours: he bites for the stab and the run, opens his mouth for the throw and uses his tail for the kick |
+| Leatherhead taking his hat off before the fight | SR's never takes it off: he laughs, thumb up |
+| Leatherhead's knife in the air, the horses, barrels, crates of fireworks | The arcade's own sprites |
+| Foot Soldiers climbing up from their horses | SR's drop over the car's edge |
+| Hooves and whinnies | SR has no such sounds: silent |
+| Stone warriors with bazookas | SR's Stone Warriors with grenades |
+
+### Turtles in Time, level 7 (Neon Night-Riders)
+
+| Arcade | Now |
+| --- | --- |
+| Krang flying with a cape and jets in his boots | SR's Krang has neither: his jump pose while he flies, his kick for the charge and the double punch |
+| Krang far off over the city, his missiles and shots, the road signs, the helicopters, the boxing robots | The arcade's own sprites |
+| Krang out of his body at the end | SR's Krang on his hover disc |
+| The boards on the hover road, each soldier by weapon | SR's hover boards and SR's soldiers |
+| Bits falling off beaten machines | Explosions only |
+
+### Turtles in Time, level 8 (Starbase: Where No Turtle Has Gone Before)
+
+| Arcade | Now |
+| --- | --- |
+| Krang's saucer, the robots, guns, bolts, floor lights and the blue balls | The arcade's own sprites and moves |
+| A bubble shuts a turtle in for a moment | It knocks him down |
+| The saucer goes flat as it teleports | It shrinks as a whole |
+| Stone warriors with flamethrowers and shock guns | SR's Stone Warriors with grenades |
+| Shredder on the bridge's screen, and the way through time | There, without their words |
+
+### Turtles in Time, level 9 (Shredder's Technodrome)
+
+| Arcade | Now |
+| --- | --- |
+| Shredder with a sword of light, without his cape | SR's Shredder has no sword and keeps his cape: his claws, his flying kick and his fire, with the arcade's moves and reach |
+| Throwing his cape off | Not there |
+| What his sword and his hand throw | The arcade's own sprites |
+| The way home and the ending | SR's score screen, then the title |

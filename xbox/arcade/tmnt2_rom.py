@@ -17,7 +17,7 @@ import numpy as np
 from tmnt_rom import FAR, NEAR, Spawn
 
 AREAS = 9
-SURFER = 0x18            # a Foot Soldier on a surfboard: its setting is which kind of soldier he is
+SURFERS = 0x18, 0x1A     # a Foot Soldier on a surfboard, or a hover board: its setting is which kind of soldier he is
 SEQUEL = 0x100           # added to its object kinds, so none is taken for the first game's (arcade.h)
 LEVEL_OF = 0x5642        # per area: a word pair, its level the second byte
 FAR_LAYERS, NEAR_LAYERS = 0x46BA2, 0x46C56  # per area, 18 bytes: map, blocks, how it scrolls, what changes in it
@@ -95,11 +95,11 @@ class Tmnt2Rom:
     def scenery_cycles(self, area):
         return {}
 
-    def layer(self, area, which):
-        """One tilemap's whole map as RGBA, pen 0 clear"""
+    def layer(self, area, which, source=None):
+        """One tilemap's whole map as RGBA, pen 0 clear: the area's first, or the one at `source`"""
         n = self.n
         record = (FAR_LAYERS if which == FAR else NEAR_LAYERS) + 18 * area
-        source, blocks = n(record, 4), n(record + 4, 4)
+        source, blocks = source or n(record, 4), n(record + 4, 4)
         stride, base = n(source + 2, 2), FAR_COLORS if which == FAR else NEAR_COLORS
         pair = [n(TILE_BANKS + 8 * self.level(area) + i, 1) for i in (5, 6)]
         banks = [pair[0] & 15, pair[0] >> 4, pair[1] & 15, pair[1] >> 4]
@@ -150,8 +150,8 @@ class Tmnt2Rom:
         while self.n(address, 2) != 0xFFFF:
             flags, kind, parameter = (self.n(address + i, 1) for i in (5, 6, 7))
             rank = -(-(flags & 0x1F) // 4)
-            if kind == SURFER:
-                kind, parameter = parameter, 0
+            if kind in SURFERS:
+                kind, parameter = parameter & 0x7F, 0
             found.append(Spawn(self.n(address, 2) - 32, self.n(address + 2, 2), self.n(address + 4, 1),
                                rank | (flags & 0x60) >> 1 | (flags & 0x80) >> 1, SEQUEL | kind, parameter))
             address += 8

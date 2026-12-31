@@ -49,7 +49,7 @@ def sewer(rom):
     water = rom.layer(2, NEAR).copy()
     return SimpleNamespace(area=2, art=np.zeros((256, 480, 4), np.uint8), floor=below([(0, 150), (480, 150)]), depth0=256,
                            music="Episode05_Sewers_and_Subway_Loop", path=[(HALF_W, 128), (HALF_W + 1, 128)], back=None,
-                           layers=[("Sewer", water, 1, "BG/Main Ground")], rate=4, length=0x8000 - 32, ride="HoverCheapskate")
+                           layers=[("Sewer", water, 1, "BG/Main Ground", 0, water.shape[1])], rate=4, length=0x8000 - 32, ride="HoverCheapskate")
 
 
 def prehistoric(rom):
@@ -82,8 +82,63 @@ def skull_and_crossbones(rom):
                            path=[(start + HALF_W, 128), (width - HALF_W, 128)], back=(sea, 0.5, 16))
 
 
+def wounded_knee(rom):
+    """The train: flat cars, the circus's and the mail's, up to the tender. The forest goes by behind it on its own, the
+    same 4704 pixels again and again; under the arcade's screen are the rails, which the train hides there. The
+    floor's between the arcade's own two edges (46DB4)"""
+    width, forest = 3392, 4704
+    train = rom.layer(5, NEAR)[:, :width].copy()
+    train[:, :32] = train[:, 32:64][:, ::-1]
+    train[SEEN:] = 0
+    woods = rom.layer(5, FAR)[:, :forest].copy()
+    woods[SEEN:] = woods[208:224]
+    return SimpleNamespace(area=5, art=train, floor=lambda x, y: (y >= 136) & (y < 208), music="Episode08_Skyline_Loop", depth0=256,
+                           path=[(HALF_W, 128), (width - HALF_W, 128)], back=(woods, 1, 0), passing=6)
+
+
+def neon_night_riders(rom):
+    """A road in the sky, going by on its own: four pieces of it, one after the other as the arcade's own list has them
+    (32D7C), then all of them again. One's a gap: the hover boards go on over it. It has no end until Krang's beaten"""
+    pieces, order, x, layers = {}, 0x32D7C, 0, []
+    while (piece := rom.n(order, 1)) != 0xFF:
+        if piece not in pieces:
+            width, source = rom.n(0x32D64 + piece, 2), rom.n(0x32D66 + piece, 4)
+            pieces[piece] = seen_below(rom.layer(6, NEAR, source)[:, :width].copy())
+        road = pieces[piece]
+        if road[..., 3].any():
+            layers.append((f"Road{piece}", road, 1, "BG/Main Ground", x))
+        x, order = x + road.shape[1], order + 1
+    layers = [layer + (x,) for layer in layers]
+    city = seen_below(rom.layer(6, FAR)[:, 32:352].copy())
+    city = np.concatenate([city[:, :80][:, ::-1], city, city[:, -80:][:, ::-1]], 1)
+    return SimpleNamespace(area=6, art=city, floor=below([(0, 120), (480, 120)]), depth0=256, music="Episode14_Dimm_X_Volcanic_Asteroid_Loop",
+                           path=[(HALF_W, 128), (HALF_W + 1, 128)], back=None, layers=layers, rate=7, length=55488, endless=1,
+                           ride="HoverCheapskate")
+
+
+def starbase(rom):
+    """Krang's base on the moon, up to its bridge; what's outside goes by at half its speed"""
+    width = 4256
+    base, moon = seen_below(rom.layer(7, NEAR)[:, :width].copy(), 0, 32), seen_below(rom.layer(7, FAR)[:, :2560].copy())
+    base[:, :32], moon[:, :32] = base[:, 32:64][:, ::-1], moon[:, 32:64][:, ::-1]
+    moon[moon[..., 3] == 0] = 0, 0, 0, 255    # (space)
+    return SimpleNamespace(area=7, art=base, floor=below([(0, 146), (width, 146)]), music="Episode12_Secret_Laboratory_Loop", depth0=256,
+                           path=[(HALF_W, 128), (width - HALF_W, 128)], back=(moon, 0.5, 16))
+
+
+def technodrome(rom):
+    """Shredder's room, and him in it"""
+    width = 544
+    room, wall = seen_below(rom.layer(8, NEAR)[:, :width].copy(), 0, 32), seen_below(rom.layer(8, FAR)[:, :width].copy(), 0, 32)
+    room[:, :32], wall[:, :32] = room[:, 32:64][:, ::-1], wall[:, 32:64][:, ::-1]
+    wall[wall[..., 3] == 0] = 0, 0, 0, 255
+    return SimpleNamespace(area=8, art=room, floor=below([(0, 155), (width, 155)]), music="Episode13_Technodrome_Loop", depth0=256, start=128,
+                           path=[(HALF_W, 128), (width - HALF_W, 128)], back=(wall, 0.5, 16))
+
+
 def areas(rom):
-    out = [big_apple(rom), alleycat(rom), sewer(rom), prehistoric(rom), skull_and_crossbones(rom)]
+    out = [big_apple(rom), alleycat(rom), sewer(rom), prehistoric(rom), skull_and_crossbones(rom), wounded_knee(rom),
+           neon_night_riders(rom), starbase(rom), technodrome(rom)]
     for a in out:
         a.art = with_top(a.art)
         a.height, a.width = a.art.shape[:2]
@@ -92,6 +147,8 @@ def areas(rom):
         a.front = a.last = None
         a.layers = getattr(a, "layers", None)
         a.exit = 0
+        a.endless = getattr(a, "endless", 0)  # its road goes on past its list, until its boss is beaten
+        a.passing = getattr(a, "passing", 0)  # how fast the far layer goes by on its own, in pixels a frame
         # The far layer's picture, how it moves with the view and where it is: at the arcade's place when the view starts
         # at its left (`at`, its column there)
         if not a.back:

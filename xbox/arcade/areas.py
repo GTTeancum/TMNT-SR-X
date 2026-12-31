@@ -88,7 +88,7 @@ def areas(rom):
     city, road = rom.layer(6, FAR), rom.layer(6, NEAR)[:, :2048]
     out.append(SimpleNamespace(area=ROAD, art=np.zeros((256, 480, 4), np.uint8), floor=below([(0, 136), (480, 136)]), depth0=256,
                                music="Episode08_Skyline_Loop", path=[(HALF_W, 128), (HALF_W + 1, 128)],
-                               layers=[("City", city, 0.25, "BG/Background 05"), ("Road", road, 1, "BG/Main Ground")],
+                               layers=[("City", city, 0.25, "BG/Background 05", 0, city.shape[1]), ("Road", road, 1, "BG/Main Ground", 0, road.shape[1])],
                                rate=ROAD_RATE, length=ROAD_LENGTH, ride="Cheapskate"))
     out.append(flat(7, 2080, rom_floor(rom, 7, 16), "Episode12_Secret_Laboratory_Loop"))
     art, floor = shaft(rom)

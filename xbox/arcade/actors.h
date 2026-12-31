@@ -18,6 +18,7 @@ enum { AC_LEFT = 8, AC_RIGHT = 0x10 /* at the screen's edge */, AC_SHADOW = 0x80
 #define ARC_SEQUEL      0x100
 #define ARC_KINDS       0x200
 #define ARC_NO_COLOUR   0xFF
+#define ZOOM_FULL       0x4F
 
 typedef struct ArcStep { // one step of an arcade animation (build_campaign.py)
 	uint8_t time;        // 0: the end (next < 0) or back to step `next`
@@ -46,6 +47,7 @@ struct Arc {
 	bool    boss, fire, fresh, beaten;
 	bool    front;           // over everyone: the arcade's near layer
 	bool    back;            // behind the level's picture, before what's far away
+	int     zoom;            // its size, as the arcade has it (0: as drawn, ZOOM_FULL)
 	int     flash;           // frames of the engine's hurt flash still asked for
 	DamageInfo damage;       // of the attack it's in
 	Enemy*  puppet;
@@ -93,6 +95,7 @@ typedef struct {
 	int    rate;                 // how fast the screen moves by itself, in 1/256 pixel a frame (0: with the players)
 	int    pikes, pikeStep;      // (5302, 5301: the sewer's spiked poles, how many of the row are in and what they're at)
 	int    monsters;             // (5310: its Pizza Monsters)
+	bool   robotsGo;             // (5311: Krang's saucer is done with them)
 	bool   holeOpen;             // (5304: someone's gone through the planks)
 	bool   watching;             // the players stand by: a scene of the arcade's plays in the room
 } ArcWorld;

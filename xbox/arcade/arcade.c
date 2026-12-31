@@ -26,11 +26,11 @@ unsigned long DbgPrint(const char* format, ...);
 
 // arcade/Stage_NN.arc, written by xbox/arcade/build_campaign.py (little-endian)
 #define ARC_MAGIC   0x43524154u // "TARC"
-#define ARC_VERSION 3
+#define ARC_VERSION 5
 typedef struct {
 	uint32_t magic;
 	uint16_t version, poolCount, spawnCount, nextStage;
-	int16_t  scrollStart, scrollEnd; // the screen's right edge in the level, as the area starts and at its end
+	uint16_t scrollStart, scrollEnd; // the screen's right edge in the level, as the area starts and at its end
 	int16_t  floorBase;              // the level's y of the arcade's depth 0 (its depths count upward)
 	uint8_t  area, lastKind;         // the arcade's area (ARC_TIME more for Turtles in Time's); who comes once everyone's beaten (0: no one)
 	uint16_t keyCount, stepCount;    // the objects' animations and their steps
@@ -38,18 +38,22 @@ typedef struct {
 	int16_t  exitKind;               // what plays out once the area's clear, before it ends (0: nothing)
 	uint16_t cycleCount;             // the picture's colors that change
 	uint16_t crowd;                  // with so many in, the screen waits (0: never): crowdNow
+	int16_t  passing;                // the far layer goes by on its own: so many pixels a frame (0: it doesn't)
+	uint16_t passingWidth;           // ...and its picture's width: there are two of it, one after the other
+	uint16_t endless, unused;        // the screen that moves by itself never stops: its boss beaten is the end
 	uint8_t  soldierPools[128];      // each arcade kind's pool of soldiers (ARC_NO_POOL: none)
 } ArcHeader;                         // then the pools' names (ARC_NAME each), the animations (a key and a step each),
 #define ARC_TIME 0x40
 #define ARC_NAME 48                  // their steps, the spawns, then the colors: each an
                                      // ArcColor (its mark in the picture, how many steps) and its steps (frames, color)
 typedef struct {
-	int16_t scroll, depth, height;
+	uint16_t scroll;
+	int16_t depth, height;
 	uint8_t flags, kind, param, offset; // (offset: how far off the screen it comes in, 0x53A5E)
 } ArcSpawn;
 typedef struct { uint8_t rgb[3], count; } ArcColor;
 typedef struct { uint8_t frames, rgb[3]; } ArcColorStep;
-_Static_assert(sizeof(ArcHeader) == 160, "ArcHeader layout");
+_Static_assert(sizeof(ArcHeader) == 168, "ArcHeader layout");
 _Static_assert(sizeof(ArcSpawn) == 10, "ArcSpawn layout");
 _Static_assert(sizeof(ArcStep) == 14, "ArcStep layout");
 
@@ -64,6 +68,7 @@ enum { SPAWN_RANK = 0x0F, SPAWN_GROUP = 0x30, SPAWN_FROM_LEFT = 0x40 };
 #define ARC_MAX_RANK     7
 #define ARC_FRAME_RATE   60
 #define ARC_MARGIN       16    // how far off the screen what comes in is placed (0x53A5E)
+#define ARC_FAR_LEAD     64    // how far before the view the far layer that goes by begins
 #define ARC_LOOSE        12    // the soldiers that come out of something, not off the list
 #define ARC_RUN_STUCK    60    // frames against a wall before a run in is given up
 #define ARC_GIVE_UP      600   // frames with no one left before the count of enemies is no longer believed
@@ -94,6 +99,8 @@ static struct {
 		int                 count, step, left;
 	} colors[ARC_MAX_COLORS];
 	int              colorCount;
+	TstgSprite*      far[2];         // the far layer that goes by on its own, and how far it has gone
+	int              gone;
 	const uint8_t*   palettes;     // (the stage's)
 	int              paletteCount;
 	bool             ended, lastCame, exitCame, cleared, gaveUp, held;
@@ -193,7 +200,12 @@ void arcadeStart(Scene* s, int stage)
 
 void arcadeColors(Stage* st)
 {
-	if (!gArc.blob || !st->palettes)
+	if (!gArc.blob)
+		return;
+	for (uint32_t i = 0, k = 0; gArc.head->passing && i < st->hdr->spriteCount && k < 2; i++)
+		if (st->images[st->sprites[i].image].w == gArc.head->passingWidth)
+			gArc.far[k++] = (TstgSprite*)&st->sprites[i];
+	if (!st->palettes)
 		return;
 	gArc.palettes = st->palettes;
 	gArc.paletteCount = st->hdr->paletteGroups;
@@ -412,7 +424,7 @@ static void rollOn(Scene* s)
 	static const struct { uint8_t left; uint16_t rate; } kSlowing[] = { { 192, 0x380 }, { 160, 0x300 }, { 128, 0x280 }, { 96, 0x200 },
 		                                                                { 64, 0x180 }, { 32, 0x100 }, { 16, 0x80 }, { 0, 0 } };
 	int left = gArc.head->scrollEnd - gArc.scroll, rate = gArc.head->scrollRate * 256;
-	for (size_t i = 0; gWorld.sequel && i < sizeof(kSlowing) / sizeof(kSlowing[0]); i++)
+	for (size_t i = 0; gWorld.sequel && !gArc.head->endless && i < sizeof(kSlowing) / sizeof(kSlowing[0]); i++)
 		if (left <= kSlowing[i].left)
 			rate = kSlowing[i].rate;
 	gWorld.rate = rate;
@@ -530,6 +542,8 @@ void arcadeHoldView(float* x, float* y)
 		*y = 16;
 	else if (gArc.head->area == 4 || gWorld.sequel) // (its picture has nothing over the arcade's own screen)
 		*y = 32;
+	for (int k = 0; k < 2 && gArc.far[k]; k++) // (from well before this view's edge)
+		gArc.far[k]->x = roundf(*x) - ARC_FAR_LEAD - (float)gArc.gone + (float)(k * gArc.head->passingWidth);
 }
 
 bool arcadeHoldsGo(const Scene* s)
@@ -563,6 +577,8 @@ void arcadeTick(Scene* s, float dt)
 	}
 	gArc.time += dt;
 	gArc.frames++;
+	if (gArc.head->passing)
+		gArc.gone = (gArc.gone + gArc.head->passing) % gArc.head->passingWidth;
 	gWorld.rank = rankNow(s);
 	if (gArc.head->crowd && !gArc.head->scrollRate)
 		holdScreen(s, gArc.scroll < gArc.head->scrollEnd && arcSoldiersIn() + gWorld.enemies >= crowdNow());
@@ -587,6 +603,8 @@ void arcadeTick(Scene* s, float dt)
 	if (gWorld.allClear && !gArc.cleared) {
 		gArc.cleared = true;
 		gArc.next = gArc.nextObject = gArc.head->spawnCount;
+		if (gWorld.sequel)
+			gArc.scroll = gArc.head->scrollEnd;
 		clearSoldiers(s);
 	}
 #ifdef ARCADE_TEST
