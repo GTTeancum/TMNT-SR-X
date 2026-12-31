@@ -1,6 +1,6 @@
 # Turtles in Time: how the arcade game is laid out
 
-Notes for the second campaign, read from the player's own `tmnt2.zip` (UK 4-player version UAA). Levels 1 to 3 are built.
+Notes for the second campaign, read from the player's own `tmnt2.zip` (UK 4-player version UAA). Levels 1 to 4 are built.
 Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0, `063uaa04.e10`/`063uaa05.g10` at 0x40000.
 "Seen" means drawn from the ROMs; "expected" means it follows from the level it's in, not yet drawn.
 
@@ -11,7 +11,7 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | 1 Big Apple, 3 AM | 2560 | 146 | Baxter (`15`, seen) |
 | 2 Alleycat Blues | 2560 | 284 | Metalhead (`16`, seen) |
 | 3 Sewer Surfin' | 4096, repeats; 32768 in all | 472 | None: half a minute of Pizza Monsters (`74`, seen) |
-| 4 Prehistoric Turtlesaurus | 2560 | 221 | Cement Man (`17`, expected) |
+| 4 Prehistoric Turtlesaurus | 2560 | 221 | Cement Man (`17`, seen) |
 | 5 Skull and Crossbones | 2560 | 201 | Tokka and Rahzar (`1b`, `1c`, expected) |
 | 6 Bury My Shell at Wounded Knee | 4352 | 231 | Leatherhead (`77`, seen) |
 | 7 Neon Night-Riders | 512, repeats | 438 | Krang (`13`, `14`, seen) |
@@ -26,7 +26,8 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
   A block is 4x4 tile numbers and a color word. The front layer of levels 1, 2, 4, 5 and 8 has see-through parts
   over a back layer that moves at its own speed.
 - **Tile banks and colors**: 8 bytes a level at `0x63fc`; bytes 5 and 6 are the banks. Colors: `0xa74c` has a list per
-  level with eight groups: text, back, front, then sprites 0, 16, 96, 80, 112.
+  level with eight groups: text, back, front, then sprites 0, 16, 96, 80, 112. Level 4's front layer turns to the second
+  half of its list (loaded with the sprites, at 96) from the cave on: the desert is the jungle's tiles in other colors.
 - **Tiles**: `063b12` + `063b11`, 8x8. **Sprites**: `063b09` + `063b07`, then `063b10` + `063b08`, 16x16, in rows of 8.
 - **Enemy lists**: `0x35b40`, 8 bytes an entry: x, y, height, flags (`80` comes from the left, `60` which slots,
   `1f` lowest difficulty), kind, setting. Entries wait for the scroll position, as in the first game. How many soldiers
@@ -40,10 +41,11 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | Kinds | What |
 | --- | --- |
 | `0`-`b`, `12` | Foot Soldiers by weapon and color |
-| `c`-`11` | Stone warriors with different weapons (`e` a hammer, `f` a gun) |
+| `c`-`11` | Stone warriors with different weapons (`c` none, `d` a girder, `e` a hammer, `f` a gun) |
 | `18` | Soldiers on surfboards (level 3) |
 | `19`, `1a` | Walking gun machines and hoverboard soldiers (level 7) |
-| `35`, `37` | Pizza and pizza bombs |
+| `35` | Tree trunks and rocks in front (level 4) |
+| `37` | Pizza; with `80` in its setting a bomb pizza, that sets whoever takes it spinning |
 | `38`, `46` | Wrecking ball, exploding barrel (level 1) |
 | `39`, `3a` | Barrels |
 | `4c`, `48` | Giant Krang and his eye beams (level 1) |
@@ -57,11 +59,15 @@ Addresses are in the 68000 program: `063uaa02.e8`/`063uaa03.g8` interleaved at 0
 | `81` | Door that lets out stone warriors two by two (level 2) |
 | `3d`-`3f` | Sewer: pillars in front, spiked mines, spiked poles from the ceiling |
 | `41`, `74` | Pizza Monster, and the last wave of them |
-| `43`, `53`, `7e` | Dinosaurs, some with riders (level 4) |
+| `42` | Stalactites that fall on whoever's under them (level 4) |
+| `43`, `4a` | Pteranodon with an egg to drop, and the egg (level 4) |
+| `53` | Fire-breathing dinosaur with a rider (level 4) |
+| `7e`, `7f` | Pteranodon carrying a soldier in, and a soldier out of the swamp (level 4) |
+| `27` | The lump Cement Man throws |
 | `5e` | Horse (level 6) |
 | `55`, `5a`, `5d` | Shredder statue and round robots (level 8) |
 
-Not identified yet: `42`, `45`, `47`, `49`, `4b`, `54`, `56`, `73`, `7d`, `7f`, `80`.
+Not identified yet: `45`, `47`, `49`, `4b`, `54`, `56`, `73`, `7d`, `80`.
 
 ## Bosses and Shredder's Revenge sprites
 

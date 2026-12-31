@@ -39,7 +39,7 @@ ENEMIES = {
     # Turtles in Time's, by what they carry
     0x100: "FootSoldier", 0x101: "FootSoldier", 0x102: "FootSoldier", 0x103: "FootKatana", 0x104: "FootShortMelee", 0x105: "FootKunai",
     0x106: "FootSpear", 0x107: "FootAxe", 0x108: "FootKunai", 0x109: "FootBoomerang", 0x10A: "FootDynamite", 0x10B: "FootArbalest",
-    0x10E: "StoneWarrior", 0x10F: "StoneWarriorGrenadier",
+    0x10C: "StoneWarrior", 0x10D: "StoneWarrior", 0x10E: "StoneWarrior", 0x10F: "StoneWarriorGrenadier",
 }
 POOL_SIZE = 8
 PUPPETS = 36  # (actors.c's)

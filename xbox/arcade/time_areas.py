@@ -52,8 +52,21 @@ def sewer(rom):
                            layers=[("Sewer", water, 1, "BG/Main Ground")], rate=4, length=0x8000 - 32, ride="HoverCheapskate")
 
 
+def prehistoric(rom):
+    """Out of the jungle, through a cave, into the desert. One picture again"""
+    width = 2464
+    near, art = rom.layer(3, NEAR)[:, :width], rom.layer(3, FAR)[:, :width].copy()
+    seen = near[..., 3] > 0
+    art[seen] = near[seen]
+    seen_below(art, 0, 32)
+    art[:, :32] = art[:, 32:64][:, ::-1]
+    level = below([(32, 131), (850, 131), (880, 137), (1780, 137), (1800, 133), (2380, 133), (2390, 149), (2464, 149)])
+    return SimpleNamespace(area=3, art=art, floor=level, music="Episode11_Museum_Loop", depth0=256,
+                           path=[(HALF_W, 128), (width - HALF_W, 128)], back=None)
+
+
 def areas(rom):
-    out = [big_apple(rom), alleycat(rom), sewer(rom)]
+    out = [big_apple(rom), alleycat(rom), sewer(rom), prehistoric(rom)]
     for a in out:
         a.art = with_top(a.art)
         a.height, a.width = a.art.shape[:2]

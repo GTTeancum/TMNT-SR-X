@@ -96,7 +96,8 @@ YELLOW = {(148, 115, 0): 2, (238, 156, 0): 1, (255, 222, 0): 0}
 WHITE = {(255, 255, 255): 0, (222, 246, 255): 0, (148, 180, 205): 1, (98, 115, 164): 2, (82, 90, 131): 2, (0, 0, 106): 3}
 # The kinds that show a soldier who then becomes one of Shredder's Revenge's: what he wears, and which he becomes
 HIDING = {0x12: (PURPLE, 0), 0x14: (PURPLE, 0), 0x15: (PURPLE, 0), 0x16: (PURPLE, 0), 0x19: (PURPLE, 0), 0x6A: (PURPLE, 0),
-          0x56: (PURPLE, 0), 0x18: (PURPLE, 0x18), 0x2A: (YELLOW, 0x0B), 0x17: (WHITE, 5), 0x4B: (WHITE, 3), 0x17B: (MAGENTA, 0x100)}
+          0x56: (PURPLE, 0), 0x18: (PURPLE, 0x18), 0x2A: (YELLOW, 0x0B), 0x17: (WHITE, 5), 0x4B: (WHITE, 3), 0x17B: (MAGENTA, 0x100),
+          0x153: (MAGENTA, 0x100), 0x17E: (MAGENTA, 0x100)}
 
 
 def dressed(colours, clothes, shades):

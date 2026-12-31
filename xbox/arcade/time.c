@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 enum { ROAMING = 2, STRIKING = 3, BLOWN = 4, REACTING = 5, SHIFTING = 6 };
+#define WHIRLWIND_TIME 7 // (seconds: its pizza's in Shredder's Revenge)
 #define FRAME(mask) (gWorld.frame & (mask))
 
 static bool count(int* t) { return --*t <= 0; }
@@ -224,22 +225,31 @@ static void elevator(Arc* o) // 428b0: its door opens, and Foot Soldiers come ou
 }
 
 //@ 137
-static void pizza(Arc* o) // 1361e: `param` players must be in for it to be there
+static void pizza(Arc* o) // 1361e: `param` players must be in for it to be there. 0x80: a bomb, that sets him spinning (SR's own whirlwind)
 {
+	bool bomb = o->param & 0x80;
 	o->x -= gWorld.rate;
 	if (!o->st) {
 		if (gWorld.players < (o->param & 0x7F)) {
 			arcDelete(o);
 			return;
 		}
-		show(o, 0, P(0x17fdc));
+		show(o, 0, bomb ? P(0x17fec) : P(0x17fdc));
 		o->st = 1;
+	}
+	if (bomb && ++o->timer > 0x24) {
+		o->timer = 0;
+		o->phase = (o->phase + 1) & 3;
+		arcAnim(o, PT(0x17fec, o->phase, 4));
 	}
 	for (int i = 0; i < gWorld.scene->playerCount; i++) {
 		Player* p = gWorld.scene->players[i];
 		if (!playerIn(p) || playerDown(p) || abs(playerX(p) - (o->x >> 8)) > 20 || abs(playerY(p) - (o->y >> 8)) > 12 || playerZ(p) > 24)
 			continue;
-		p->c.hp = p->c.maxHP;
+		if (bomb)
+			playerAddStatusEffect(p, PLAYER_STATUS_WHIRLWIND, true, WHIRLWIND_TIME);
+		else
+			p->c.hp = p->c.maxHP;
 		sound("Object_Pizza");
 		arcDelete(o);
 		return;
@@ -2036,6 +2046,668 @@ static void lastStand(Arc* o) // 14260: the screen has stopped: Pizza Monsters f
 		leave(o);
 }
 
+// ---- Prehistoric Turtlesaurus
+
+static bool nearPlayer(const Arc* o, int dx, int dy)
+{
+	for (int i = 0; i < gWorld.scene->playerCount; i++) {
+		const Player* p = gWorld.scene->players[i];
+		if (playerIn(p) && !playerDown(p) && abs(playerX(p) - (o->x >> 8)) < dx && abs(playerY(p) - (o->y >> 8)) < dy)
+			return true;
+	}
+	return false;
+}
+
+//@ 135
+static void foreground(Arc* o) // 13504: tree trunks and rocks in front, going by half as fast again
+{
+	if (!o->st) {
+		if (!o->param || o->param > 4) { // (0: a shaft of shadow, never on in this set)
+			arcDelete(o);
+			return;
+		}
+		o->front = true;
+		o->z = -16 * 256; // (down to this view's edge: it shows more than the arcade's screen)
+		show(o, 0, PT(0x17fcc, o->param - 1, 4));
+		o->st = 1;
+	} else {
+		o->x -= (gWorld.scroll - o->v44) * 128;
+	}
+	o->v44 = gWorld.scroll;
+	deleteIfGone(o);
+}
+
+//@ 142
+static void stalactite(Arc* o) // 13ad0: hangs out of sight, and falls once someone's under it
+{
+	switch (o->st) {
+	case 0:
+		setHurt(o, 0, 0, 1, 2, 0x10, 6);
+		o->st = 1;
+		break;
+	case 1:
+		if (screenX(o) < 0x200)
+			o->st = 2;
+		break;
+	case 2:
+		if (!nearPlayer(o, 0x10, 0x10))
+			break;
+		show(o, AF_ATTACKS, P(0x18064));
+		o->coll |= AC_SHADOW;
+		o->vz = -0x100;
+		o->st = 3;
+		return;
+	case 3:
+		o->vz = o->vz - 0x20 < -0x600 ? -0x600 : o->vz - 0x20;
+		moveAll(o);
+		if (o->z >= 0)
+			break;
+		o->z = 0;
+		off(o, AF_ATTACKS);
+		o->coll &= ~AC_SHADOW;
+		sound("Cutscene_Stage16_RockFall");
+		arcAnim(o, P(0x18068));
+		o->st = 5;
+		return;
+	case 5:
+		if (animDone(o))
+			arcDelete(o);
+		return;
+	}
+	deleteIfGone(o);
+}
+
+static int bob(Arc* o, const int8_t table[32]) { return table[(o->phase++ & 0x3E) >> 1]; } // 148d8
+
+//@ 143 = c2 > 14a
+static void pteranodon(Arc* o) // 14746: flies over, and lets its egg go above a player. Drawn as it goes to the right
+{
+	static const int8_t kWave[32] = { 0, 3, 6, 9, 11, 13, 14, 15, 16, 15, 14, 13, 11, 9, 6, 3,
+		                              0, -3, -6, -9, -11, -13, -14, -15, -16, -15, -14, -13, -11, -9, -6, -3 };
+	static const int8_t kReel[32] = { 0, 2, 3, 2, 0, -2, -3, -2, 0, 3, 5, 3, 0, -3, -5, -3,
+		                              0, 5, 9, 13, 15, 13, 9, 5, 0, -5, -9, -13, -15, -13, -9, -5 };
+	switch (o->st) {
+	case 0:
+		setHurt(o, 5, 0, 1, 0, 0, 6);
+		o->vx = o->param ? 0x180 : -0x180;
+		right(o, !o->param); // (mirrored)
+		o->v46 = o->z;
+		o->coll |= AC_SHADOW;
+		show(o, AF_HURTABLE, P(0x18054));
+		o->st = 1;
+		break;
+	case 1: case 2:
+		o->x += o->vx;
+		o->z = o->v46 + bob(o, kWave) * 256;
+		if (o->st == 1 && nearPlayer(o, 0x18, 0x10)) {
+			arcChild(o, 0x14A, 0, isRight(o) ? -8 : 8, 0, -8);
+			arcAnim(o, P(0x18058));
+			o->st = 2;
+		}
+		break;
+	case BLOWN: // (up and away, reeling)
+		off(o, AF_HURTABLE);
+		sound("Triceraton_KO");
+		arcAnim(o, P(0x1805c));
+		o->v46 = o->x;
+		o->vx = o->vz = 0;
+		o->st = 5;
+		break;
+	default:
+		o->vz = o->vz + 0x18 > 0x400 ? 0x400 : o->vz + 0x18;
+		o->z += o->vz;
+		o->x = o->v46 + bob(o, kReel) * 256;
+		if (o->z >= 0xC000) {
+			arcDelete(o);
+			return;
+		}
+	}
+	deleteIfGone(o);
+}
+
+//@ 14a
+static void egg(Arc* o) // 1498e: bounces once, then breaks
+{
+	switch (o->st) {
+	case 0:
+		setHurt(o, 0, 0, 1, 2, 1, 6);
+		o->vx = isRight(o) ? -0x80 : 0x80;
+		o->coll |= AC_SHADOW;
+		show(o, AF_ATTACKS, P(0x18060));
+		o->st = 1;
+		return;
+	case 1:
+		o->vz = o->vz - 0x50 < -0x600 ? -0x600 : o->vz - 0x50;
+		moveAll(o);
+		if (o->z >= 0)
+			break;
+		o->z = 0;
+		off(o, AF_ATTACKS);
+		o->vz = 0x200;
+		o->st = 2;
+		break;
+	case 2:
+		o->vz -= 0x40;
+		moveAll(o);
+		if (o->z >= 0)
+			break;
+		o->z = 0;
+		o->coll &= ~AC_SHADOW;
+		setHurt(o, 0, 0, 1, 2, 0x10, 6);
+		on(o, AF_ATTACKS);
+		sound("Object_Crate");
+		arcAnim(o, P(0x17fb4));
+		o->st = 3;
+		return;
+	default:
+		if (animDone(o))
+			arcDelete(o);
+		return;
+	}
+	deleteIfGone(o);
+}
+
+//@ 153 = 1
+static void dinosaurRider(Arc* o) // 3c308: runs up and down the screen three times, and breathes fire at who's near
+{
+	enum { FLEEING = 7, PASSES = 3 };
+	static const uint8_t kWait[8] = { 0x78, 0xF0, 0xD2, 0x96, 0xF0, 0x78, 0xD2, 0x96 };
+	if (!o->target || count(&o->t23)) {
+		o->t23 = 0x1E;
+		if (gWorld.players || !o->target)
+			o->target = nearestPlayer(o);
+	}
+	if (o->st && (o->flags & AF_GONE || (gWorld.allClear && o->st != FLEEING))) {
+		leave(o);
+		return;
+	}
+	distTo(o, o->target);
+	int x = screenX(o);
+	switch (o->st) {
+	case 0:
+		gWorld.enemies++;
+		setHurt(o, 0, 0, 1, 0, 0, 8);
+		o->v2d = x < 0x1A0; // (which way he's to go: to the right)
+		o->v41 = PASSES;
+		o->v24 = 0xF0;
+		o->v46 = 10;
+		show(o, AF_HURTABLE, A(0x54aa0));
+		o->st = 1;
+		break;
+	case 1:
+		if (count(&o->v24)) {
+			o->v24 = kWait[o->v26++ & 7];
+			enter(o, STRIKING, 0x33);
+			break;
+		}
+		if (!playerDown(o->target) && count(&o->v46)) {
+			o->v46 = 10;
+			if (o->distX <= 0x60 && o->distY <= 8) {
+				enter(o, STRIKING, 0x33);
+				break;
+			}
+		}
+		if (!o->sub) { // 3c470
+			right(o, o->v2d);
+			o->vx = ahead(o, 0x140);
+			o->vy = 0;
+			arcAnim(o, A(0x54aa0));
+			o->sub = 1;
+		} else if (o->v41 && (isRight(o) ? x >= 0x1F0 : x <= 0x130)) {
+			o->v41--;
+			o->v2d = !o->v2d;
+			o->sub = 0;
+		}
+		moveFlat(o);
+		break;
+	case STRIKING: // 3c51e
+		if (!o->sub) {
+			startAttack(o, 0x0F, 1, 3);
+			off(o, AF_ATTACKS);
+			o->fire = true;
+			arcAnim(o, A(0x54b2c));
+			o->timer = 0x1E;
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			if (!count(&o->timer))
+				break;
+			sound("SuperShredder_FireBurst");
+			on(o, AF_ATTACKS);
+			o->sub = 2;
+		} else if (animDone(o)) {
+			off(o, AF_ATTACKS);
+			o->st = 1;
+			o->sub = 0;
+		}
+		break;
+	case BLOWN: // 3c456, 3c57c: he's off it, and it runs away
+		off(o, AF_HURTABLE | AF_ATTACKS);
+		sound("Triceraton_KO");
+		arcSoldier(0x100, o->x, o->y, o->z);
+		o->vx = ahead(o, 0x280);
+		o->vy = 0;
+		arcAnim(o, A(0x54ae6));
+		o->st = FLEEING;
+		break;
+	default:
+		o->x += o->vx;
+	}
+}
+
+//@ 17e
+static void carrier(Arc* o) // 42d34: a Pteranodon with a Foot Soldier hanging from it, who lets go
+{
+	bool toRight = o->param & 0x80;
+	int x = screenX(o);
+	switch (o->st) {
+	case 0:
+		o->vx = toRight ? 0x180 : -0x180;
+		right(o, toRight);
+		show(o, 0, A(0x549fa));
+		o->st = 1;
+		break;
+	case 1:
+		if (toRight ? x < 0x190 : x > 0x1B0) {
+			o->v40 = (o->v40 + 4) & 0xFF;
+			o->vz = cosine(o->v40, 0x100);
+			moveAll(o);
+			break;
+		}
+		arcSoldier(0x100, o->x + ahead(o, 0x200), o->y, o->z - 0x5400);
+		o->v40 = 0xC0;
+		arcAnim(o, A(0x54a18));
+		o->st = 2;
+		break;
+	default:
+		o->vz = cosine(o->v40, 0x180);
+		moveAll(o);
+		o->v40 = o->v40 >= 0xFE || !o->v40 ? 0 : o->v40 + 2;
+		if (o->z > 0x10000) {
+			arcDelete(o);
+			return;
+		}
+	}
+	deleteIfGone(o);
+}
+
+//@ 17f
+static void lurker(Arc* o) // 42e1a: a Foot Soldier jumps out of the swamp
+{
+	switch (o->st) {
+	case 0:
+		if (screenX(o) > 0x1B0)
+			break;
+		sound("PizzaMonster_LeapStart");
+		show(o, 0, A(0x54940));
+		o->timer = 6;
+		o->st = 1;
+		return;
+	case 1:
+		if (count(&o->timer)) {
+			arcSoldier(0x100, o->x - 0x400, o->y + 0x200, 0);
+			o->st = 2;
+		}
+		return;
+	default:
+		if (animDone(o))
+			arcDelete(o);
+	}
+}
+
+// ---- Cement Man
+
+//@ 127
+static void cement(Arc* o) // 43846: a lump of himself
+{
+	if (!o->st) {
+		setHurt(o, 1, 0, 0, 3, 3, 6);
+		o->vx = -ahead(o, cosine(0x70, 0x680));
+		o->vz = cosine(0x70 + 0x40, 0x680);
+		o->coll |= AC_SHADOW;
+		show(o, AF_ATTACKS, A(0x5a3fe));
+		o->st = 1;
+	} else if (o->flags & AF_HAS_HIT || (o->st == 2 && count(&o->timer))) {
+		arcDelete(o);
+	} else if (o->st == 1) {
+		if (o->z >= 0) {
+			moveAll(o);
+			return;
+		}
+		o->z = 0;
+		off(o, AF_ATTACKS);
+		o->coll &= ~AC_SHADOW;
+		o->timer = 7;
+		o->st = 2;
+	}
+}
+
+//@ 117 = 1 > 127 14f
+// His moves by the arcade's numbers: 52-55 how he goes about (stands, steps and rests, straight in, round the player), 31 a
+// blow, 32 a lump thrown, 24 and 25 as a puddle along the floor (to the far side, to the player), 4d and 4e hit, 5a beaten.
+// His fields: param the strength he has left, v24 until his next 25, v26 until he goes for the other side, v2d that side,
+// v30 until he looks for a blow, v40 how worn he is (his moves go by it), v41 hits until he may hit back, timer how long a
+// move has, v44-v48 its own.
+static void pose(Arc* o, uint32_t anim, int next)
+{
+	arcAnim(o, anim);
+	o->sub = (uint8_t)next;
+}
+
+static void cementStrike(Arc* o, int move)
+{
+	enter(o, STRIKING, move);
+	if (move == 0x31)
+		o->sub = 2; // (the quick one)
+}
+
+static void cementWalk(Arc* o) // 420d8, 4210c, 421d0, 4224c
+{
+	o->timer--;
+	face(o);
+	bool started = o->sub;
+	switch (o->move) {
+	case 0x52:
+		if (!started) {
+			o->timer = 0x3C;
+			pose(o, A(0x5a6aa), 1);
+		}
+		return;
+	case 0x53:
+		if (!started) {
+			o->timer = 0xB4;
+			o->v44 = 1;
+			o->v46 = 4;
+			o->vx = o->vy = 0;
+			pose(o, A(0x5a32c), 1);
+			return;
+		}
+		if (o->sub == 2) {
+			if (count(&o->v44)) {
+				o->v44 = 0x10;
+				pose(o, A(0x5a32c), 1);
+			}
+			return;
+		}
+		if (count(&o->v44)) {
+			o->v44 = 0x10;
+			if (count(&o->v46)) {
+				o->v46 = 4;
+				pose(o, A(0x5a386), 2);
+				return;
+			}
+			toSide(o, 0x48, 0x100);
+		}
+		break;
+	default:
+		if (!started) {
+			o->timer = o->move == 0x54 ? 0x78 : 0xB4;
+			o->v44 = 1;
+			o->v48 = o->v2d ? 0x40 : 0;
+			o->vx = o->vy = 0;
+			pose(o, A(0x5a34a), 1);
+			return;
+		}
+		if (count(&o->v44)) {
+			o->v44 = 8;
+			if (o->move == 0x54)
+				toSide(o, 0x20, 0x1C0);
+			else
+				go(o, (o->dir & 0xC0) + o->v48, 0x180, 0x180);
+		}
+	}
+	moveFlat(o);
+}
+
+static void cementRoam(Arc* o) // 40930
+{
+	static const uint8_t kWait[8] = { 0x17, 0x15, 0x13, 0x11, 0x0F, 0x0D, 0x0B, 0x09 }; // (48d12)
+	static const uint8_t kOdds[5][4] = { { 50, 30, 10, 10 }, { 40, 30, 20, 10 }, { 25, 25, 25, 25 }, { 20, 20, 30, 30 }, { 10, 10, 10, 70 } };
+	int x = screenX(o);
+	if (count(&o->v26)) {
+		o->v2d = !o->v2d;
+		o->v26 = arcRandom(0xB4) + 0x3C;
+	}
+	if (count(&o->v24)) {
+		o->v24 = o->param >= 0x28 ? 0x21C : 0x78;
+		off(o, AF_HURTABLE);
+		enter(o, SHIFTING, 0x25);
+		return;
+	}
+	if (x >= 0xF0 && x <= 0x250 && !playerDown(o->target) && count(&o->v30)) {
+		o->v30 = kWait[gWorld.rank & 7];
+		if (o->distY <= 0x0C && o->distX <= 0x4A) {
+			enter(o, STRIKING, 0x31);
+			return;
+		}
+		if (o->distY <= 8 && o->distX >= 0x4B && o->distX <= 0x80) {
+			enter(o, STRIKING, 0x32);
+			return;
+		}
+	}
+	if (o->timer <= 0) {
+		int chance = arcRandom(100), pick = 0;
+		while (pick < 3 && (chance -= kOdds[o->v40][pick]) >= 0)
+			pick++;
+		o->move = 0x52 + pick;
+		o->sub = 0;
+	}
+	cementWalk(o);
+}
+
+static void cementAttack(Arc* o)
+{
+	if (o->move == 0x32) { // 425a6
+		if (!o->sub) {
+			startAttack(o, 1, 3, 3);
+			o->timer = 0x1C;
+			pose(o, A(0x5a3a4), 1);
+		} else if (o->sub == 1) {
+			if (!count(&o->timer))
+				return;
+			arcChild(o, 0x127, 0, -0x48, 0, 0x28);
+			sound("StoneWarrior_GrenadeThrow");
+			o->sub = 2;
+		} else if (animDone(o)) {
+			backToRoam(o);
+		}
+		return;
+	}
+	if (o->sub != 3) { // 4251c
+		startAttack(o, 0, 2, 3);
+		on(o, AF_ATTACKS);
+		sound("StoneWarrior_Punch");
+		if (o->sub)
+			pose(o, A(0x5a5fe), 3);
+		else
+			pose(o, A(0x5a512), 3);
+	} else if (animDone(o)) {
+		backToRoam(o);
+	}
+}
+
+static void cementFlow(Arc* o) // 42392, 4245e: down into a puddle, over the floor, and up again
+{
+	int x = screenX(o);
+	switch (o->sub) {
+	case 0:
+		o->vx = o->vy = o->vz = 0;
+		sound("Dirtbag_Dig_01");
+		pose(o, A(0x5a702), 1);
+		break;
+	case 1:
+		if (!animDone(o))
+			break;
+		o->v44 = 1;
+		if (o->move == 0x24) {
+			right(o, x < 0x1A0);
+			o->vx = ahead(o, 0x280);
+		}
+		pose(o, A(0x5a368), 2);
+		break;
+	case 2: {
+		bool there;
+		if (o->move == 0x24) {
+			there = o->vx > 0 ? x >= 0x220 : x <= 0x120;
+		} else {
+			there = o->distX < 0x10 && o->distY < 4;
+			face(o);
+			if (count(&o->v44)) {
+				go(o, o->dir, 0x280, 0x280);
+				o->v44 = 8;
+			}
+		}
+		if (!there) {
+			moveFlat(o);
+			break;
+		}
+		face(o);
+		sound("Dirtbag_Dig_02");
+		pose(o, A(0x5a6e0), 3);
+		break;
+	}
+	default:
+		if (animDone(o))
+			cementStrike(o, o->move == 0x25 || o->distX < 0x40 ? 0x31 : 0x32);
+	}
+}
+
+static void cementReact(Arc* o)
+{
+	static const uint8_t kAnswers[2][4] = { { 30, 50, 80, 100 }, { 60, 70, 80, 100 } }, kQuick[4] = { 65, 75, 85, 95 }; // (48d22)
+	static const int8_t kBursts[4][2] = { { 0x30, 0x40 }, { -0x20, 0x18 }, { -0x30, 0x40 }, { 0x20, 0x18 } };
+	if (o->move == 0x5A) { // 42786
+		if (!o->sub) {
+			arcBeaten(o, BOSS_SCORE);
+			gWorld.bosses--;
+			gWorld.allClear = true;
+			if (gAudioHooks && gAudioHooks->stopMusic)
+				gAudioHooks->stopMusic(1);
+			sound("VO\\StatueOfTyranny\\KO");
+			o->timer = 0xB4;
+			o->v46 = 1;
+			o->v47 = 0;
+			pose(o, A(0x5a68c), 1);
+		} else if (o->sub == 1) {
+			if (count(&o->v46)) {
+				o->v46 = 12;
+				arcChild(o, 0x14F, 0, kBursts[o->v47 & 3][0], -2, kBursts[o->v47 & 3][1]);
+				o->v47++;
+				sound("Object_ExplodingBarrel");
+			}
+			if (count(&o->timer)) {
+				sound("Dirtbag_Dig_01");
+				o->timer = 0x38;
+				pose(o, A(0x5a702), 2);
+			}
+		} else {
+			if (FRAME(1))
+				on(o, AF_SHOWN);
+			else
+				off(o, AF_SHOWN);
+			if (count(&o->timer))
+				leave(o);
+		}
+		return;
+	}
+	bool far = o->move == 0x4E, pushed = o->gotReact & 0x80;
+	if (!o->sub) {
+		o->vx = far ? 0x500 : 0x200;
+		o->v47 = -0x28;
+		if (!pushed) {
+			o->vx = -o->vx;
+			o->v47 = -o->v47;
+		}
+		o->vy = 0;
+		o->timer = far ? 0x20 : 0x10;
+		if (far)
+			pose(o, A(0x5a66e), 1);
+		else
+			pose(o, A(0x5a650), 1);
+		return;
+	}
+	moveFlat(o);
+	o->vx = far ? o->vx + o->v47 : -o->vx;
+	if (!count(&o->timer))
+		return;
+	if (!far && !count(&o->v41)) { // 4264a
+		backToRoam(o);
+		return;
+	}
+	o->v41 = 3;
+	if (arcRandom(100) >= perPlayers(kAnswers[far]))
+		backToRoam(o);
+	else if (far) // 42714
+		cementStrike(o, o->distX < 0x40 ? 0x31 : 0x32);
+	else if (arcRandom(100) < perPlayers(kQuick))
+		cementStrike(o, 0x31);
+	else
+		enter(o, SHIFTING, 0x24);
+}
+
+static void cementMan(Arc* o)
+{
+	static const uint8_t kStrength[4] = { 0x30, 0x40, 0x50, 0x60 }, kTakes[4] = { 8, 7, 6, 6 }, kWorn[4] = { 0x10, 0x0C, 8, 4 };
+	if (!o->target || count(&o->t23)) {
+		o->t23 = 0x78;
+		if (gWorld.players || !o->target)
+			o->target = nearestPlayer(o);
+	}
+	distTo(o, o->target);
+	switch (o->st) {
+	case 0: // 408c4
+		o->boss = true;
+		gWorld.bosses++;
+		gWorld.enemies++;
+		setHurt(o, 0, 0, stunNow(), 0, 0, 12);
+		o->param = kStrength[gWorld.scene->difficulty & 3];
+		o->v24 = 0x12C;
+		o->v26 = o->v30 = 1;
+		o->v41 = 3;
+		o->st = 1;
+		break;
+	case 1: // 422ca: a puddle where he'll stand, once he's the only one left
+		if (!o->sub) {
+			if (arcSoldiersIn() || gWorld.enemies > 1 || !gWorld.listDone)
+				break;
+			o->x -= 0x9000;
+			show(o, 0, A(0x5a6e0));
+			o->animT = 0;
+			o->timer = 0xC0;
+			sound("Dirtbag_Dig_01");
+			o->sub = 1;
+		} else if (o->sub == 1) {
+			if (!count(&o->timer))
+				break;
+			o->animT = 4;
+			sound("Dirtbag_Dig_02");
+			o->sub = 2;
+		} else if (animDone(o)) {
+			if (gAudioHooks && gAudioHooks->playMusic)
+				gAudioHooks->playMusic("BOSS_Main_Loop_A", "", true, false, 1);
+			backToRoam(o);
+		}
+		break;
+	case ROAMING:  cementRoam(o); break;
+	case STRIKING: cementAttack(o); break;
+	case BLOWN: // 40abc
+		off(o, AF_HURTABLE | AF_ATTACKS);
+		sound("Ennemy_WallSplat");
+		if (o->stun > 0) {
+			enter(o, REACTING, 0x4D);
+			break;
+		}
+		int takes = perPlayers(kTakes);
+		o->param = (uint8_t)(o->param > takes ? o->param - takes : 0);
+		o->stun = stunNow();
+		if (o->v40 < 4 && o->param <= kWorn[o->v40])
+			o->v40++;
+		enter(o, REACTING, o->param ? 0x4E : 0x5A);
+		break;
+	case REACTING: cementReact(o); break;
+	default: cementFlow(o);
+	}
+}
+
 const char* arcTimeSprite(const Arc* o)
 {
 	return o->kind == 0x115 ? baxterSprite(o) : o->kind == 0x116 ? metalheadSprite(o) : o->kind == 0x141 ? monsterSprite(o) : NULL;
@@ -2048,14 +2720,17 @@ ArcThink arcTimeThink(int kind)
 	switch (kind) {
 	case 0x115: return baxter;
 	case 0x116: return metalhead;
+	case 0x117: return cementMan;
 	case 0x11F: return droppedGun;
 	case 0x125: return bullet;
 	case 0x126: return lightning;
+	case 0x127: return cement;
 	case 0x128: return laser;
 	case 0x130: return hydrant;
 	case 0x131: return waterJet;
 	case 0x132: return barricade;
 	case 0x133: return cone;
+	case 0x135: return foreground;
 	case 0x137: return pizza;
 	case 0x138: return wreckingBall;
 	case 0x13D: return pillar;
@@ -2063,17 +2738,23 @@ ArcThink arcTimeThink(int kind)
 	case 0x13F: return pike;
 	case 0x140: return planks;
 	case 0x141: return pizzaMonster;
+	case 0x142: return stalactite;
+	case 0x143: return pteranodon;
 	case 0x146: return barrel;
 	case 0x148: return eyeBeam;
+	case 0x14A: return egg;
 	case 0x14C: return giantKrang;
 	case 0x14D: return burst;
 	case 0x14F: return explosion;
 	case 0x150: return elevator;
+	case 0x153: return dinosaurRider;
 	case 0x158: return boxer;
 	case 0x15C: return hole;
 	case 0x174: return lastStand;
 	case 0x17A: return poleSpawner;
 	case 0x17B: return poleRider;
+	case 0x17E: return carrier;
+	case 0x17F: return lurker;
 	case 0x181: return warriorDoor;
 	default: return NULL;
 	}

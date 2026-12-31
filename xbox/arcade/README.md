@@ -3,7 +3,7 @@
 The arcade games' levels, enemy lists and boss behavior, with Shredder's Revenge (SR) characters, sprites and combat.
 Everything runs as native C in the shared engine: no emulation. Everything taken from the arcade comes from the
 player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtles in Time, UK 4-player); nothing from
-them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first two levels, Big Apple and Alleycat Blues.
+them is in this repository. TMNT Arcade is complete, all ten areas. Turtles in Time has its first four levels.
 
 | File | What it does |
 | --- | --- |
@@ -114,3 +114,14 @@ Not the arcade's yet:
 | Pizza Monsters, and the last wave of them (there is no other boss) | The arcade's behavior with SR's sprite |
 | Pizza Monster's claw swipe out of the water | SR has none in the air: its leap |
 | The water's changing colors | Left out |
+
+### Turtles in Time, level 4 (Prehistoric Turtlesaurus)
+
+| Arcade | Now |
+| --- | --- |
+| Cement Man | The arcade's own sprites: SR has no match, so he needs redrawing in SR's style |
+| Cement Man growing out of his puddle, and shrinking away when beaten | He rises and sinks at one size |
+| Dinosaurs with riders, Pteranodons with eggs or soldiers, stalactites, swamp splashes, trunks and rocks in front | The arcade's own sprites, the soldiers in SR's colors |
+| Stone warriors with bare fists or a hammer | SR's Stone Warriors |
+| Foot Soldiers once off a dinosaur or a Pteranodon | SR's own fighting behavior |
+| Bomb pizza (levels 2 and 4) | SR's whirlwind, for as long as SR's own pizza gives |

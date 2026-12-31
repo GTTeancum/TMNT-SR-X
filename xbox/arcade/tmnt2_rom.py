@@ -25,6 +25,7 @@ TILE_BANKS = 0x63FC      # per level, 8 bytes: the tilemap chip's four banks are
 LEVEL_PALETTES = 0xA74C  # per level: eight group lists
 PALETTE_GROUPS = ((32, 8), (48, 8), (64, 8), (0, 16), (16, 16), (96, 16), (80, 16), (112, 16))
 FAR_COLORS, NEAR_COLORS = 48, 64
+LATER_COLORS = {3: (640, 96)}  # an area's near layer has other colors from this column on: the cave's and the desert's
 ENCOUNTERS = 0x35B40     # per area: its spawn list, ended by ffff
 ENTRY = 0x47904          # per kind: how far off the screen it comes in, how far up and down it's still on it
 CROWDS = 0x46E72         # per level, 16 bytes by rank: with so many in, the screen waits
@@ -103,12 +104,14 @@ class Tmnt2Rom:
         banks = [pair[0] & 15, pair[0] >> 4, pair[1] & 15, pair[1] >> 4]
         colors = np.concatenate([self.palette(area), np.full((2048, 1), 255, np.uint8)], 1)
         out, cache = np.zeros((MAP_ROWS * 32, stride // 2 * 32, 4), np.uint8), {}
+        change, later = LATER_COLORS.get(area, (0, base)) if which == NEAR else (0, base)
         for row in range(MAP_ROWS):
             for column in range(stride // 2):
                 offset = n(source + 4 + row * stride + 2 * column, 2)
-                if offset not in cache:
-                    cache[offset] = self._block(blocks + offset, banks, base, colors)
-                out[row * 32:row * 32 + 32, column * 32:column * 32 + 32] = cache[offset]
+                key = offset, later if column * 32 >= change else base
+                if key not in cache:
+                    cache[key] = self._block(blocks + offset, banks, key[1], colors)
+                out[row * 32:row * 32 + 32, column * 32:column * 32 + 32] = cache[key]
         return out
 
     def _block(self, address, banks, base, colors):
