@@ -583,6 +583,8 @@ void arcadeTick(Scene* s, float dt)
 	gWorld.rank = rankNow(s);
 	if (gArc.head->crowd && !gArc.head->scrollRate)
 		holdScreen(s, gArc.scroll < gArc.head->scrollEnd && arcSoldiersIn() + gWorld.enemies >= crowdNow());
+	else if (!gArc.head->scrollRate)
+		holdScreen(s, gWorld.hold);
 	if (gArc.head->scrollRate)
 		rollOn(s);
 	else

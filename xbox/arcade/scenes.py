@@ -8,7 +8,7 @@ import sprites
 import tmnt_rom
 
 WIDTH, HEIGHT = 320, 224   # (the arcade's screen: sprites' X from 0x60, the tilemaps' rows from 16)
-SCENE_1, SCENE_2, SCENE_3, STORY = 0xA0EE, 0xA0FE, 0xA10E, 0xA13E   # their palettes
+SCENE_1, SCENE_2, SCENE_3, STORY, SPLINTER, TECHNODROME = 0xA0EE, 0xA0FE, 0xA10E, 0xA13E, 0xA12E, 0xA15E   # their palettes
 BUBBLES = 0x30350          # per speech bubble 5 bytes: its voice, first tile, attribute, width less one, time
 PLAYER_ANIMATIONS = 0x208C0
 
@@ -66,18 +66,30 @@ class Scene:
     def tint(self, offset, attribute, columns, rows):
         self.far[offset >> 7:(offset >> 7) + rows, (offset >> 1 & 63):(offset >> 1 & 63) + columns, 0] = attribute
 
-    def bubble(self, entry, x, y):
-        """0x301d8, spoken from its right"""
+    def blocks(self, layer, table):
+        """0x1e11e: a whole picture of 4x4 blocks: where each is, then an attribute and sixteen tiles apiece"""
+        n, used = self.rom.n, {id(self.far): self.far_used, id(self.near): self.near_used}[id(layer)]
+        used[:] = True
+        for row in range(8):
+            for column in range(16):
+                block = table + 0x100 + n(table + 0x20 * (7 - row) + 2 * column, 2)
+                for i in range(16):
+                    layer[4 * row + i // 4, 4 * column + i % 4] = n(block, 1), n(block + 1 + i, 1)
+
+    def bubble(self, entry, x, y, left=False):
+        """0x301d8, spoken from its right, or its left (0x30076 on)"""
         n = self.rom.n
         _, code, attribute, wide, self.bubble_time = (n(BUBBLES + entry + i, 1) for i in range(5))
-        x -= 0x20
-        at = (0x50 if x >= 0x130 else (x + 0x10 & 0x1F8) >> 2) + (0x400 if y >= 0x70 else (-y - 0x50 & 0xF8) << 4)
+        x += 0x20 if left else -0x20
+        side = (0x18 if x < 0xB0 else (x - 0x50 & 0x1F8) >> 2) if left else 0x50 if x >= 0x130 else (x + 0x10 & 0x1F8) >> 2
+        at = side + (0x400 if y >= 0x70 else (-y - 0x50 & 0xF8) << 4)
         self.text_used[:] = False
         row, column = at >> 7, at >> 1 & 63
         for r in range(4):
             for c in range(wide + 1):
                 self.text[row + r, column + c] = attribute, (code + 16 * r + c) & 255
-        self.text[row + 3, column + 2:column + 6] = (0xBF, 0xFE), (0xBF, 0xFF), (0xBF, 0xEE), (0xBF, 0xEF)
+        if not left:
+            self.text[row + 3, column + 2:column + 6] = (0xBF, 0xFE), (0xBF, 0xFF), (0xBF, 0xEE), (0xBF, 0xEF)
         self.text_used[row:row + 4, column:column + wide + 1] = True
 
     def _tiles(self, layer, used, base):
@@ -119,6 +131,11 @@ class Scene:
         for f in self.figures:
             f.tick()
         self.bubble_time = max(0, self.bubble_time - 1)
+
+
+def player_animation(rom, kind, state, sub):
+    n = rom.n
+    return n(n(n(PLAYER_ANIMATIONS + 4 * kind, 4) + 4 * state, 4) + 4 * sub, 4)
 
 
 def rooftop(rom):
@@ -188,15 +205,10 @@ def leap(rom):
 def hallway(rom):
     """0x30e8e: in, and off to the first area"""
     n, s = rom.n, Scene(rom, SCENE_3, (0x30, 0x21))
-    for row in range(8):
-        for column in range(16):
-            block = 0x4628C + n(0x4618C + 0x20 * (7 - row) + 2 * column, 2)
-            for i in range(16):
-                s.far_used[4 * row + i // 4, 4 * column + i % 4] = True
-                s.far[4 * row + i // 4, 4 * column + i % 4] = n(block, 1), n(block + 1 + i, 1)
+    s.blocks(s.far, 0x4618C)
 
-    def player(kind, state, sub):
-        return n(n(n(PLAYER_ANIMATIONS + 4 * kind, 4) + 4 * state, 4) + 4 * sub, 4)
+    def player(*which):
+        return player_animation(rom, *which)
     s.figures = [Figure(s, 0xB0 - 12 * i, 0x50, player(i, 2, 3), kind=i, wait=0x20 + 0x10 * i) for i in range(4)]
     for f in s.figures:
         f.z = 0xB000
@@ -232,7 +244,80 @@ def april_taken(rom):
         yield picture
 
 
-SCENES = {0: ("CS_Action_or_Speed", (rooftop, leap, hallway)), 2: ("CS_Shredder", (april_taken,))}   # before which area
+def splinter_speaks(rom):
+    """0x2d0ae: where April is, he tells them"""
+    n, s = rom.n, Scene(rom, SPLINTER, (0x70, 0x21))
+    s.blocks(s.far, 0x31280)
+    for i in range(128):
+        s.far[4 + i // 16, 4 + i % 16] = 0x37, n(0x2D164 + i, 1)
+    mouth = Figure(s, 0x100, 0x80, 0x2DEE6, shown=False)
+    s.figures = [mouth]
+    for time in range(0xB0, 0, -1):
+        mouth.shown = 0x30 < time <= 0x80
+        yield s.draw()
+        if mouth.shown:
+            s.tick()
+
+
+def underground(rom):
+    """0x2d25e: down by the Technodrome, and off into it"""
+    n, s = rom.n, Scene(rom, TECHNODROME, (0xC0, 0x2C))
+    s.blocks(s.far, 0x458F8)
+    s.blocks(s.near, 0x45D4A)
+    s.scroll = 0x20
+    signed = lambda at: (n(at, 2) ^ 0x8000) - 0x8000
+    s.figures = [Figure(s, n(0x2D304 + 8 * i, 2), 0, player_animation(rom, i, 2, 3), kind=i, wait=0,
+                        side=signed(0x2D30A + 8 * i), away=n(0x2D4F4 + 4 * i, 4)) for i in range(4)]
+    for f in s.figures:
+        f.z = n(0x2D308 + 8 * f.kind, 2)
+
+    def pose(state, sub):
+        for f in s.figures:
+            f.play(player_animation(rom, f.kind, state, sub))
+    landed = 0
+    while landed < 4:   # (0x2d324)
+        for f in s.figures:
+            if f.z:
+                f.x, f.z = f.x + 3, max(0, f.z - 0x600)
+                if not f.z:
+                    f.wait = 8
+                    f.play(player_animation(rom, f.kind, 2, 0))
+            elif f.wait:
+                f.wait -= 1
+                if not f.wait:
+                    f.play(player_animation(rom, f.kind, 1, 1))
+                    landed += 1
+        yield s.draw()
+        s.tick()
+    pose(1, 1)
+    for time in range(0xA0, 0, -1):   # (0x2d3d2)
+        if time == 0x70:
+            s.bubble(0x0F, s.figures[0].x, 8, s.figures[0].x >= 0x100)
+        elif time == 8:
+            pose(2, 0)
+        yield s.draw()
+        s.bubble_time = max(0, s.bubble_time - 1)
+    pose(2, 1)
+    while any(f.y < 0x100 for f in s.figures):   # (0x2d48a: up)
+        for f in s.figures:
+            f.y += 6
+        yield s.draw()
+        s.tick()
+    for f in s.figures:   # (0x2d504: and down again far off, smaller and smaller)
+        f.play(f.away)
+        f.at = f.x << 8
+    while any(f.shown for f in s.figures):
+        for f in s.figures:
+            f.at += f.side
+            f.x, f.y = f.at >> 8, f.y - 1
+        yield s.draw()
+        s.tick()
+        for f in s.figures:
+            f.shown = f.left > 0
+
+
+SCENES = {0: ("CS_Action_or_Speed", (rooftop, leap, hallway)), 2: ("CS_Shredder", (april_taken,)),
+          8: ("CS_Technodrome", (splinter_speaks, underground))}   # before which area
 
 
 def film(rom, area):

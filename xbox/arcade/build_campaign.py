@@ -308,9 +308,11 @@ def main():
             road_pictures(area, number, data, pack_anims)
 
         spawns = rom.spawns(area.area)
+        if not sequel:
+            spawns = sorted(spawns + area.extra, key=lambda s: s.scroll)
         kinds = {s.kind for s in spawns} | ({area.last, area.exit} - {0, None})
         if not sequel:
-            kinds |= ({0xF3} if area.area == 1 else set()) | ({0xF0} if area.area < 2 else set())
+            kinds |= ({0xF3, 0x11} if area.area == 1 else {0x54} if area.area == 7 else set()) | ({0xF0} if area.area < 2 else set())
         figures, animations, counts, objects, soldiers, names, missing = arcade_sprites.area_sprites(
             rom, area.area, kinds, [k for k in BOSSES if k not in (0x0F, 0x65)], clothes)  # (more doubles than bodies; Krang's head is the arcade's)
         if missing:

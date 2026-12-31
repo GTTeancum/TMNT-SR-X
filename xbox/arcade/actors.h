@@ -97,6 +97,7 @@ typedef struct {
 	int    monsters;             // (5310: its Pizza Monsters)
 	bool   robotsGo;             // (5311: Krang's saucer is done with them)
 	bool   holeOpen;             // (5304: someone's gone through the planks)
+	bool   hold;                 // the screen waits (633c3)
 	bool   watching;             // the players stand by: a scene of the arcade's plays in the room
 } ArcWorld;
 extern ArcWorld gWorld;

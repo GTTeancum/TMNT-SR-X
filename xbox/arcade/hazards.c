@@ -5,6 +5,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define FRAME(mask) (gWorld.frame & (mask))
 enum { BLOWN = 4 }; // the state a blow puts an object in
@@ -1965,16 +1966,31 @@ static void band(Arc* o) // 1fe4e: the fire along the front, and (1fee2) the smo
 //@ f2
 static void drillPiece(Arc* o) { (void)o; } // (moved by the drill)
 
-//@ f1 > f2 11
-static void drill(Arc* o) // 303ce: up through the floor, its door slides down and Rocksteady's in it
+static bool drillBrings(const Arc* o)
 {
-	enum { AT = 374 - ARC_LAYER_DX, ROCKSTEADY_AT = 360 - ARC_LAYER_DX };
+	enum { ROCKSTEADY_AT = 360 - ARC_LAYER_DX, BUGS = 7 };
+	if (!o->param)
+		return arcNew(0x11, 0, ROCKSTEADY_AT * 256, 0x11400, 0);
+	for (int i = 0; i < BUGS; i++) // (133fe)
+		arcNew(0x54, i, o->x, 0x8800, 0);
+	return true;
+}
+
+//@ f1 > f2
+static void drill(Arc* o) // 303ce: up through the floor, its door slides down and Rocksteady's in it. param 1: in the
+{                         // laboratory, with the flying bugs, and the screen waits for it
 	static Arc *hole, *body, *door;
+	const int up = o->param ? 0x2000 : 0; // (how much further back it's drawn there)
+	if (!o->st)
+		o->x = (o->param ? 1367 - ARC_LAYER_DX : 374 - ARC_LAYER_DX) * 256;
 	if (o->st == 1 || o->st == 2 || (o->st == 3 && o->timer > 0x30))
 		if (!FRAME(7))
 			shake(2);
 	switch (o->st) {
 	case 0:
+		if (o->param && gWorld.scroll < 0x4B0 + 320)
+			break;
+		gWorld.hold = o->param;
 		gWorld.enemies++;
 		o->timer = 0xC0;
 		o->st = 1;
@@ -1982,15 +1998,16 @@ static void drill(Arc* o) // 303ce: up through the floor, its door slides down a
 	case 1:
 		if (!count(&o->timer))
 			break;
-		hole = arcNew(0xF2, 0, AT * 256, 0x6500, 0);
-		body = arcNew(0xF2, 1, AT * 256, 0x7300, 0);
-		door = arcNew(0xF2, 2, AT * 256, 0x6700, 0);
-		if (!hole || !body || !door) { // (no room for it: he comes without)
-			arcNew(0x11, 0, ROCKSTEADY_AT * 256, 0x11400, 0);
+		hole = arcNew(0xF2, 0, o->x, 0x6500 + up, 0);
+		body = arcNew(0xF2, 1, o->x, 0x7300 + up, 0);
+		door = arcNew(0xF2, 2, o->x, 0x6700 + up, 0);
+		if (!hole || !body || !door) { // (no room for it: they come without)
+			drillBrings(o);
+			gWorld.hold = false;
 			leave(o);
 			break;
 		}
-		show(hole, 0, A(0x2d7ba));
+		show(hole, 0, up ? A(0x2d7f8) : A(0x2d7ba));
 		show(body, 0, A(0x2d796));
 		show(door, 0, A(0x2d836));
 		sound("Object_WallBreak");
@@ -1999,7 +2016,7 @@ static void drill(Arc* o) // 303ce: up through the floor, its door slides down a
 	case 2:
 		body->y += 0xC0;
 		door->y += 0xC0;
-		if (body->y >> 8 <= 0x124)
+		if (body->y - up < 0x12500)
 			break;
 		body->animT = 0;
 		o->timer = 0x70;
@@ -2007,20 +2024,331 @@ static void drill(Arc* o) // 303ce: up through the floor, its door slides down a
 		break;
 	case 3:
 		if (o->timer == 0x30) {
-			body->y = 0x12500;
-			door->y = 0x11900;
+			body->y = 0x12500 + up;
+			door->y = 0x11900 + up;
 		}
 		if (count(&o->timer))
 			o->st = 4;
 		break;
 	default:
 		door->y -= 0x200;
-		if (door->y == 0x11300)
-			arcNew(0x11, 0, ROCKSTEADY_AT * 256, 0x11400, 0);
-		if (door->y >> 8 > 0xA0)
+		if (!up && door->y == 0x11300)
+			drillBrings(o);
+		if (door->y - up > 0xA000)
 			break;
 		arcDelete(door);
+		if (up)
+			drillBrings(o);
+		gWorld.hold = false;
 		leave(o);
+	}
+}
+
+//@ 54 > 55 57
+static void bug(Arc* o) // 133e2: a flying bug out of the drill. It circles toward whoever's nearest, and shoots
+{
+	static const struct { uint8_t dir, turn; bool back; } kFirst[7] = { { 9, 0x10, 1 }, { 10, 0x20, 1 }, { 11, 0x30, 1 }, { 12, 8, 0 },
+		                                                                { 13, 0x30, 0 }, { 14, 0x20, 0 }, { 15, 0x10, 0 } };
+	static const int16_t kWay[16][2] = { { 512, 0 }, { 474, 196 }, { 362, 362 }, { 196, 474 }, { 0, 512 }, { -196, 474 }, { -362, 362 }, { -474, 196 },
+		                                 { -512, 0 }, { -474, -196 }, { -362, -362 }, { -196, -474 }, { 0, -512 }, { 196, -474 }, { 362, -362 }, { 474, -196 } };
+	static const uint8_t kLook[16] = { 0x81, 0x81, 0x82, 0x82, 0x82, 2, 2, 1, 1, 1, 0, 0, 0, 0x80, 0x80, 0x81 }; // (0x80: to the right)
+	static const int16_t kFloat[32] = { 0, 256, 512, 768, 1024, 1536, 2048, 2560, 3584, 4352, 5120, 6144, 7168, 7680, 7936, 8192,
+		                                8192, 7936, 7680, 7168, 6144, 5120, 4352, 3584, 2560, 2048, 1536, 1024, 768, 512, 256, 0 };
+	static const int16_t kShaken[4] = { 1024, 2048, 512, 1536 };
+	static const uint8_t kWait[4] = { 0x60, 0x48, 0x28, 0x20 };
+	enum { HEIGHT = 0x2C00, OUT = 0x12, STAYS = 0x708, NEAR = 0x1000, FAR = 0x7C00, SHOTS = 4 };
+	// (its fields: v40 the way it flies, 1/256 of a sixteenth of a turn; v41 how fast it turns; phase which way round;
+	// v44 where it is in its floating; v24 how long it stays; v2f which side of it is seen)
+	bool flies = o->st == 1 || o->st == 2;
+	if (flies && o->v24 > 0) {
+		o->z = HEIGHT + kFloat[(o->v44 & 0x3E) >> 1];
+		o->v44 = (o->v44 + 1) & 0x3F;
+	}
+	if (flies) {
+		if (!FRAME(0x7F) || !o->target || !playerIn(o->target))
+			o->target = nearestPlayer(o);
+		if (o->target) {
+			bool toLeft = o->x >> 8 >= playerX(o->target); // (round and back, always by way of his side)
+			o->v40 = (o->v40 + (o->phase ? -o->v41 : o->v41)) & 0xFFF;
+			if (o->v40 >> 8 == (toLeft != o->phase ? 12 : 4))
+				o->phase = !o->phase;
+			o->y += o->y >> 8 < playerY(o->target) ? 0x100 : -0x101;
+		}
+	}
+	if ((flies && o->target) || (!o->st && o->sub == 1)) {
+		o->x += kWay[o->v40 >> 8][0];
+		o->y += kWay[o->v40 >> 8][1];
+		if (flies) {
+			if (screenX(o) < 0x20)
+				o->x += 0x2000;
+			o->y = o->y < NEAR ? NEAR : o->y > FAR ? FAR : o->y;
+		}
+	}
+	if (flies || !o->st) {
+		int look = kLook[o->v40 >> 8 & 15];
+		right(o, o->st && o->target ? o->x >> 8 < playerX(o->target) : look & 0x80);
+		o->v2f = look & 3;
+	}
+	switch (o->st) {
+	case 0:
+		if (!o->sub) {
+			int i = o->param < 7 ? o->param : 0;
+			setHurt(o, 7, 2, 1, 0, 0, 10);
+			o->v40 = kFirst[i].dir << 8;
+			o->v41 = kFirst[i].turn;
+			o->phase = kFirst[i].back;
+			o->v44 = i * 4;
+			o->z = 0x2000 + kFloat[o->v44 & 31];
+			o->coll |= AC_SHADOW;
+			on(o, AF_SHOWN);
+			enemyIn();
+			o->v30 = OUT;
+			o->sub = 1;
+			break;
+		}
+		o->z = o->z + 0x100 > HEIGHT ? HEIGHT : o->z + 0x100;
+		if (!over(&o->v30))
+			break;
+		on(o, AF_HURTABLE);
+		o->v30 = kWait[arcRandom(4)] - gWorld.scene->difficulty * 8;
+		o->v24 = STAYS;
+		o->st = 1;
+		break;
+	case 1:
+		if (!o->v24) { // (its time up: off through the ceiling)
+			o->z += 0x100;
+			if (o->z >= 0xE000) {
+				leave(o);
+				return;
+			}
+			break;
+		}
+		o->v24--;
+		if (over(&o->v30)) {
+			o->v30 = 0;
+			o->v31 = SHOTS;
+			o->st = 2;
+		}
+		break;
+	case 2:
+		if (!over(&o->v30))
+			break;
+		if (over(&o->v31)) {
+			o->v30 = kWait[arcRandom(4)] - gWorld.scene->difficulty * 8;
+			o->st = 1;
+			break;
+		}
+		Arc* shot = arcNew(0x55, o->v2f, o->x, o->y, o->z);
+		if (shot)
+			right(shot, isRight(o));
+		o->v30 = 7;
+		break;
+	case BLOWN:
+		off(o, AF_HURTABLE);
+		if (o->life <= 0) {
+			arcNew(0x57, 0, o->x, o->y - 0x1600, o->z);
+			sound("Object_Explosion_01");
+			arcBeaten(o, SOLDIER_SCORE);
+			leave(o);
+			return;
+		}
+		o->stun = 1;
+		o->v30 = 0x1E;
+		o->st = 5;
+		break;
+	default:
+		o->z = HEIGHT + kShaken[(gWorld.frame & 6) >> 1];
+		if (count(&o->v30)) {
+			on(o, AF_HURTABLE);
+			o->st = 1;
+		}
+	}
+	arcAnim(o, PT(0x1584e, o->v2f * 4 + (gWorld.frame & 3), 12));
+}
+
+//@ 55
+static void bugShot(Arc* o) // 13a78: down at the floor, where it bursts
+{
+	static const int16_t kFrom[2][3][2] = { { { -0x600, -0x1A00 }, { -0x1800, -0xB00 }, { -0x1000, -0xE00 } },
+		                                    { { 0x600, -0x1A00 }, { 0x1800, -0xB00 }, { 0x1000, -0xE00 } } };
+	static const int16_t kSpeed[2][3][2] = { { { -0x200, -0x200 }, { -0x400, 0 }, { -0x200, 0x200 } },
+		                                     { { 0x200, -0x200 }, { 0x400, 0 }, { 0x200, 0x200 } } };
+	int side = isRight(o), look = o->param < 3 ? o->param : 0;
+	switch (o->st) {
+	case 0:
+		setHurt(o, 7 | (side ? 0x80 : 0), 0, 0, 2, 3, 4);
+		o->x += kFrom[side][look][0];
+		o->z += kFrom[side][look][1];
+		o->vx = kSpeed[side][look][0];
+		o->vy = kSpeed[side][look][1];
+		o->vz = -0x400;
+		show(o, AF_ATTACKS, PT(0x15938, 2 * look, 6));
+		sound("Object_LaserTurret_Shoot");
+		o->st = 1;
+		break;
+	case 1:
+		if (!animDone(o))
+			break;
+		arcAnim(o, PT(0x15938, 2 * look + 1, 6));
+		off(o, AF_ATTACKS); // (its flash hurts, and where it lands: not on its way)
+		o->st = 2;
+		break;
+	case 2:
+		moveAll(o);
+		if (o->flags & AF_HAS_HIT) {
+			arcAnim(o, P(0x14aa6));
+			o->st = 3;
+		} else if (o->z < 0) {
+			o->z = 0;
+			on(o, AF_ATTACKS);
+			arcAnim(o, P(0x15950));
+			o->st = 3;
+		}
+		break;
+	default:
+		if (animDone(o))
+			arcDelete(o);
+	}
+}
+
+//@ f5
+static void carried(Arc* o) // 19ff8: Splinter, carried off on Mousers' backs as the laboratory begins
+{
+	if (!o->st) {
+		o->st = 1;
+		o->x = 64 * 256;
+		o->y = 0x3800;
+		o->z = 0;
+		show(o, 0, A(0x2e0ec));
+	}
+	o->x += 0x200;
+	deleteIfGone(o);
+}
+
+//@ f6
+static void splinter(Arc* o) // 1f3c0: on his rope by the shaft, struggling now and again
+{
+	if (!o->st) {
+		o->st = 1;
+		o->x = (0x840 - 0x60 - ARC_LAYER_DX) * 256;
+		o->y = 0x6000;
+		o->z = 0x3800;
+		show(o, 0, A(0x2dae6));
+	} else if (o->st == 1 && !FRAME(0xFF)) {
+		o->phase = !o->phase;
+		arcAnim(o, o->phase ? A(0x2db0a) : A(0x2dae6));
+	}
+}
+
+//@ f7 > f6
+static void rescue(Arc* o) // 2b506, 2ce72: he's let down, and sends the turtles down the shaft
+{
+	enum { SHAFT_X = 1760 + 0x100 - 0x60 - ARC_LAYER_DX, SHAFT_Y = 0x90, INSIDE = 0x84, JUMP_FROM = 0x70, REACH = 16, WALK = 2 };
+	static struct { uint8_t st; int wait, z, speed; } way[SCENE_MAX_PLAYERS];
+	static Arc* him;
+	Scene* s = gWorld.scene;
+	switch (o->st) {
+	case 0:
+		gWorld.watching = true;
+		memset(way, 0, sizeof(way));
+		him = arcFind(0xF6);
+		if (!him) // (never seen: not before the shaft)
+			him = arcNew(0xF6, 0, 0, 0, 0);
+		if (him && !him->st) {
+			on(him, AF_SHOWN);
+			him->x = (0x840 - 0x60 - ARC_LAYER_DX) * 256;
+			him->y = 0x6000;
+			him->z = 0x3800;
+		}
+		if (him) {
+			him->st = 2;
+			arcAnim(him, A(0x2db0a));
+		}
+		for (int i = 0; i < s->playerCount; i++) {
+			Player* p = s->players[i];
+			charSetFlipped(&p->c, playerX(p) > (him ? him->x >> 8 : SHAFT_X));
+			if (p->chr && !charIsDead(&p->c))
+				playerCutscenePlayAnimation(p, p->chr->idleAnim);
+		}
+		o->st = 1;
+		break;
+	case 1:
+		if (him) {
+			him->z -= 0x100;
+			if (him->z == 0x2000)
+				arcAnim(him, A(0x2db1e));
+			if (him->z > 0)
+				break;
+			him->z = 0;
+			arcAnim(him, A(0x2db28));
+		}
+		o->timer = 0x80;
+		o->st = 2;
+		break;
+	case 2:
+		if (!count(&o->timer))
+			break;
+		for (int i = 0; i < s->playerCount; i++) {
+			Player* p = s->players[i];
+			charSetFlipped(&p->c, playerX(p) > SHAFT_X);
+			if (p->chr && !charIsDead(&p->c))
+				playerCutscenePlayAnimation(p, p->chr->runAnim);
+		}
+		o->st = 3;
+		break;
+	default: {
+		bool left = false;
+		for (int i = 0; i < s->playerCount; i++) {
+			Player* p = s->players[i];
+			Vec3* at = &p->c.obj.pos;
+			if (charIsDead(&p->c) || way[i].st == 4)
+				continue;
+			left = true;
+			bool there = playerY(p) >= JUMP_FROM && abs(playerX(p) - SHAFT_X) <= REACH;
+			if (!way[i].st && there) {
+				way[i].st = 1;
+				way[i].wait = 8;
+				playerCutscenePlayAnimation(p, p->chr ? p->chr->idleAnim : "Idle");
+			} else if (way[i].st == 1 && count(&way[i].wait)) {
+				way[i].st = 2;
+				way[i].speed = 0x500;
+				playerCutscenePlayAnimation(p, "JumpUp");
+			} else if (way[i].st == 2) {
+				way[i].z += way[i].speed;
+				way[i].speed -= 0x30;
+				if (way[i].speed < 0) {
+					way[i].st = 3;
+					playerCutscenePlayAnimation(p, "JumpFall");
+				}
+			} else if (way[i].st == 3) {
+				way[i].z += way[i].speed;
+				way[i].speed -= 0x20;
+				if (way[i].z < 0) { // (gone, down the shaft)
+					way[i].st = 4;
+					charSetVisible(&p->c, false);
+					*at = (Vec3){ SHAFT_X, (float)(gWorld.floorBase - JUMP_FROM), 0 }; // (on the floor: the level can't end with him in the wall)
+					playerCutscenePlayAnimation(p, p->chr ? p->chr->idleAnim : "Idle");
+					p->c.speed = (Vec3){ 0, 0, 0 };
+					charSyncBodyPosition(&p->c);
+					continue;
+				}
+			}
+			float px = SHAFT_X - at->x, py = (float)(gWorld.floorBase - SHAFT_Y) - at->y, away = sqrtf(px * px + py * py);
+			if (way[i].st != 1 && away >= WALK && (!way[i].st || playerY(p) < INSIDE)) {
+				at->x += px / away * WALK;
+				at->y += py / away * WALK;
+			}
+			at->z = (float)way[i].z / 256;
+			p->c.speed = (Vec3){ 0, 0, 0 };
+			charSyncBodyPosition(&p->c);
+		}
+		if (left)
+			break;
+		gWorld.watching = false;
+		if (him)
+			arcDelete(him);
+		arcDelete(o);
+	}
 	}
 }
 
@@ -2127,6 +2455,11 @@ ArcThink arcHazardThink(int kind)
 	case 0xF2: return drillPiece;
 	case 0xF3: return april;
 	case 0xF4: return escape;
+	case 0xF5: return carried;
+	case 0xF6: return splinter;
+	case 0xF7: return rescue;
+	case 0x54: return bug;
+	case 0x55: return bugShot;
 	case 0x04: return shuriken;
 	case 0x12: return breakingDoor;
 	case 0x13: return bashedDoor;

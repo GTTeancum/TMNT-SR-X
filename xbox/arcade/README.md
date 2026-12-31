@@ -35,6 +35,8 @@ Shown with the arcade's own sprites, because SR has no match:
 | Soldiers coming out of doors, manholes, windows and water (SR soldiers once they're out) | Everywhere |
 | Soldiers on skateboards | Area 6 |
 | Choppers and their shots and bombs | Area 6 |
+| Flying bugs with guns | Area 7 |
+| Splinter, tied up or carried by Mousers, then free | Area 7 |
 | April against the desk, and Shredder carrying her off | Area 1 |
 | Every hazard and prop: fire, Rocksteady's drill, giant balls, elevator doors, lamps, hydrants, signs, cones, drums, presses, mines, tires, wall guns, laser gates, freezing hands, jets | Everywhere |
 | All bullets, bolts, missiles and explosions | Everywhere |
@@ -46,6 +48,7 @@ Characters to redraw in SR's style later (the arcade's own until then; SR's near
 | April in her apartment | 2 |
 | Shredder carrying April off (and his walk in, to change with it) | 10 |
 | April tied up, the close-up in a story scene not in yet | 3 |
+| Splinter tied up, carried by Mousers and set free | 12 |
 | Baxter Stockman in his pod | 10 |
 | Krang out of his body | 8 |
 | Choppers and their pilots | 2, in two colors |
@@ -73,10 +76,10 @@ Not the arcade's yet:
 | Boss sizes | Shredder's Revenge's own: Rocksteady stands 116 pixels tall, the arcade's 74; the turtles match |
 | How low anyone walks in the two burning rooms | The flames' edge; the arcade lets them wade in, hidden to the waist |
 | The intro, April's capture and the story picture after it | In, with SR's music and voices |
-| Area 7's drill, and Splinter hanging at its end | Left out |
+| Area 7: Splinter carried off, the drill and its flying bugs, his rescue and the picture after it | In, with SR's music and voices |
 | Moving scenery in areas 2, 5, 6 and 8 | Left out |
 | Speech bubbles during play (April's "help", the bosses' lines) | Left out |
-| The other story scenes: Splinter's and April's rescues, the ending | Left out |
+| The other story scenes: April's rescue, the ending | Left out |
 
 ### Turtles in Time, level 1 (Big Apple)
 

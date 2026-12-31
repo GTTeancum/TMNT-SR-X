@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from tmnt_rom import FAR, NEAR
+from tmnt_rom import FAR, NEAR, Spawn
 
 TILE, TOP = 8, 16
 HEIGHT = 256 + TOP
@@ -90,7 +90,8 @@ def areas(rom):
                                music="Episode08_Skyline_Loop", path=[(HALF_W, 128), (HALF_W + 1, 128)],
                                layers=[("City", city, 0.25, "BG/Background 05", 0, city.shape[1]), ("Road", road, 1, "BG/Main Ground", 0, road.shape[1])],
                                rate=ROAD_RATE, length=ROAD_LENGTH, ride="Cheapskate"))
-    out.append(flat(7, 2080, rom_floor(rom, 7, 16), "Episode12_Secret_Laboratory_Loop"))
+    out.append(flat(7, 2080, rom_floor(rom, 7, 16), "Episode12_Secret_Laboratory_Loop", exit=0xF7,
+                    extra=[Spawn(0, 0, 0, 0, 0xF5, 0), Spawn(0x4B0, 0, 0, 0, 0xF1, 1), Spawn(0x7A0, 0, 0, 0, 0xF6, 0)]))
     art, floor = shaft(rom)
     out.append(SimpleNamespace(area=8, art=art, floor=floor, depth0=256, music="Episode13_Technodrome_Loop",
                                path=[(240, 128), (1568, 128), (4128, 2688), (4448, 2688)]))
@@ -104,6 +105,7 @@ def areas(rom):
             if not hasattr(a, name):
                 setattr(a, name, None)
         a.exit = getattr(a, "exit", 0)   # (what plays out once it's clear)
+        a.extra = getattr(a, "extra", [])   # (what comes from the arcade's own code for the area, not off its list)
     return out
 
 

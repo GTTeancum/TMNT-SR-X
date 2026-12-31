@@ -184,7 +184,7 @@ int main(int argc, char** argv)
 			SceneObject* targets[64];
 			int n = actorsTargets(targets, 64), in = arcSoldiersIn();
 			most = in > most ? in : most;
-			for (int i = 0; i < players; i++) { // (each to the nearest thing to hit, else on)
+			for (int i = 0; i < players && !gWorld.watching; i++) { // (each to the nearest thing to hit, else on)
 				Vec3* at = &gPlayers[i].c.obj.pos;
 				gPlayers[i].c.invulnerabilityTimer -= 1;
 				SceneObject* near = NULL;
