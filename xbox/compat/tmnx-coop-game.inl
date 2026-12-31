@@ -264,6 +264,7 @@ static void coopView(ScreenView* v, const Scene* scene, const StageCamera* cam, 
 	v->slideY += (fminf(fmaxf(y, cam->y), cam->y + CAMERA_FRAME_H - 240) - cam->y - v->slideY) * blend;
 	v->x = roundf(fminf(fmaxf(cam->x + v->slideX, 0), fmaxf(st->hdr->playfieldW - 400.0f, 0)));
 	v->y = roundf(fminf(fmaxf(cam->y + v->slideY, 0), fmaxf(st->hdr->playfieldH - 240.0f, 0)));
+	arcadeHoldView(&v->x, &v->y); // (the bonus campaigns')
 }
 
 static void coopHudStart(void)

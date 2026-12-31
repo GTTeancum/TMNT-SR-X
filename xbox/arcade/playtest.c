@@ -1,5 +1,5 @@
-// The test build (build_windows.py --playtest): it presses its own way through the menus to the TMNT Arcade campaign, then
-// walks and fights. Never in the game itself.
+// The test build (build_windows.py --playtest): it presses its own way through the menus to a bonus campaign, then walks
+// and fights. With --local-coop too, stand-ins hold the other pads. Never in the game itself.
 #ifdef ARCADE_TEST
 #include <3ds.h>
 #include <math.h>
@@ -25,15 +25,45 @@ static const Step kSteps[] = {
 	{ "title", 120, KEY_A },
 	{ "mainmenu", 90, KEY_DOWN }, { "mainmenu", 120, KEY_A }, // Arcade
 	{ "mainmenu", 150, KEY_A },                               // its tutorial, the first time
-	{ "mainmenu", 300, KEY_DOWN }, { "mainmenu", 420, KEY_A }, // TMNT Arcade (long enough to be seen)
-	{ "mainmenu", 540, KEY_A },                                // Normal
-	{ "charselect", 150, KEY_A }, { "charselect", 210, KEY_A }, { "charselect", 270, KEY_A }, { "charselect", 330, KEY_A },
-	{ "charselect", 390, KEY_A },
+	{ "mainmenu", 300, KEY_DOWN }, // TMNT Arcade (or one more down: below)
+	{ "mainmenu", 420, KEY_A },    // (long enough to be seen)
+	{ "mainmenu", 540, KEY_A },    // Normal
 };
+#define SECOND_CAMPAIGN 360 // (the menu's frame for one more down, to Turtles in Time)
 static const char* gScreen = "";
 static int gFrame;
-static u32 gHeld, gDown;
 static bool gPlaying;
+typedef struct {
+	u32   held, down;
+	int   lane;   // (of five: another after each blow taken with nobody in, or a barrier would stop it for good)
+	int   planks; // (once)
+	float lastX;
+	int   still, around; // (frames left of going round what's in the way)
+	Vec3  before;        // (a standoff: everyone in it is told)
+} Bot;
+static Bot gBots[SCENE_MAX_PLAYERS]; // (by who plays, not by who's in)
+
+// The disc's start.txt: "START=<stage> <campaign> <players>", with 0 for the campaign's first stage. 0 players:
+// one, who can be beaten
+static struct { int stage, campaign, players; } gStart = { -1, 1, 1 };
+static void readStart(void)
+{
+	if (gStart.stage >= 0)
+		return;
+	char text[16] = "";
+	FILE* f = fopen("D:\\start.txt", "r");
+	if (f) {
+		fread(text, 1, sizeof(text) - 1, f);
+		fclose(f);
+	}
+	gStart.stage = 0;
+	if (strncmp(text, "START=", 6))
+		return;
+	char* at = text + 6;
+	gStart.stage = (int)strtol(at, &at, 10);
+	gStart.campaign = (int)strtol(at, &at, 10);
+	gStart.players = (int)strtol(at, &at, 10);
+}
 
 void testScreen(const char* name)
 {
@@ -51,7 +81,7 @@ void testScreen(const char* name)
 u32 testKeysDown(void)
 {
 	if (gPlaying)
-		return gDown;
+		return gBots[0].down;
 	u32 keys = hidKeysDown();
 	static int calls;
 	if (!*gScreen) // (the logos and the opening video: skipped)
@@ -59,85 +89,117 @@ u32 testKeysDown(void)
 	for (size_t i = 0; i < sizeof(kSteps) / sizeof(kSteps[0]); i++)
 		if (!strcmp(kSteps[i].screen, gScreen) && kSteps[i].frame == gFrame)
 			keys |= kSteps[i].keys;
+	readStart();
+	if (gStart.campaign == 2 && !strcmp(gScreen, "mainmenu") && gFrame == SECOND_CAMPAIGN)
+		keys |= KEY_DOWN;
+	if (!strcmp(gScreen, "charselect") && gFrame >= 150 && gFrame % 60 == 30) // (hero, colors, then on once everyone's ready)
+		keys |= KEY_A;
 	return keys;
 }
 
-u32 testKeysHeld(void) { return gPlaying ? gHeld : hidKeysHeld() | testKeysDown(); }
+u32 testKeysHeld(void) { return gPlaying ? gBots[0].held : hidKeysHeld() | testKeysDown(); }
 
-// The stage to start at: the disc's start.txt (0: the campaign's first)
+#ifdef TMNX_LOCAL_COOP
+#undef tmnxPadRead
+// The other seats' pads: each joins, takes the next free hero (a press more for each one taken) and his colors; then they play
+TmnxPadSample testPadRead(unsigned seat)
+{
+	readStart();
+	if (seat >= (unsigned)gStart.players)
+		return tmnxPadRead(seat);
+	TmnxPadSample pad = tmnxPadRead(seat);
+	pad.attached = true;
+	if (!seat)
+		return pad;
+	pad.held = pad.down = 0;
+	int frame = gFrame - 150 - (int)seat * 20;
+	if (gPlaying) {
+		pad.held = gBots[seat].held;
+		pad.down = gBots[seat].down;
+	} else if (!strcmp(gScreen, "charselect") && frame >= 0 && frame < 420 && frame % 60 == 0) {
+		pad.held = pad.down = KEY_A;
+	}
+	return pad;
+}
+#endif
+
+// The stage to start at (0: the campaign's first)
 int arcadeTestStage(void)
 {
-	static int stage = -1;
-	if (stage < 0) {
-		char text[16] = "";
-		FILE* f = fopen("D:\\start.txt", "r");
-		if (f) {
-			fread(text, 1, sizeof(text) - 1, f);
-			fclose(f);
-		}
-		stage = !strncmp(text, "START=", 6) ? atoi(text + 6) : 0;
-	}
-	return stage;
+	readStart();
+	return gStart.stage;
 }
 
 // The level's over: its score seen, then A
 void arcadeTestEnd(void)
 {
 	static int frame;
-	gHeld = gDown = ++frame % 1200 ? 0 : KEY_A;
+	memset(gBots, 0, sizeof(gBots));
+	gBots[0].held = gBots[0].down = ++frame % 1200 ? 0 : KEY_A;
 }
 
 // Toward the nearest enemy and at it; with none in, on to the right
+static void botPlay(Bot* b, const Scene* s, Player* p, SceneObject* const* enemies, int count, int frame)
+{
+	Vec3 at = p->c.obj.pos;
+	static const float kLanes[5] = { 0, 148, 246, 170, 208 }; // (the edges first: the road's barriers leave those open)
+	b->held = b->down = 0;
+	if (p->c.hp < p->c.maxHP && !count && s->stageNumber != 29) // (not down the shaft)
+		b->lane = (b->lane + 1) % 5;
+	if (b != &gBots[3] && gStart.players) // (to see every area; the fourth can be beaten, to see that too)
+		p->c.hp = p->c.maxHP;
+	const SceneObject* near = NULL;
+	for (int i = 0; i < count; i++)
+		if (!near || fabsf(enemies[i]->pos.x - at.x) < fabsf(near->pos.x - at.x))
+			near = enemies[i];
+	float dx = near ? near->pos.x - at.x : 100, dy = near ? near->pos.y - at.y : b->lane ? kLanes[b->lane] - at.y : 0, dz = near ? near->pos.z - at.z : 0;
+	if (fabsf(dx) > 40)
+		b->held |= dx > 0 ? KEY_DRIGHT : KEY_DLEFT;
+	if (fabsf(dy) > 6)
+		b->held |= dy > 0 ? KEY_DDOWN : KEY_DUP;
+	if (s->stageNumber == 42 && !near && b->planks < 150 && at.x > 762 && at.x < 786 && fabsf(at.y - 212) > 4) // (onto the planks over the hole)
+		b->held = at.y > 212 ? KEY_DUP : KEY_DDOWN, b->planks++;
+	b->still = fabsf(at.x - b->lastX) > 0.2f || (near && fabsf(dx) < 60) ? 0 : b->still + 1;
+	b->lastX = at.x;
+	if (b->still > 6)
+		b->around = 40;
+	if (b->around > 0) { // (against a wall: the slopes run down to the right)
+		b->around--;
+		b->held = (b->held & ~(u32)(KEY_DUP | KEY_DDOWN)) | (b->still / 90 % 2 ? KEY_DUP : KEY_DDOWN);
+	}
+	if (s->stageNumber == 29 && !near && at.x > 1600 && at.x < 4300) // (the shaft runs down to the right all the way)
+		b->held = KEY_DRIGHT | KEY_DDOWN;
+	if (near && fabsf(dz) > 24 && fabsf(dx) < 60 && frame % 60 == 0) // (up there)
+		b->held |= KEY_B, b->down |= KEY_B;
+	if (near && fabsf(dx) < 46 && fabsf(dy) < 12 && frame % 12 == 0)
+		b->held |= ATTACK, b->down |= ATTACK;
+}
+
 void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int next, int scroll)
 {
 	static int frame;
 	gPlaying = true;
-	gDown = gHeld = 0;
-	const Player* p = s->players[0];
-	Vec3 at = p->c.obj.pos;
-	static const float kLanes[5] = { 0, 148, 246, 170, 208 }; // (the edges first: the road's barriers leave those open)
-	static int lane; // (of five: another after each blow taken with nobody in, or a barrier would stop it for good)
-	if (p->c.hp < p->c.maxHP && !count && s->stageNumber != 29) // (not down the shaft)
-		lane = (lane + 1) % 5;
-	((Player*)p)->c.hp = p->c.maxHP; // (to see every area)
 	for (int i = 0; i < count; i++) { // (soldiers one blow each, or an area takes too long to see)
 		Character* c = &((Enemy*)enemies[i])->c;
 		if (!c->obj.keepFromPoolRemoval && c->hp > 1)
 			c->hp = 1;
 	}
-	const SceneObject* near = NULL;
-	for (int i = 0; i < count; i++)
-		if (!near || fabsf(enemies[i]->pos.x - at.x) < fabsf(near->pos.x - at.x))
-			near = enemies[i];
-	float dx = near ? near->pos.x - at.x : 100, dy = near ? near->pos.y - at.y : lane ? kLanes[lane] - at.y : 0, dz = near ? near->pos.z - at.z : 0;
-	if (fabsf(dx) > 40)
-		gHeld |= dx > 0 ? KEY_DRIGHT : KEY_DLEFT;
-	if (fabsf(dy) > 6)
-		gHeld |= dy > 0 ? KEY_DDOWN : KEY_DUP;
-	static int planks; // (once)
-	if (s->stageNumber == 42 && !near && planks < 150 && at.x > 762 && at.x < 786 && fabsf(at.y - 212) > 4) // (onto the planks over the hole)
-		gHeld = at.y > 212 ? KEY_DUP : KEY_DDOWN, planks++;
-	static float lastX;
-	static int still;
-	still = fabsf(at.x - lastX) > 0.2f || (near && fabsf(dx) < 60) ? 0 : still + 1;
-	lastX = at.x;
-	static int around; // (frames left of going round what's in the way)
-	if (still > 6)
-		around = 40;
-	if (around > 0) { // (against a wall: the slopes run down to the right)
-		around--;
-		gHeld = (gHeld & ~(u32)(KEY_DUP | KEY_DDOWN)) | (still / 90 % 2 ? KEY_DUP : KEY_DDOWN);
+	Bot* first = NULL;
+	Vec3 at = { 0, 0, 0 };
+	for (int i = 0; i < s->playerCount; i++) {
+		Bot* b = &gBots[0];
+#ifdef TMNX_LOCAL_COOP
+		for (unsigned id = 1; id < s->localPlayerCount; id++)
+			if (s->localPlayers[id] == s->players[i])
+				b = &gBots[id];
+#endif
+		botPlay(b, s, s->players[i], enemies, count, frame);
+		if (!first)
+			first = b, at = s->players[i]->c.obj.pos;
 	}
-	if (s->stageNumber == 29 && !near && at.x > 1600 && at.x < 4300) // (the shaft runs down to the right all the way)
-		gHeld = KEY_DRIGHT | KEY_DDOWN;
-	if (near && fabsf(dz) > 24 && fabsf(dx) < 60 && frame % 60 == 0) // (up there)
-		gHeld |= KEY_B, gDown |= KEY_B;
-	if (near && fabsf(dx) < 46 && fabsf(dy) < 12 && frame % 12 == 0)
-		gHeld |= ATTACK, gDown |= ATTACK;
-	static Vec3 before; // (a standoff: everyone in it is told)
-	bool stuck = frame % 300 == 0 && fabsf(before.x - at.x) + fabsf(before.y - at.y) < 8;
-	if (frame % 300 == 0)
-		before = at;
+	bool stuck = first && frame % 300 == 0 && fabsf(first->before.x - at.x) + fabsf(first->before.y - at.y) < 8;
+	if (first && frame % 300 == 0)
+		first->before = at;
 	if (frame % 300 == 0)
 		for (int i = 0; i < count && (count <= 4 || stuck); i++) {
 			const Enemy* e = (const Enemy*)enemies[i];
@@ -147,8 +209,14 @@ void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int 
 			       (int)e->c.obj.pos.z, e->c.state, (int)e->c.hp, e->target != NULL, e->hasSeekDestination, (int)e->seekDestination[0],
 			       (int)e->seekDestination[1], e->slot != NULL, e->spawnState);
 		}
-	if (frame++ % 300 == 0)
-		printf("playtest: player %d,%d; %d enemies in; spawn %d; scroll %d; %d KB free; rides %d %d\n", (int)at.x, (int)at.y, count, next, scroll,
-		       (int)(linearSpaceFree() / 1024), p->c.vehicleType, p->c.vehicle.hasAnim);
+	if (frame % 300 == 0)
+		printf("playtest: player %d,%d; %d enemies in; spawn %d; scroll %d; %d KB free\n", (int)at.x, (int)at.y, count, next, scroll,
+		       (int)(linearSpaceFree() / 1024));
+	for (int i = 0; i < s->playerCount && gStart.players != 1 && frame % 300 == 0; i++) {
+		const Player* p = s->players[i];
+		printf("  player %d of %d: %s %d,%d hp %d lives %d\n", i + 1, s->playerCount, p->pf ? p->pf->internalName : "", (int)p->c.obj.pos.x, (int)p->c.obj.pos.y,
+		       (int)p->c.hp, p->lifeCount);
+	}
+	frame++;
 }
 #endif

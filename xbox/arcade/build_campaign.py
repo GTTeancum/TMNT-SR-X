@@ -67,6 +67,14 @@ def player_start(area):
     return [getattr(area, "start", 0) + 120, area.path[0][1] + 72, 0]
 
 
+def party_starts(area):
+    """Where each of four players begins: around the first one's place, those of these there's floor at"""
+    x, y, z = player_start(area)
+    around = [(0, 0), (-28, -16), (28, -16), (0, -32), (-28, 16), (28, 16), (56, 0), (-56, 0), (84, 0)]
+    floor = [(x + dx, y + dy) for dx, dy in around if np.asarray(area.floor(np.array([x + dx]), np.array([y + dy - arcade_areas.TOP]))).all()]
+    return [[*p, z] for p in (floor + [(x, y)] * 4)[:4]]
+
+
 def stage_doc(template, scene, art, area, intro):
     """The template stage's document with only the arcade's picture in it"""
     doc = {k: copy.deepcopy(template[k]) for k in ("priorities", "backgroundColor")}
@@ -142,10 +150,12 @@ def level_doc(template, scene, models, used, bosses, area, number, work):
     level = {k: copy.deepcopy(v) for k, v in template.items() if k not in ("objects", "pools", "cutscenes", "groups")}
     wanted = {"BeatEmUpCamera", "WaypointContainer", "PlayerSpawnPoint"}
     objects = [copy.deepcopy(o) for o in template["objects"] if o["type"] in wanted]
+    first = next(o for o in objects if o["type"] == "PlayerSpawnPoint")
+    objects = [o for o in objects if o["type"] != "PlayerSpawnPoint"]
     path = area.path
     for o in objects:
         p = o["props"]
-        spot = player_start(area) if o["type"] == "PlayerSpawnPoint" else [0, 0, 0]
+        spot = [0, 0, 0]
         p["Position"], p["InitialPosition"], p["Position2D"] = spot, list(spot), spot[:2]
         if o["type"] == "WaypointContainer":
             p["Waypoints"] = [{"$type": "WaypointInfo", "X": x, "Y": y, "Position": [x, y], "Tolerance": 0} for x, y in path]
@@ -156,6 +166,12 @@ def level_doc(template, scene, models, used, bosses, area, number, work):
                                          "Length": float(n), "Direction": [(b[0] - a[0]) / float(n), (b[1] - a[1]) / float(n)]})
                 gone += float(n)
             p["Length"] = length
+    for k, spot in enumerate(party_starts(area)):
+        o = copy.deepcopy(first)
+        name = f"ArcadeStart{k}"
+        o["props"].update(PlayerIndex=k, Position=spot, InitialPosition=list(spot), Position2D=spot[:2], Name=name, GameObject="@" + name,
+                          RecursiveChildren=["@" + name])
+        objects.append(o)
     if area.layers:
         objects += road_objects(area, number, work)
     pools = [copy.deepcopy(p) for p in template["pools"] if not p["key"].startswith(("SceneInstance", "Enemy\\Foot"))]

@@ -18,7 +18,7 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `time.c` | Turtles in Time's hazards and bosses, the same way |
 | `scenes.py`, `film.c` | The scenes without players: the intro and the story picture, drawn from the ROM, and what plays them |
 | `arcade-test.c` | PC check: every area played through by one to four stand-in players |
-| `playtest.c` | A test build that plays the campaign by itself |
+| `playtest.c` | A test build that plays the campaigns by itself, with one to four players |
 | `TURTLES-IN-TIME.md` | How the second arcade game is laid out, for its campaign |
 | `../patches/arcade.patch` | The engine's hooks, the campaign choice under Arcade Mode, areas that run on without a score screen |
 

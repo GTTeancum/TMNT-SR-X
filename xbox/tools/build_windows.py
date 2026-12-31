@@ -290,7 +290,7 @@ class Builder:
         root = build / "iso-root"
         root.mkdir(exist_ok=True)
         shutil.copyfile(disc / "default.xbe", root / "default.xbe")
-        (root / "start.txt").write_bytes(b"START=0 \n")  # (which stage a playtest build starts at)
+        (root / "start.txt").write_bytes(b"START=0  1 1\n")  # (a playtest build's stage, campaign and players)
         link = root / "TMN3DS"
         if os.path.lexists(link) and not (link.exists() and link.samefile(data)):
             os.rmdir(link)  # a junction; the data it points to stays

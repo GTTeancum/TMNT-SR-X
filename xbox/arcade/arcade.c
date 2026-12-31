@@ -561,7 +561,8 @@ void arcadeTick(Scene* s, float dt)
 		return;
 	for (int i = 0; i < s->playerCount; i++) {
 		Vec3* at = &s->players[i]->c.obj.pos;
-		if (at->z < 0) // (these floors have no holes: who's pushed into a wall doesn't sink)
+		if (at->z < 0 && !charIsDead(&s->players[i]->c)) // (these floors have no holes: who's pushed into a wall doesn't sink.
+			                                         // Beaten on a hover board he falls out of sight, and only then comes back)
 			at->z = 0;
 		if (!gArc.head->scrollRate && at->x < ARC_LEFT + 16)
 			at->x = ARC_LEFT + 16;
