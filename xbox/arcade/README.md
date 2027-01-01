@@ -6,7 +6,7 @@ player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtle
 them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtles in Time, all nine levels.
 
 The Manhattan Project (TMNT III on the NES, USA) is being added the same way, from its `.nes` file, with places drawn
-anew in SR's manner. Level 1 is in.
+anew in SR's manner. Levels 1 and 2 are in.
 
 | File | What it does |
 | --- | --- |
@@ -243,7 +243,22 @@ there: three soldiers in at once for one player, one more for each other player.
 | Purple, red, orange and sand-throwing Foot Soldiers | SR's soldiers, kunai, katana and boomerang Foot |
 | Soldiers off the posts, out of the hut, from behind the boards and up through the pier | In; only the soldiers' own leaps are SR's |
 | The holes in the pier | Scenery only, as there |
-| Rocksteady: kick, harpoons ahead and up, shoulder charge | The NES's behavior with SR's sprite; the harpoons are drawn for this |
+| Rocksteady: kick, harpoons ahead and up, shoulder charge | The NES's behavior and colors with SR's sprite; the harpoons are drawn for this |
 | The turtles leaving on surfboards | Left out: the level ends with Rocksteady |
 | The story pictures before and after | Left out so far |
+| Music | SR's |
+
+### The Manhattan Project, level 2 (the sea and the battleship)
+
+| NES | Now |
+| --- | --- |
+| Surfing out to the ship | On SR's hover boards, the sea drawn for this |
+| Surfing Foot Soldiers | SR's, on SR's boards |
+| Foot Soldiers leaping out of the water | In, with the NES's four patterns and SR's sprite |
+| Mines out of the water | In, drawn for this |
+| The two flying craft near the end of the surf | Left out |
+| The turtle riding off to the ship | Left out: the ship comes up on the horizon and the stretch ends |
+| The gun domes, the guns under the deck, the hatches and the tower's doors | In, drawn for this |
+| Purple, white and knife-throwing Foot Soldiers | SR's soldiers, katana and kunai Foot |
+| Groundchuck: the shutter, three charges in a row, the pipe off the wall, two swings of it | The NES's behavior and colors with SR's sprite; the pipe is drawn for this. He has no swing of his own, so he strikes with the pose SR ends his charge with |
 | Music | SR's |

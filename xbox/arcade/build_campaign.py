@@ -59,7 +59,8 @@ BOSSES = {
     0x177: ("Bosses\\Leatherhead\\Leatherhead", 0, 1), 0x113: ("Bosses\\Krang\\Krang", 0, 1), 0x114: ("Bosses\\Krang\\Krang", 0, 1),
     0x11D: ("Bosses\\Shredder\\Shredder", 0, 1),
     0x11B: ("Bosses\\Tokka\\Tokka", 0, 1), 0x11C: ("Bosses\\Rahzar\\Rahzar", 0, 1),
-    manhattan.ROCKSTEADY: ("Bosses\\Rocksteady\\Rocksteady", 0, 1),
+    manhattan.ROCKSTEADY: ("Bosses\\Rocksteady\\Rocksteady", 0, 1), manhattan.GROUNDCHUCK: ("Bosses\\Groundchuck\\Groundchuck", 0, 1),
+    manhattan.DIVER: ("Enemies\\Foot\\Foot", 7, 7),
 }
 
 
@@ -324,6 +325,7 @@ def main():
         if third:
             figures, animations, counts, names = manhattan.figures(area)
             objects, soldiers, missing = {k for k in kinds if k & 0x80}, {manhattan.PLAIN}, []
+            objects |= {manhattan.DIVER} if manhattan.DIVERS in kinds else set()
         else:
             figures, animations, counts, objects, soldiers, names, missing = arcade_sprites.area_sprites(
                 rom, area.area, kinds, [k for k in BOSSES if k not in (0x0F, 0x65)], clothes)  # (more doubles than bodies; Krang's head is the arcade's)

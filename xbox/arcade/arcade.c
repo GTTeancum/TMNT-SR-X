@@ -553,6 +553,8 @@ static void roadAhead(Scene* s)
 	}
 }
 
+static bool waveOn(void);
+
 // The screen moving by itself. The sequel's slows to a stop at its end (46E44, 32BF8)
 static void rollOn(Scene* s)
 {
@@ -564,7 +566,7 @@ static void rollOn(Scene* s)
 		if (left <= kSlowing[i].left)
 			rate = kSlowing[i].rate;
 	gWorld.rate = rate;
-	gArc.part += rate;
+	gArc.part += !gWorld.third ? rate : waveOn() ? 0 : 0x180; // (its list waits for each wave; the sea doesn't)
 	gArc.scroll += gArc.part >> 8;
 	gArc.part &= 0xFF;
 	AutoScroll* road = sceneAutoScroll(s);
@@ -740,7 +742,7 @@ void arcadeTick(Scene* s, float dt)
 		if (!gArc.head->scrollRate && at->x < ARC_LEFT + 16)
 			at->x = ARC_LEFT + 16;
 		if (gArc.head->scrollRate) // (whoever comes in, whenever: the level's own spawner only hears of some)
-			charSetVehicleType(&s->players[i]->c, gWorld.sequel ? VEHICLE_HOVER_CHEAPSKATE_PLAYER : VEHICLE_CHEAPSKATE_PLAYER);
+			charSetVehicleType(&s->players[i]->c, gWorld.sequel || gWorld.third ? VEHICLE_HOVER_CHEAPSKATE_PLAYER : VEHICLE_CHEAPSKATE_PLAYER);
 	}
 	if (gArc.ended) {
 #ifdef ARCADE_TEST
@@ -754,7 +756,7 @@ void arcadeTick(Scene* s, float dt)
 	if (gArc.head->passing)
 		gArc.gone = (gArc.gone + gArc.head->passing) % gArc.head->passingWidth;
 	gWorld.rank = rankNow(s);
-	if (gArc.head->most)
+	if (gArc.head->most && !gArc.head->scrollRate)
 		holdScreen(s, waveOn());
 	else if (gArc.head->crowd && !gArc.head->scrollRate)
 		holdScreen(s, gArc.scroll < gArc.head->scrollEnd && arcSoldiersIn() + gWorld.enemies >= crowdNow());

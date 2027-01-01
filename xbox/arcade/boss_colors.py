@@ -1,4 +1,4 @@
-"""The bosses' colours in the arcade games, for Shredder's Revenge's sprites: which of a sprite's colours become which. What's
+"""The bosses' colours in the arcade games and on the NES, for Shredder's Revenge's sprites: which of a sprite's colours become which. What's
 not listed (the outlines, the eyes) stays. By kind, as BOSSES in build_campaign.py: the same sprite may have others in each
 game.
 
@@ -49,6 +49,13 @@ COLOURS = {
     0x11C: _pairs("c17634>ee6a41 8d4518>bd5239 40210c>520031 f9ce34>ffffff 8085a6>0062e6 3d4c6f>6231bd 4e8bbd>0062e6 0f529a>6231bd "
                   "bfbd3f>6abd41 5b8157>00734a 1c4740>004a30"),
     0x141: _pairs("e7d26a>f6de00 d49442>d58300 8c5a0e>945200 f7be74>ffee60"),
+    # The NES's, each of three colours there; the shades between are ours
+    # Rocksteady: grey, a dark green shirt and boots, white trousers
+    0x281: _pairs("b1bcc2>ababab 797694>707070 efebac>3e6a0c bd9b6c>244400 b17a5f>ffffff 76532d>b4b4b4 453027>626262 bd4f39>3e6a0c "
+                  "75252b>244400 40141f>122400 d19d1f>f4f4f4 bb8511>ababab 7f6224>626262"),
+    # Groundchuck: pink, cream armour and horns, dark green in between
+    0x282: _pairs("d34e42>ff5dcf 8b2d43>b83a94 440b24>5c1a4a b1bfba>e9e681 6e7076>a89c4c e5eaea>fffdd0 4e5756>5c5a24 323b40>244400 "
+                  "5a8de8>4c7a14 4d4f96>244400 212346>122400 2a7200>3e6a0c 23401e>244400"),
 }
 
 

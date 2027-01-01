@@ -565,12 +565,20 @@ def harpoon(up):
     return o.rotate(-39, Image.Resampling.NEAREST, expand=True) if up else o
 
 
-def figures(piece):
+def figures(piece, area):
     """manhattan.c's animations by their keys: whether it starts again, its steps (frames, picture with its left and top from the
-    object's own point, attack: across, up, how far back, half width, height)"""
+    object's own point and where it can be hit: half width, height; attack: across, up, how far back, half width, height)"""
+    return (beach_figures, sea_figures, ship_figures)[area](piece)
+
+
+def nothing(frames):
+    """(Shredder's Revenge has the picture)"""
+    return [(frames, None, None)]
+
+
+def beach_figures(piece):
     board, still = sign(), lambda *p: [(0, p, None)]
     flat = lying(board, 24, 14)
-    nothing = lambda frames: [(frames, None, None)]
     level, up = harpoon(False), harpoon(True)
     return {
         1: (False, still(board, -23, -97)),
@@ -591,4 +599,520 @@ def figures(piece):
         0x17: (False, nothing(30)),               # falls
         0x18: (False, nothing(60)),               # lies there
         0x19: (False, nothing(0)),                # comes down
+    }
+
+
+STEEL = [rgb(c) for c in (0x2C2946, 0x4D4B6E, 0x74769A, 0x9A9EBD, 0xBFC5D8, 0xE6EBF2)]
+SHIP_DOORS = 1608, 1800              # the tower's doors: their middles
+RED = [rgb(c) for c in (0x7D2347, 0xC8404F, 0xF08A6C)]
+
+
+def hatch(d, x, y, red=False, rx=23, ry=8):
+    """A lid in the deck, seen from the side; the red ones have guns under them"""
+    dark, mid, light = RED if red else (STEEL[1], STEEL[2], STEEL[4])
+    d.ellipse((x - rx - 2, y - ry - 1, x + rx + 2, y + ry + 3), fill=STEEL[5])
+    d.ellipse((x - rx - 2, y - ry - 2, x + rx + 2, y + ry + 2), fill=STEEL[0])
+    d.ellipse((x - rx, y - ry, x + rx, y + ry), fill=mid)
+    d.arc((x - rx, y - ry, x + rx, y + ry), 180, 330, fill=light)
+    for k in (-3, 0, 3) if ry < 8 else (-4, 0, 4):
+        d.line((x - rx + 5 + abs(k), y + k, x + rx - 5 - abs(k), y + k), fill=dark)
+        d.line((x - rx + 5 + abs(k), y + k + 1, x + rx - 5 - abs(k), y + k + 1), fill=light)
+
+
+def grate(d, x, y, w, h, lean):
+    p = [(x, y), (x + w, y), (x + w + h * lean, y + h), (x + h * lean, y + h)]
+    d.polygon(p, fill=STEEL[0])
+    for k in range(3, w, 5):
+        d.line((x + k, y + 1, x + k + h * lean, y + h - 1), fill=STEEL[2])
+    for k in range(18, h - 6, 18):           # (the long ones in rows)
+        d.line((x + k * lean, y + k, x + w + k * lean, y + k), fill=STEEL[4], width=2)
+    d.line([*p, p[0]], fill=STEEL[1])
+    d.line((p[3][0], p[3][1] + 1, p[2][0], p[2][1] + 1), fill=STEEL[5])
+
+
+def steel_door(d, x, y, h):
+    """Its left side at x, its foot at y"""
+    d.rounded_rectangle((x - 3, y - h - 3, x + 47, y + 1), 6, fill=STEEL[0])
+    d.rounded_rectangle((x - 1, y - h - 1, x + 45, y), 5, fill=STEEL[5])
+    d.rounded_rectangle((x + 1, y - h + 1, x + 45, y), 5, fill=STEEL[2])
+    d.rounded_rectangle((x + 3, y - h + 3, x + 42, y - 3), 4, fill=STEEL[3])
+    d.line((x + 4, y - h + 7, x + 4, y - 7), fill=STEEL[4])
+    d.rounded_rectangle((x + 14, y - h + 11, x + 31, y - h + 26), 2, fill=STEEL[0])
+    d.rectangle((x + 16, y - h + 13, x + 29, y - h + 24), fill=rgb(0x58C7DC))
+    d.line((x + 17, y - h + 22, x + 26, y - h + 13), fill=rgb(0xD5FBF8), width=2)
+    cx, cy = x + 23, y - h // 2 + 4
+    d.ellipse((cx - 9, cy - 9, cx + 9, cy + 9), outline=STEEL[0], width=2)
+    d.line((cx, cy - 9, cx, cy + 9), fill=STEEL[0], width=2)
+    d.line((cx - 9, cy, cx + 9, cy), fill=STEEL[0], width=2)
+    d.arc((cx - 9, cy - 10, cx + 9, cy + 8), 180, 300, fill=STEEL[5])
+    for q in (h - 18, 22):
+        d.rectangle((x - 3, y - q, x + 4, y - q + 6), fill=STEEL[1])
+        d.line((x - 3, y - q, x + 4, y - q), fill=STEEL[5])
+
+
+def vents(d, x, n=3):
+    for k in range(n):
+        d.rounded_rectangle((x + k * 12, 30, x + 6 + k * 12, 70), 3, fill=STEEL[0])
+        d.line((x + 7 + k * 12, 33, x + 7 + k * 12, 67), fill=STEEL[5])
+
+
+def ship(piece):
+    """The Foot's battleship: its deck in two levels, its hatches, the tower with its doors, the bay with the shutter. As beach()"""
+    width, height, back, step, front = 2304, 256, 92, 118, 212
+    o = clear(width, height)
+    d, r, lean = ImageDraw.Draw(o), random.Random(4), .62
+    across = lambda y, x: x + (y - step) * lean     # (the plates' seams)
+
+    # the deck
+    d.rectangle((0, back, width, step), fill=STEEL[3])
+    for y, c in ((back - 1, 0), (back, 5), (back + 1, 4)):
+        d.line((0, y, width, y), fill=STEEL[c])
+    d.rectangle((0, step, width, front), fill=STEEL[4])
+    d.rectangle((0, step - 4, width, step), fill=STEEL[2])
+    d.line((0, step, width, step), fill=STEEL[1])
+    d.line((0, step + 1, width, step + 1), fill=STEEL[5])
+    seams = [x for x in range(-264, width, 240)]
+    for i, x in enumerate(seams):
+        if i % 2:
+            d.polygon([(across(y, x + k), y) for y, k in ((step + 2, 0), (step + 2, 240), (front, 240), (front, 0))], fill=rgb(0xB4BAD1))
+    for _ in range(width // 15):                    # (scratches, and rust)
+        x, y = r.randrange(width), r.randrange(step + 8, front - 4)
+        d.line((x, y, x + r.randint(3, 14), y), fill=STEEL[3])
+    for _ in range(width // 130):
+        x, y = r.randrange(width), r.randrange(step + 14, front - 12)
+        for k in range(9):
+            a = x + r.randrange(34)
+            d.line((a, y + k % 5, a + r.randint(2, 9), y + k % 5), fill=rgb(0xC99A92))
+    for x in seams:
+        for a, b, k in ((step + 2, front, 0), (back + 2, step - 5, 0)):
+            d.line((across(a, x + k), a, across(b, x + k), b), fill=STEEL[1])
+            d.line((across(a, x + k) + 1, a, across(b, x + k) + 1, b), fill=STEEL[5])
+            for y in range(a + 5, b - 2, 9):
+                for side in (5, -4):
+                    d.point((across(y, x + k) + side, y), fill=STEEL[1])
+                d.point((across(y, x + k) + 5, y - 1), fill=STEEL[5])
+    for x, w in ((86, 88), (206, 66), (2094, 50), (2176, 128)):
+        grate(d, x, 97, w, 14, lean)
+    for x, w, h in ((8, 190, 56), (244, 196, 20), (1446, 156, 20), (2272, 80, 20)):
+        grate(d, x, 123, w, h, lean)
+    for x in (22, 312, 504, 742, 838):
+        hatch(d, x, 104, rx=18, ry=5)
+    for x, y in ((818, 148), (842, 170), (914, 148), (938, 170), (1774, 148), (1798, 170), (1870, 148), (1894, 170), (2160, 148)):
+        hatch(d, x, y, rx=18, ry=6)
+    for x in (406, 694, 1174, 1414, 2184):
+        hatch(d, x, 172, True)
+    for x in (614, 998, 1094, 1238, 1334):          # (lamps)
+        d.polygon([(x - 4, 106), (x + 4, 106), (x, 111)], fill=STEEL[0])
+        d.polygon([(x - 2, 106), (x + 2, 106), (x, 109)], fill=rgb(0xFF6A5C))
+
+    # the hull, and the sea against it
+    d.rectangle((0, front, width, front + 14), fill=STEEL[2])
+    d.line((0, front, width, front), fill=STEEL[5])
+    d.line((0, front + 1, width, front + 1), fill=STEEL[4])
+    d.rectangle((0, front + 9, width, front + 14), fill=STEEL[1])
+    for x in seams:
+        x = across(front, x)
+        d.line((x, front + 1, x + 3, front + 14), fill=STEEL[0])
+        d.rectangle((x + 40, front + 3, x + 50, front + 9), fill=STEEL[0])
+        d.rectangle((x + 41, front + 4, x + 49, front + 8), fill=STEEL[3])
+    for x in range(width):
+        y = int(front + 14 + 2 * math.sin(x / 9) + 1.5 * math.sin(x / 4.3))
+        for at, c in ((0, 0x2A78C4), (7, 0x2360A8)):
+            d.line((x, y + at, x, height), fill=rgb(c))
+        d.line((x, y, x, y + 1), fill=rgb(0xF4FFFF))
+        d.point((x, y + 3), fill=rgb(0x86D2EE))
+
+    # the tower: a round prow, plated walls
+    left, bay, right = 1488, 1920, 2040
+    for i in range(72):
+        a = i / 71
+        c = STEEL[1] if a < .14 else STEEL[2] if a < .36 else STEEL[3] if a < .7 else STEEL[4]
+        d.line((left - 72 + i, 0, left - 72 + i, 106 + int(11 * math.sin(a * math.pi / 2))), fill=c)
+    d.rectangle((left, 0, right, step), fill=STEEL[3])
+    d.rectangle((left, 0, left + 4, step), fill=STEEL[4])
+    foot = [(left - 72, 92), (left - 94, 108), (left - 84, 118), (left - 30, 122), (left, step), (left - 6, 108), (left - 40, 104)]
+    d.polygon(foot, fill=STEEL[2], outline=STEEL[0])
+    d.line((left - 88, 108, left - 34, 115, left - 8, 114), fill=STEEL[5])
+    d.line((left - 73, 0, left - 73, 92), fill=STEEL[0])
+    shadow(o, [(left - 84, 119), (right, 119), (right, 131), (left - 60, 131)])
+    d = ImageDraw.Draw(o)
+    for x, y0, y1 in ((1680, 0, 66), (1656, 66, step), (1896, 0, step)):
+        d.line((x, y0, x, y1), fill=STEEL[1])
+        d.line((x + 1, y0, x + 1, y1), fill=STEEL[5])
+    d.line((1656, 66, 1680, 66), fill=STEEL[1])
+    d.line((left, 14, bay, 14), fill=STEEL[1])
+    d.line((left, 15, bay, 15), fill=STEEL[5])
+    for x in range(left + 10, bay - 4, 14):
+        for y in (7, 113):
+            d.rectangle((x, y, x + 1, y + 1), fill=STEEL[1])
+            d.point((x, y), fill=STEEL[5])
+    for x in (1532, 1730, 1838):
+        vents(d, x)
+    for x in SHIP_DOORS:
+        steel_door(d, x - 22, step, 76)
+    for x in (1838,):                                # (a warning below the vents)
+        d.rectangle((x - 2, 80, x + 36, 100), fill=STEEL[0])
+        d.rectangle((x, 82, x + 34, 98), fill=rgb(0xD8A63C))
+        for k in range(-16, 34, 13):
+            d.polygon([(min(x + 34, max(x, x + k + at)), y) for at, y in ((0, 98), (6, 98), (22, 82), (16, 82))], fill=STEEL[0])
+
+    # the bay, its shutter down; the red pipes; the tower's round end
+    d.rectangle((bay - 2, 20, bay + 94, step), fill=STEEL[0])
+    put(o, shutter(), bay, 22)
+    d = ImageDraw.Draw(o)
+    for x in (bay + 98, bay + 110):
+        d.rectangle((x - 1, 0, x + 8, 124), fill=INK)
+        for a, c in enumerate((0xF4A0A8, 0xFFD9D2, 0xE8697C, 0xE8697C, 0xE8697C, 0xC04468, 0xC04468, 0x86305E)):
+            d.line((x + a, 0, x + a, 123), fill=rgb(c))
+        for y in (30, 84):
+            d.rectangle((x - 2, y, x + 9, y + 6), fill=INK)
+            d.rectangle((x - 1, y + 1, x + 8, y + 5), fill=STEEL[3])
+            d.line((x - 1, y + 1, x + 8, y + 1), fill=STEEL[5])
+    for i in range(44):
+        a = i / 43
+        c = STEEL[4] if a < .2 else STEEL[3] if a < .5 else STEEL[2] if a < .82 else STEEL[1]
+        d.line((right + i, 0, right + i, step - int(16 * a * a)), fill=c)
+    d.line((right + 44, 0, right + 44, step - 17), fill=STEEL[0])
+    d.line([(right + i, step - int(16 * (i / 43) ** 2)) for i in range(44)], fill=STEEL[0])
+    d.line((left, step, right, step), fill=STEEL[0])
+
+    far = Image.new("RGBA", (1120, 240), (0, 0, 0, 255))
+    sky = piece("Animations/BG/Level08/Level08Texture", (1172, 1219, 1172 + 589, 1219 + 288)).crop((0, 0, 589, 110))
+    for k, x in enumerate(range(0, far.width, 589)):
+        put(far, mirrored(sky) if k % 2 else sky, x, -14)
+    sea(far, 46, far.height, rgb(0x3F8FD6), rgb(0x2FA9DC), rgb(0xBDF2F4), 3)
+    return o, far, [(0, step), (width, step)], [(240, 120), (width - 240, 120)]
+
+
+def shutter(high=96):
+    """The bay's, so much of it still down"""
+    o = clear(94, 96)
+    d = ImageDraw.Draw(o)
+    d.rectangle((0, 0, 93, 95), fill=rgb(0x1B1730))
+    for y in range(0, high - 3, 6):
+        d.rectangle((0, y, 93, y + 4), fill=STEEL[3])
+        d.line((0, y, 93, y), fill=STEEL[5])
+        d.line((0, y + 4, 93, y + 4), fill=STEEL[2])
+        d.line((0, y + 5, 93, y + 5), fill=STEEL[0])
+    return o
+
+
+def sea_road(piece):
+    """The open sea, going by: the sky, the water far off and the water near, each a picture that comes again"""
+    horizon, near, width = 66, 112, 1024
+    sky = piece("Animations/BG/Level08/Level08Texture", (1172, 1219, 1172 + 589, 1219 + 288)).crop((0, 0, 589, 110))
+    above = clear(1178, 256)
+    put(above, sky, 0, horizon - 110)
+    put(above, mirrored(sky), 589, horizon - 110)
+    above.paste((0, 0, 0, 0), (0, horizon, above.width, 256))
+    water = clear(width, 256)
+    sea(water, horizon, 256, rgb(0x3F8FD6), rgb(0x2B86CE), rgb(0xBDF2F4), 8)
+    d, r = ImageDraw.Draw(water), random.Random(12)
+    d.line((0, horizon, width, horizon), fill=rgb(0xCDEFF8))
+    for _ in range(46):                              # (crests, near by)
+        x, y = r.randrange(width - 60), r.randrange(near + 8, 250)
+        w = 14 + (y - near) // 4
+        d.line((x, y, x + w, y), fill=rgb(0xF4FFFF))
+        d.line((x + 3, y + 1, x + w + 6, y + 1), fill=rgb(0x86D2EE))
+        d.line((x + 6, y + 2, x + w + 2, y + 2), fill=rgb(0x2360A8))
+    far, close = water.copy(), water.copy()
+    far.paste((0, 0, 0, 0), (0, near, width, 256))
+    close.paste((0, 0, 0, 0), (0, 0, width, near))
+    return above, far, close
+
+
+def splash(step):
+    o = clear(40, 34)
+    d = ImageDraw.Draw(o)
+    high, wide = ((10, 8), (24, 13), (18, 17), (6, 19))[step]
+    for k in range(-3, 4):
+        x, top = 20 + k * wide // 3, 31 - int(high * (1 - abs(k) / 4.5))
+        d.line((20 + k * 2, 32, x, top), fill=rgb(0x5FB9E6), width=4)
+        d.line((20 + k * 2, 32, x, top + 2), fill=rgb(0xF4FFFF), width=2)
+        d.rectangle((x - 1, top - 4, x, top - 3), fill=rgb(0xF4FFFF))
+    d.ellipse((20 - wide, 29, 20 + wide, 33), outline=rgb(0xBDF2F4))
+    return o
+
+
+def mine(spikes):
+    """A floating mine, its spikes in or out"""
+    o = clear(34, 34)
+    d = ImageDraw.Draw(o)
+    reach = 15 if spikes else 12
+    for k in range(8):
+        a = k * math.pi / 4 + .39
+        x, y = 17 + math.cos(a) * reach, 17 + math.sin(a) * reach
+        d.line((17, 17, x, y), fill=INK, width=5)
+        d.line((17, 17, x, y), fill=STEEL[4], width=2)
+    d.ellipse((6, 6, 28, 28), fill=INK)
+    d.ellipse((7, 7, 27, 27), fill=rgb(0x5E4A78))
+    d.ellipse((8, 8, 23, 21), fill=rgb(0x8A74A6))
+    d.ellipse((10, 9, 17, 14), fill=rgb(0xD9CCEC))
+    d.rectangle((7, 17, 27, 19), fill=rgb(0xF2C14A))
+    d.line((7, 20, 27, 20), fill=rgb(0xA8702E))
+    d.ellipse((14, 15, 20, 21), fill=INK)
+    d.ellipse((15, 16, 19, 20), fill=rgb(0xFF5A4C if spikes else 0x8E2A3C))
+    return o
+
+
+def blast(step):
+    """An explosion, in five pictures"""
+    o = clear(84, 84)
+    d, r = ImageDraw.Draw(o), random.Random(3)
+    size = (13, 23, 29, 30, 26)[step]
+    colors = ((0xF0803C, 0xFFC84A, 0xFFF6C8), (0xE0553A, 0xFFB03C, 0xFFF0A8), (0xB4443E, 0xF0803C, 0xFFD25A),
+              (0x5A4A62, 0x9C4A44, 0xF0803C), (0x4D4558, 0x6E6478, 0))[step]
+    for scale, c in zip((1, .74, .44), colors):
+        if c and step < 4:
+            d.ellipse((42 - size * .6 * scale, 42 - size * .6 * scale, 42 + size * .6 * scale, 42 + size * .6 * scale), fill=rgb(c))
+        for k in range(9):
+            a = k * .698 + step * .3
+            far, w = size * (.56 + .2 * (k * 5 % 9) / 8) * scale, size * (.34 + .16 * (k * 7 % 9) / 8) * scale
+            x, y = 42 + math.cos(a) * far, 42 + math.sin(a) * far * .9
+            if c and not (step == 4 and k % 3 == 0):
+                d.ellipse((x - w, y - w, x + w, y + w), fill=rgb(c))
+    for _ in range(9):
+        a, far = r.uniform(0, 6.28), size * r.uniform(1, 1.35)
+        x, y = 42 + math.cos(a) * far, 42 + math.sin(a) * far
+        d.rectangle((x - 1, y - 1, x + 1, y + 1), fill=rgb(0xFFD25A if step < 3 else 0x5A4A62))
+    return o
+
+
+def far_ship():
+    """The battleship, still far off"""
+    o = clear(104, 30)
+    d = ImageDraw.Draw(o)
+    hull, light, dark = STEEL[1], STEEL[2], STEEL[0]
+    d.polygon([(0, 19), (103, 19), (97, 28), (9, 28)], fill=hull)
+    d.line((0, 19, 103, 19), fill=light)
+    d.polygon([(40, 19), (44, 9), (70, 9), (76, 19)], fill=hull)
+    d.rectangle((50, 3, 62, 9), fill=hull)
+    d.line((44, 9, 70, 9), fill=light)
+    d.line((56, 0, 56, 3), fill=dark)
+    for x in (20, 86):
+        d.polygon([(x - 7, 19), (x - 4, 15), (x + 5, 15), (x + 8, 19)], fill=hull)
+        d.line((x - 15, 15, x - 4, 16), fill=dark)
+    d.rectangle((48, 12, 66, 13), fill=rgb(0xF2C14A))
+    d.line((4, 28, 99, 28), fill=rgb(0xCDEFF8))
+    return o
+
+
+def sea_figures(piece):
+    wet = [(4, (splash(k), -20, -31), None) for k in range(4)]
+    closed, spiked = mine(False), mine(True)
+    at = -17, -34, (12, 30)
+    return {
+        0x20: (False, wet),
+        0x21: (False, [(0, (closed, *at), None)]),                              # a mine comes up
+        0x22: (True, [(8, (closed, *at), (0, 2, 7, 12, 30)), (8, (spiked, *at), (0, 2, 7, 15, 30))]),
+        0x23: (False, [(4, (blast(k), -42, -60), None) for k in range(5)]),
+        0x24: (False, [(0, (far_ship(), -52, -28), None)]),
+        # the divers', whose pictures are Shredder's Revenge's
+        0x28: (False, [(18, None, (0, 20, 7, 14, 40))]),
+        0x29: (False, [(0, None, (0, 20, 7, 16, 40))]),
+        0x2A: (False, nothing(0)),
+    }
+
+
+def dome(step, lit=False):
+    """A gun turret out of the deck's upper ledge: how far it's up, of three"""
+    o = clear(68, 30)
+    d = ImageDraw.Draw(o)
+    d.polygon([(0, 22), (8, 15), (59, 15), (67, 22), (59, 29), (8, 29)], fill=STEEL[0])
+    d.polygon([(4, 22), (10, 17), (57, 17), (63, 22), (57, 27), (10, 27)], fill=rgb(0x17142A))
+    if step == 0:
+        d.polygon([(6, 22), (11, 18), (56, 18), (61, 22)], fill=STEEL[2])
+        return o
+    top = (0, 12, 1)[step]
+    d.polygon([(5, 23), (13, top + 5), (24, top), (43, top), (54, top + 5), (62, 23), (55, 27), (12, 27)], fill=RED[0], outline=INK)
+    d.polygon([(24, top + 1), (43, top + 1), (46, 26), (21, 26)], fill=RED[1])
+    d.polygon([(14, top + 6), (23, top + 2), (20, 25), (9, 23)], fill=rgb(0xA83050))
+    d.line((25, top + 1, 42, top + 1), fill=RED[2], width=2)
+    d.line((14, top + 6, 23, top + 2), fill=RED[2])
+    if step == 2:
+        for x, y, r in ((33, 14, 7), (15, 16, 5), (52, 16, 5)):
+            d.ellipse((x - r, y - r, x + r, y + r), fill=INK)
+            d.ellipse((x - r + 1, y - r + 1, x + r - 1, y + r - 1), outline=STEEL[3])
+            d.ellipse((x - r + 3, y - r + 3, x + r - 3, y + r - 3), fill=rgb(0xFFC84A if lit else 0x0E0B1C))
+    return o
+
+
+def deck_gun(step, fires=False):
+    """The gun under a trapdoor in the deck: shut, half up, up. It looks left"""
+    o = clear(66, 46)
+    d = ImageDraw.Draw(o)
+    d.polygon([(18, 32), (54, 32), (63, 44), (27, 44)], fill=STEEL[0])
+    d.polygon([(21, 34), (53, 34), (59, 42), (29, 42)], fill=rgb(0x17142A if step else 0x74769A))
+    if not step:
+        return o
+    up = (0, 9, 19)[step]
+    d.rectangle((37, 40 - up, 44, 39), fill=STEEL[1], outline=INK)
+    d.line((39, 40 - up, 39, 38), fill=STEEL[4])
+    top = 32 - up
+    d.polygon([(18, top + 3), (24, top - 4), (54, top - 4), (58, top + 2), (54, top + 9), (24, top + 9)], fill=RED[1], outline=INK)
+    d.line((25, top - 3, 53, top - 3), fill=RED[2], width=2)
+    d.polygon([(25, top + 5), (54, top + 5), (53, top + 8), (25, top + 8)], fill=RED[0])
+    for y in (top - 1, top + 4):
+        d.rectangle((7, y, 22, y + 3), fill=STEEL[2], outline=INK)
+        d.line((8, y + 1, 21, y + 1), fill=STEEL[5])
+    if fires:
+        for size, c in ((7, 0xFF9A3C), (4, 0xFFF0A8)):
+            d.polygon([(7, top + 3 - size), (10, top + 3), (7, top + 3 + size), (7 - size, top + 3)], fill=rgb(c))
+    return o
+
+
+def red_hatch(open_):
+    """A red hatch's lid up, what's under it dark"""
+    o = clear(56, 50)
+    d = ImageDraw.Draw(o)
+    d.ellipse((3, 30, 53, 49), fill=STEEL[0])
+    d.ellipse((5, 32, 51, 48), fill=rgb(0x0E0B1C))
+    d.arc((5, 32, 51, 48), 20, 160, fill=STEEL[4])
+    d.line((18, 35, 18, 46), fill=STEEL[2])
+    d.line((36, 35, 36, 46), fill=STEEL[2])
+    for y in (37, 41, 45):
+        d.line((18, y, 36, y), fill=STEEL[2])
+    high = 30 if open_ else 15
+    d.ellipse((5, 36 - high, 51, 37), fill=INK)
+    d.ellipse((7, 37 - high, 49, 36), fill=RED[0])
+    d.ellipse((11, 39 - high, 45, 34), outline=RED[1], width=2)
+    return o
+
+
+def open_door(step):
+    """A tower door sliding up out of the way"""
+    o = clear(48, 80)
+    d = ImageDraw.Draw(o)
+    d.rounded_rectangle((0, 0, 47, 79), 6, fill=STEEL[0])
+    d.rounded_rectangle((2, 2, 45, 79), 5, fill=rgb(0x120E22))
+    d.polygon([(2, 79), (45, 79), (38, 66), (10, 66)], fill=rgb(0x2C2946))
+    d.line((10, 20, 10, 66), fill=rgb(0x2C2946))
+    d.line((38, 20, 38, 66), fill=rgb(0x2C2946))
+    if step == 0:
+        d.rounded_rectangle((3, 2, 44, 38), 4, fill=STEEL[3])
+        d.line((4, 38, 43, 38), fill=STEEL[5])
+    return o
+
+
+def rolled(wall, high):
+    """The bay's shutter, so much of it down, and the wall above it: both before whoever's behind"""
+    o = clear(98, 118)
+    o.paste(wall, (0, 0))
+    if high:
+        o.alpha_composite(shutter().crop((0, 96 - high, 94, 96)), (2, 22))
+    d = ImageDraw.Draw(o)
+    d.rectangle((2, 20 + high, 95, 23 + high), fill=STEEL[1])
+    d.line((2, 20 + high, 95, 20 + high), fill=STEEL[5])
+    return o
+
+
+def bay_inside():
+    o = clear(98, 98)
+    d = ImageDraw.Draw(o)
+    d.rectangle((0, 0, 97, 97), fill=rgb(0x120E22))
+    d.polygon([(2, 97), (95, 97), (80, 80), (17, 80)], fill=rgb(0x332F50))
+    for x in (17, 80):
+        d.line((x, 8, x, 80), fill=rgb(0x2C2946))
+    d.ellipse((38, 4, 59, 10), fill=rgb(0x8A7A4A))
+    return o
+
+
+def pipe(angle, length=78):
+    """What Groundchuck pulls off the wall, leaning so; its middle is the picture's"""
+    size = length + 14
+    o, d = clear(size, size), None
+    d = ImageDraw.Draw(o)
+    c, s, m = math.cos(math.radians(angle)), math.sin(math.radians(angle)), size / 2
+    for wide, color in ((11, INK), (9, rgb(0x86305E)), (7, rgb(0xC04468)), (5, rgb(0xE8697C)), (2, rgb(0xFFD9D2))):
+        half, k = length / 2 - (0 if wide == 11 else 2), -2 if wide == 2 else -1 if wide == 5 else 0
+        x, y = m + s * k, m + c * k
+        d.line((x - c * half, y + s * half, x + c * half, y - s * half), fill=color, width=wide)
+    for at in (-.28, .3):                            # (its rings)
+        x, y = m + c * length * at, m - s * length * at
+        d.line((x - s * 6, y - c * 6, x + s * 6, y + c * 6), fill=INK, width=7)
+        d.line((x - s * 5, y - c * 5, x + s * 5, y + c * 5), fill=STEEL[3], width=4)
+    return o
+
+
+def swung():
+    """It brought round before him, with what the eye sees of its way"""
+    o = clear(150, 96)
+    d = ImageDraw.Draw(o)
+    for k, c in enumerate((0xFFD9D2, 0xFFFFFF, 0xFFC0C8)):
+        d.arc((6 + k * 5, 4 + k * 4, 132 - k * 3, 92 - k * 5), 150, 285, fill=rgb(c), width=3)
+    i = pipe(188, 88)
+    put(o, i, 2, 46 - i.height // 2)
+    return o
+
+
+def torn(wall):
+    """The wall where the second pipe was: its two ends, bent"""
+    o = clear(14, 84)
+    o.paste(wall, (0, 0))
+    d = ImageDraw.Draw(o)
+    for y, k in ((0, 1), (83, -1)):
+        d.rectangle((2, min(y, y + 9 * k), 11, max(y, y + 9 * k)), fill=INK)
+        for a, c in enumerate((0xF4A0A8, 0xFFD9D2, 0xE8697C, 0xE8697C, 0xC04468, 0xC04468, 0x86305E, 0x86305E)):
+            d.line((3 + a, y, 3 + a, y + (8 - a % 3 * 2) * k), fill=rgb(c))
+    return o
+
+
+def ship_figures(piece):
+    whole = ship(piece)[0]
+    bay = 1920
+    above = whole.crop((bay - 2, 0, bay + 96, 22))
+    beside = whole.crop((bay + 74 + 46, 24, bay + 74 + 46 + 1, 24 + 84)).resize((14, 84), Image.Resampling.NEAREST)
+    down = [rolled(above, h) for h in range(96, 0, -8)] + [rolled(above, 6)]
+    at = lambda i, x, y, *hit: (i, x, y, *hit)
+    ball = []
+    for k in range(2):
+        o = clear(20, 20)
+        d = ImageDraw.Draw(o)
+        for r, c in ((9 - k, 0xF0803C), (7, 0xFFC84A), (4 + k, 0xFFF6C8)):
+            d.ellipse((10 - r, 10 - r, 9 + r, 9 + r), fill=rgb(c))
+        ball.append(o)
+    shot = clear(18, 7)
+    d = ImageDraw.Draw(shot)
+    d.rounded_rectangle((0, 0, 17, 6), 3, fill=rgb(0xF0803C))
+    d.rounded_rectangle((1, 1, 13, 5), 2, fill=rgb(0xFFF0A8))
+    held, low, high_, wide = pipe(112), pipe(165), pipe(62), swung()
+    placed = lambda i, x, y: (i, x - i.width // 2, y - i.height // 2)
+    gun = lambda step, fires=False: (deck_gun(step, fires), -40, -40, (24, 40))
+    turret = lambda step, lit=False: (dome(step, lit), -34, -28, (30, 28))
+    door = lambda step: (open_door(step), -24, -79)
+    lid = lambda up: (red_hatch(up), -28, -40)
+    return {
+        0x23: (False, [(4, (blast(k), -42, -60), None) for k in range(5)]),
+        0x30: (False, [(11, turret(0), None), (11, turret(1), None), (1, turret(2), None)]),
+        0x31: (False, [(0, turret(2), None)]),
+        0x32: (False, [(8, turret(2, True), None), (1, turret(2), None)]),
+        0x33: (True, [(5, (ball[0], -10, -10), (0, -6, 8, 8, 14)), (5, (ball[1], -10, -10), (0, -6, 8, 8, 14))]),
+        0x34: (False, [(0, (deck_gun(0), -40, 6), None)]),
+        0x35: (False, [(7, gun(1), None), (6, gun(2), None)]),
+        0x36: (False, [(5, gun(2, True), None), (1, gun(2), None)]),
+        0x37: (False, [(9, gun(1), None)]),
+        0x38: (False, [(0, (shot, -9, -3), (0, -4, 6, 9, 10))]),
+        0x39: (False, [(6, lid(False), None), (1, lid(True), None)]),
+        0x3A: (False, [(8, lid(False), None)]),
+        0x3B: (False, [(6, door(0), None), (1, door(1), None)]),
+        0x3C: (False, [(6, door(0), None)]),
+        0x3D: (False, [(0, (bay_inside(), -49, -88), None)]),
+        0x3E: (False, [(12, (i, -49, -119), None) for i in down]),               # the shutter up
+        0x3F: (False, [(12, (i, -49, -119), None) for i in reversed(down)]),     # and down
+        0x40: (False, [(0, (torn(beside), -7, -84), None)]),
+        0x41: (False, [(0, placed(held, -32, -66), None)]),                      # the pipe on his shoulder
+        0x42: (False, [(0, placed(low, 50, -42), None)]),                        # ...as he charges
+        0x43: (False, [(9, placed(high_, 8, -104), None), (4, (wide, -112, -98), (-58, 24, 14, 46, 44)),
+                       (5, placed(pipe(200), -62, -42), (-56, 20, 14, 40, 40)), (8, placed(pipe(200), -62, -38), None)]),
+        # Groundchuck's, whose pictures are Shredder's Revenge's
+        0x50: (False, nothing(0)),                # stands
+        0x51: (True, nothing(50)),                # walks
+        0x52: (False, nothing(26)),               # about to charge
+        0x53: (True, [(25, None, (-26, 10, 12, 30, 60))]),
+        0x54: (False, nothing(30)),               # stops, out of breath
+        0x55: (False, nothing(26)),               # swings the pipe
+        0x56: (False, nothing(16)),               # hit
+        0x57: (False, nothing(30)),               # falls
+        0x58: (False, nothing(60)),               # lies there
+        0x59: (False, nothing(40)),               # pulls at the pipe
     }
