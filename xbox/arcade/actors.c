@@ -191,7 +191,12 @@ void deleteIfGone(Arc* o)
 
 bool arcSoldier(int kind, int x, int y, int z)
 {
-	return arcSpawnSoldier(gWorld.scene, kind, (float)x / 256, (float)gWorld.floorBase - (float)y / 256, (float)z / 256) != NULL;
+	return arcSpawnSoldier(gWorld.scene, kind, (float)x / 256, (float)gWorld.floorBase - (float)y / 256, (float)z / 256, false) != NULL;
+}
+
+bool arcDropSoldier(int kind, int x, int y, int z)
+{
+	return arcSpawnSoldier(gWorld.scene, kind, (float)x / 256, (float)gWorld.floorBase - (float)y / 256, (float)z / 256, true) != NULL;
 }
 
 void arcBecomeSoldier(Arc* o, int kind)
@@ -604,6 +609,8 @@ static void show(Arc* o)
 
 static ArcThink thinkOf(int kind)
 {
+	if (kind >= ARC_THIRD)
+		return arcThirdThink(kind);
 	if (kind >= ARC_SEQUEL)
 		return arcTimeThink(kind);
 	ArcThink think = arcHazardThink(kind);
@@ -655,7 +662,7 @@ static void tick(Arc* o)
 		return;
 	if (o->step == step && o->anim == anim)
 		tickAnim(o);
-	bool walled = (o->kind == 0x116 || o->kind == 0x11B || o->kind == 0x11C || o->kind == 0x177 || o->kind == 0x11D) && o->st > 1; // (his leaps are at the player: into neither the walls nor the next street)
+	bool walled = (o->kind == 0x116 || o->kind == 0x11B || o->kind == 0x11C || o->kind == 0x177 || o->kind == 0x11D || o->kind >= ARC_THIRD) && o->boss && o->st > 1; // (his leaps are at the player: into neither the walls nor the next street)
 	if (((o->boss && o->st == 2) || walled) && o->kind != 0x5C && o->kind != 0x65) { // (a boss walks about on the screen, not off it)
 		int low = (zone.x + 24) * 256, high = (zone.x + zone.w - 24) * 256;
 		o->x = o->x < low ? low : o->x > high ? high : o->x;
@@ -743,7 +750,7 @@ void actorsStart(Scene* s, int area, int floorBase, const uint32_t* keys, int ke
 	for (int kind = 0; kind < ARC_KINDS && n < BOSS_KINDS; kind++) {
 		char name[24];
 		snprintf(name, sizeof(name), "Arcade\\Boss%02x", kind);
-		int p = (kind < ARC_SEQUEL ? arcBossThink(kind) != NULL : arcTimeBoss(kind)) ? scenePoolIndex(s, name) : -1;
+		int p = (kind < ARC_SEQUEL ? arcBossThink(kind) != NULL : kind < ARC_THIRD ? arcTimeBoss(kind) : arcThirdBoss(kind)) ? scenePoolIndex(s, name) : -1;
 		Enemy* e;
 		while (p >= 0 && n < BOSS_KINDS && (e = takePuppet(s, p))) {
 			gActors.bossKinds[n] = (uint16_t)kind;

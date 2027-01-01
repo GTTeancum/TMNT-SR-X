@@ -16,7 +16,8 @@ enum { AC_LEFT = 8, AC_RIGHT = 0x10 /* at the screen's edge */, AC_SHADOW = 0x80
 #define REACT_KNOCKDOWN 7
 #define ARC_OBJECTS     64
 #define ARC_SEQUEL      0x100
-#define ARC_KINDS       0x200
+#define ARC_THIRD       0x200 // (The Manhattan Project's)
+#define ARC_KINDS       0x300
 #define ARC_NO_COLOUR   0xFF
 #define ZOOM_FULL       0x4F
 
@@ -75,6 +76,7 @@ typedef struct {
 	Scene* scene;
 	int    area, rank, frame, players;
 	bool   sequel;               // Turtles in Time
+	bool   third;                // The Manhattan Project
 	int    enemies, bosses;      // (enemies: soldiers and objects that count as one)
 	int    scroll, scrollEnd, floorBase;
 	bool   allClear;             // 6131d: the last boss is down, the rest leave
@@ -124,6 +126,7 @@ Arc* arcParent(const Arc* o);
 Arc* arcFind(int kind);                          // the one of its kind
 void arcBecomeSoldier(Arc* o, int kind);         // it's an enemy from here on, one of Shredder's Revenge's
 bool arcSoldier(int kind, int x, int y, int z);  // one more of those
+bool arcDropSoldier(int kind, int x, int y, int z); // ...who falls from there first
 void setHurt(Arc* o, int react, int life, int stun, int dmgA, int dmgB, int depthW); // (180e0)
 void startAttack(Arc* o, int react, int dmgA, int dmgB);
 void moveAll(Arc* o);                            // by its speeds
@@ -151,6 +154,9 @@ ArcThink arcHazardThink(int kind);               // hazards.c
 ArcThink arcBossThink(int kind);                 // bosses.c
 ArcThink arcTimeThink(int kind);                 // time.c: Turtles in Time's, bosses and all
 bool arcTimeBoss(int kind);
+ArcThink arcThirdThink(int kind);                // manhattan.c: The Manhattan Project's
+bool arcThirdBoss(int kind);
+const char* arcThirdSprite(const Arc* o);
 const char* arcTimeSprite(const Arc* o);
 const char* arcBossSprite(const Arc* o);            // the SR animation for a boss as it is now, NULL for none
 
@@ -162,5 +168,5 @@ void actorsStop(void);
 int  actorsBosses(void);                         // the bosses still in
 int  actorsOf(int kind);                         // how many of a kind are in
 int  actorsTargets(SceneObject** out, int max);  // what can be hit (the test build's player)
-SceneObject* arcSpawnSoldier(Scene* s, int kind, float x, float y, float z); // (arcade.c's)
+SceneObject* arcSpawnSoldier(Scene* s, int kind, float x, float y, float z, bool falls); // (arcade.c's)
 int  arcSoldiersIn(void);

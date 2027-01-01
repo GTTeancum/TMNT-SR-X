@@ -1,4 +1,4 @@
-"""Build a bonus campaign's stages (TMNT Arcade's from tmnt.zip, Turtles in Time's from tmnt2.zip) from the player's own ROM set and the converted game's exports.
+"""Build a bonus campaign's stages (TMNT Arcade's from tmnt.zip, Turtles in Time's from tmnt2.zip, The Manhattan Project's from its NES ROM) from the player's own ROM and the converted game's exports.
 
 Usage: python xbox/arcade/build_campaign.py tmnt.zip --game <PC game dir> --work <converter work dir> --data <TMN3DS data dir>
 
@@ -27,11 +27,12 @@ from tmnt_rom import TmntRom  # noqa: E402
 
 import areas as arcade_areas  # noqa: E402
 import boss_colors  # noqa: E402
+import manhattan  # noqa: E402
 import scenes as arcade_scenes  # noqa: E402
 import sprites as arcade_sprites  # noqa: E402
 import time_areas  # noqa: E402
 
-FIRST_STAGE, FIRST_TIME_STAGE = 21, 41
+FIRST_STAGE, FIRST_TIME_STAGE, FIRST_THIRD_STAGE = 21, 41, 61
 
 # Arcade soldier kind: Shredder's Revenge's in its place
 ENEMIES = {
@@ -43,6 +44,7 @@ ENEMIES = {
     0x10C: "StoneWarrior", 0x10D: "StoneWarrior", 0x10E: "StoneWarrior", 0x10F: "StoneWarriorGrenadier", 0x110: "StoneWarriorGrenadier",
     0x111: "StoneWarriorGrenadier", 0x112: "StoneWarriorGrenadier",
     0x154: "FootArbalest",
+    **{manhattan.THIRD | kind: name for kind, name in manhattan.SOLDIERS.items()},
 }
 POOL_SIZE = 8
 PUPPETS = 36  # (actors.c's)
@@ -57,6 +59,7 @@ BOSSES = {
     0x177: ("Bosses\\Leatherhead\\Leatherhead", 0, 1), 0x113: ("Bosses\\Krang\\Krang", 0, 1), 0x114: ("Bosses\\Krang\\Krang", 0, 1),
     0x11D: ("Bosses\\Shredder\\Shredder", 0, 1),
     0x11B: ("Bosses\\Tokka\\Tokka", 0, 1), 0x11C: ("Bosses\\Rahzar\\Rahzar", 0, 1),
+    manhattan.ROCKSTEADY: ("Bosses\\Rocksteady\\Rocksteady", 0, 1),
 }
 
 
@@ -86,9 +89,9 @@ def stage_doc(template, scene, art, area, intro):
                    {"type": "PlayerSpawnPoint", "name": "ArcadeStart", "pos": player_start(area), "priority": "Default",
                     "startActive": True, "baseScene": False}])
     doc["textures"] = [{
-        "common": {"type": "TextureGameObject", "name": name, "pos": [x, 0, 0], "priority": priority, "startActive": True,
-                   "baseScene": True},
-        "texture": name, "crop": [0, 0, 0, 0], "origin": [0, 0], "parallax": [parallax, 0], "flipH": False, "flipV": False,
+        "common": {"type": "TextureGameObject", "name": name, "pos": [*(x if isinstance(x, list) else (x, 0)), 0], "priority": priority,
+                   "startActive": True, "baseScene": True},
+        "texture": name, "crop": [0, 0, 0, 0], "origin": [0, 0], "parallax": list(parallax) if isinstance(parallax, tuple) else [parallax, 0], "flipH": False, "flipV": False,
         "rotation": 0, "color": [255, 255, 255, 255], "translucent": False} for name, priority, parallax, x in art]
     return doc
 
@@ -226,14 +229,14 @@ def crowd_word(crowds):
     return sum(min(n - 1, 7) << 3 * i for i, n in enumerate(crowds[:5]))
 
 
-def spawn_file(spawns, area, pools, soldiers, animations, counts, following, offsets, cycles, sequel=False, crowds=()):
+def spawn_file(spawns, area, pools, soldiers, animations, counts, following, offsets, cycles, sequel=False, crowds=(), third=False):
     road = bool(area.layers)
     end = area.length if road else area.width
-    base = SEQUEL if sequel else 0
+    base = manhattan.THIRD if third else SEQUEL if sequel else 0
     table = bytes(pools.index(ENEMIES[k]) if k in soldiers else 0xFF for k in range(base, base + 128))
     passing = (area.passing, area.back[0].shape[1]) if sequel and area.passing else (0, 0)
     out = struct.pack("<IHHHHHHhBBHHhhHHhHHH", 0x43524154, 5, len(pools), len(spawns), following, 0 if road else getattr(area, "start", 0) + 352, end, area.floor_base,
-                      area.area + (time_areas.AREA if sequel else 0), area.last or 0, *counts, area.rate if road else 0, area.exit, len(cycles), crowd_word(crowds), *passing, getattr(area, "endless", 0), 0) + table
+                      area.area + (manhattan.AREA if third else time_areas.AREA if sequel else 0), area.last or 0, *counts, area.rate if road else 0, area.exit, len(cycles), crowd_word(crowds), *passing, getattr(area, "endless", 0), manhattan.AT_ONCE if third else 0) + table
     for kind in pools:
         out += f"Arcade\\{kind}".encode().ljust(48, b"\0")
     out += animations
@@ -273,10 +276,12 @@ def main():
     import pack_stages
 
     import pack_anims
-    with zipfile.ZipFile(options.rom) as z:
-        sequel = any(Path(n).name.startswith("063uaa") for n in z.namelist())
-    rom = (Tmnt2Rom if sequel else TmntRom)(options.rom)
-    first = FIRST_TIME_STAGE if sequel else FIRST_STAGE
+    third, sequel = not zipfile.is_zipfile(options.rom), False
+    if not third:
+        with zipfile.ZipFile(options.rom) as z:
+            sequel = any(Path(n).name.startswith("063uaa") for n in z.namelist())
+    rom = (manhattan.Tmnt3Rom if third else Tmnt2Rom if sequel else TmntRom)(options.rom)
+    first = FIRST_THIRD_STAGE if third else FIRST_TIME_STAGE if sequel else FIRST_STAGE
     models = enemy_models(work)
     level_template = read_json(work / "level/Stage_01.json")
     stage_template = read_json(work / "stages" / (level_template["scene"].replace("\\", "/") + ".json"))
@@ -284,7 +289,7 @@ def main():
     load_texture = xnb.load_texture
     xnb.load_texture = lambda path: art[Path(path).stem] if Path(path).stem in art else load_texture(path)
     clothes = soldier_clothes(options.game, models)
-    sounds, ported = [], (time_areas if sequel else arcade_areas).areas(rom)
+    sounds, ported = [], manhattan.areas(rom, load_texture, options.game) if third else (time_areas if sequel else arcade_areas).areas(rom)
     for place, area in enumerate(ported):
         number = first + place
         following = number + 1 if place + 1 < len(ported) else 0
@@ -293,7 +298,7 @@ def main():
         scene = f"2d\\Level\\Scene2d\\Stage\\Stage_{number}\\Arcade_{number}"
         art[f"Arcade_{number}"] = area.art
         pictures = [(f"Arcade_{number}", "BG/Main Ground" if not area.layers else "BG/Background 09", 0, 0)]
-        if sequel and area.back:
+        if (sequel or third) and area.back:
             art[f"Back_{number}"], *moved = area.back
             pictures[:0] = [(f"Back_{number}", "BG/Background 09", *moved)] * (2 if area.passing else 1)  # (one after the other)
         if area.front is not None:
@@ -310,21 +315,25 @@ def main():
         if area.layers:
             road_pictures(area, number, data, pack_anims)
 
-        spawns = rom.spawns(area.area)
-        if not sequel:
+        spawns = manhattan.spawns(rom, area) if third else rom.spawns(area.area)
+        if not sequel and not third:
             spawns = sorted(spawns + area.extra, key=lambda s: s.scroll)
         kinds = {s.kind for s in spawns} | ({area.last, area.exit} - {0, None})
-        if not sequel:
+        if not sequel and not third:
             kinds |= ({0xF3, 0x11} if area.area == 1 else {0x54} if area.area == 7 else set()) | ({0xF0} if area.area < 2 else set())
-        figures, animations, counts, objects, soldiers, names, missing = arcade_sprites.area_sprites(
-            rom, area.area, kinds, [k for k in BOSSES if k not in (0x0F, 0x65)], clothes)  # (more doubles than bodies; Krang's head is the arcade's)
+        if third:
+            figures, animations, counts, names = manhattan.figures(area)
+            objects, soldiers, missing = {k for k in kinds if k & 0x80}, {manhattan.PLAIN}, []
+        else:
+            figures, animations, counts, objects, soldiers, names, missing = arcade_sprites.area_sprites(
+                rom, area.area, kinds, [k for k in BOSSES if k not in (0x0F, 0x65)], clothes)  # (more doubles than bodies; Krang's head is the arcade's)
         if missing:
             print(f"  nothing at {' '.join(hex(k) for k in missing)}")
         figures.pack(f"Stage_{number}", pack_anims, data, f"anim/Arcade/Stage_{number}.anm")
         (data / "arcade").mkdir(exist_ok=True)
         for ahead in range(1 if following else 2):   # (a film has the sounds of the stage it's before, the ending the last one's)
             before = area.area + ahead + (SEQUEL if sequel else 0)
-            if before in arcade_scenes.SCENES:
+            if not third and before in arcade_scenes.SCENES:
                 film, heard = arcade_scenes.film(rom, before, f"Stage_{number}")
                 (data / "arcade" / f"Stage_{number + ahead}.flm").write_bytes(film)
                 print(f"  its scene: {len(film) / 1048576:.1f} MB")
@@ -341,7 +350,7 @@ def main():
         (data / "arcade").mkdir(exist_ok=True)
         (data / "arcade" / f"Stage_{number}.arc").write_bytes(
             spawn_file(spawns, area, used, soldiers, animations, counts, following,
-                       rom.offset, rom.scenery_cycles(area.area), sequel, rom.crowds(area.area) if sequel else ()))
+                       rom.offset, rom.scenery_cycles(area.area), sequel, rom.crowds(area.area) if sequel else (), third))
         print(f"Stage {number}: area {area.area}, {area.width}x{area.height}, {len(spawns)} spawns, {len(figures.frames)} figures; left out: " +
               (" ".join(f"{k:02x}" for k in sorted(kinds - objects - soldiers)) or "nothing"))
         scene_json = work / f"arcade_scene_{number}.json"  # (its music)

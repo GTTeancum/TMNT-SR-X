@@ -99,6 +99,43 @@ def capture(pid, target):
     return f"{target.name} {w}x{h}, {len(image.getcolors(w * h))} colors{covers}"
 
 
+def resize(pid, width, height, deadline):
+    """Give the process's window a picture this large, in real pixels, in the middle of the screen. Never takes the focus.
+    (xemu may open smaller than its config's startup_size)"""
+    user = ctypes.WinDLL("user32")
+    user.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+    outer, inner, work, found = wintypes.RECT(), wintypes.RECT(), wintypes.RECT(), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(window, _):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user.IsWindowVisible(window):
+            user.GetClientRect(window, ctypes.byref(inner))
+            found.append((inner.right * inner.bottom, window))
+        return True
+
+    while not found or not max(found)[0]:
+        if time.monotonic() > deadline:
+            return "no visible window to resize"
+        time.sleep(0.2)
+        found.clear()
+        user.EnumWindows(each, 0)
+    window = max(found)[1]
+    user.GetWindowRect(window, ctypes.byref(outer))
+    user.GetClientRect(window, ctypes.byref(inner))
+    user.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)  # (the screen without the taskbar)
+    w = width + outer.right - outer.left - inner.right
+    h = height + outer.bottom - outer.top - inner.bottom
+    if w > work.right - work.left or h > work.bottom - work.top:
+        return f"{width}x{height} doesn't fit this screen: left as it is"
+    user.SetWindowPos(window, None, (work.left + work.right - w) // 2, (work.top + work.bottom - h) // 2, w, h, 0x14)
+    user.GetClientRect(window, ctypes.byref(inner))
+    return f"window {inner.right}x{inner.bottom}"
+
+
 def profile(samples, symbols):
     """Where the processor was, by function: a count of the program's own symbols (main.map)."""
     import bisect
@@ -121,6 +158,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--seconds", type=float, default=40)
     p.add_argument("--shots", default="", help="seconds at which to take a screenshot, comma separated")
+    p.add_argument("--window", help="the picture's size on the screen in real pixels, such as 1920x1440")
     p.add_argument("--profile", type=Path, help="the build's main.map: sample the processor, to profile.txt")
     p.add_argument("--profile-from", type=float, default=60, help="seconds after which to sample")
     a = p.parse_args()
@@ -145,6 +183,8 @@ def main():
     samples = []
     try:
         qmp = Qmp(port, start + 20)
+        if a.window:
+            print(resize(xemu.pid, *map(int, a.window.split("x")), start + 20), flush=True)
         for when in sorted(float(s) for s in a.shots.split(",") if s) + [a.seconds]:
             while a.profile and time.monotonic() - start < when - 0.1 and xemu.poll() is None:
                 if time.monotonic() - start >= a.profile_from:

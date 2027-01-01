@@ -7,17 +7,20 @@
 #include "stage.h"
 
 // The campaign picked in the main menu (none: the game's own modes)
-enum { ARCADE_NONE, ARCADE_TMNT, ARCADE_TURTLES_IN_TIME, ARCADE_CAMPAIGNS };
+enum { ARCADE_NONE, ARCADE_TMNT, ARCADE_TURTLES_IN_TIME, ARCADE_MANHATTAN, ARCADE_CAMPAIGNS };
 extern int gArcadeCampaign;
 
-// Their stages, numbered past the game's own: Stage_21 on, Stage_41 on
+// Their stages, numbered past the game's own: Stage_21 on, Stage_41 on, Stage_61 on
 #define ARCADE_TMNT_STAGE  21
 #define ARCADE_TMNT_END    31 // (their endings: scenes, no stages)
 #define ARCADE_TIME_STAGE  41
 #define ARCADE_TIME_END    50
+#define ARCADE_THIRD_STAGE 61
+#define ARCADE_THIRD_END   76
+#define ARCADE_END(c)      ((c) == ARCADE_MANHATTAN ? ARCADE_THIRD_END : (c) == ARCADE_TURTLES_IN_TIME ? ARCADE_TIME_END : ARCADE_TMNT_END)
 #define ARCADE_STAGE(n)    ((n) >= ARCADE_TMNT_STAGE)
 // A stage's number in its own campaign
-#define ARCADE_LEVEL(n)    ((n) - ((n) >= ARCADE_TIME_STAGE ? ARCADE_TIME_STAGE - 1 : ARCADE_STAGE(n) ? ARCADE_TMNT_STAGE - 1 : 0))
+#define ARCADE_LEVEL(n)    ((n) - ((n) >= ARCADE_THIRD_STAGE ? ARCADE_THIRD_STAGE - 1 : (n) >= ARCADE_TIME_STAGE ? ARCADE_TIME_STAGE - 1 : ARCADE_STAGE(n) ? ARCADE_TMNT_STAGE - 1 : 0))
 
 // Whether a campaign's data is installed
 bool arcadeInstalled(int campaign);

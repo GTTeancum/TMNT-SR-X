@@ -2635,6 +2635,8 @@ ArcThink arcBossThink(int kind)
 
 const char* arcBossSprite(const Arc* o)
 {
+	if (o->kind >= ARC_THIRD)
+		return arcThirdSprite(o);
 	if (o->kind >= ARC_SEQUEL)
 		return arcTimeSprite(o);
 	bool hits = o->flags & AF_ATTACKS;

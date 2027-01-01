@@ -5,13 +5,16 @@ Everything runs as native C in the shared engine: no emulation. Everything taken
 player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtles in Time, UK 4-player); nothing from
 them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtles in Time, all nine levels.
 
+The Manhattan Project (TMNT III on the NES, USA) is being added the same way, from its `.nes` file, with places drawn
+anew in SR's manner. Level 1 is in.
+
 | File | What it does |
 | --- | --- |
 | `tmnt_rom.py` | Reads level art, walls, enemy lists and sprites from the ROMs |
 | `areas.py` | The ten areas as levels: picture, floor, camera path, music |
 | `tmnt2_rom.py`, `time_areas.py` | The same two for Turtles in Time |
 | `sprites.py` | The arcade objects' animations, found by the addresses `hazards.c` and `bosses.c` name |
-| `build_campaign.py` | Turns it all into the port's stages (Stage 21 to 30; Turtles in Time's from 41) |
+| `build_campaign.py` | Turns it all into the port's stages (Stage 21 to 30; Turtles in Time's from 41, The Manhattan Project's from 61) |
 | `boss_colors.py` | The bosses' arcade colors, for the campaigns' stages only |
 | `hero_colors.py` | More colors for the heroes at the character select; run it after the game's conversion |
 | `arcade.c` | The arcade's level logic: scroll-driven lists, slot limits, difficulty rank, when an area ends |
@@ -19,6 +22,8 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `actors.c` | The arcade's objects: animation steps, hits, damage, and the engine bodies that show them |
 | `hazards.c`, `bosses.c` | What each hazard and boss does, frame by frame, as the arcade's own code has it |
 | `time.c` | Turtles in Time's hazards and bosses, the same way |
+| `manhattan.py`, `manhattan_art.py` | The Manhattan Project: its enemy lists from the ROM, and its places, drawn by the script out of SR's own textures |
+| `manhattan.c` | Its scenery and bosses, the same way |
 | `scenes.py`, `film.c` | The scenes without players: the intro, the pictures between areas and both endings, drawn from the ROMs, and what plays them |
 | `arcade-test.c` | PC check: every area played through by one to four stand-in players |
 | `playtest.c` | A test build that plays the campaigns by itself, with one to four players |
@@ -226,3 +231,19 @@ Not the arcade's yet:
 | Throwing his cape off | Not there |
 | What his sword and his hand throw | The arcade's own sprites |
 | The ending: the Statue of Liberty's return, the staff, the last card | In, from the arcade's own pictures, after SR's score screen |
+
+### The Manhattan Project, level 1 (Key West)
+
+Everything is one and a half times the NES's size and speed. Waves come a few at a time and the screen waits for each, as
+there: three soldiers in at once for one player, one more for each other player.
+
+| NES | Now |
+| --- | --- |
+| The beach, the boardwalk and the pier | Drawn anew, laid out as the NES has them |
+| Purple, red, orange and sand-throwing Foot Soldiers | SR's soldiers, kunai, katana and boomerang Foot |
+| Soldiers off the posts, out of the hut, from behind the boards and up through the pier | In; only the soldiers' own leaps are SR's |
+| The holes in the pier | Scenery only, as there |
+| Rocksteady: kick, harpoons ahead and up, shoulder charge | The NES's behavior with SR's sprite; the harpoons are drawn for this |
+| The turtles leaving on surfboards | Left out: the level ends with Rocksteady |
+| The story pictures before and after | Left out so far |
+| Music | SR's |

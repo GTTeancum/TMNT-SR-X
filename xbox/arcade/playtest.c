@@ -50,7 +50,7 @@ typedef struct {
 static Bot gBots[SCENE_MAX_PLAYERS]; // (by who plays, not by who's in)
 
 // The disc's start.txt: "START=<stage> <campaign> <players> <hero> <colors>", with 0 for the campaign's first stage.
-// campaign: 1 TMNT Arcade, 2 Turtles in Time; Boss Rush: 4 Shredder's Revenge, 5 and 6 those two.
+// campaign: 1 TMNT Arcade, 2 Turtles in Time, 3 The Manhattan Project; Boss Rush: 4 Shredder's Revenge, 5 to 7 those three.
 // 0 players: one, who can be beaten. hero: so many down from the first; colors: so many sets back from his usual
 static struct { int stage, campaign, players, hero, colors; } gStart = { -1, 1, 1, 0, 0 };
 static void readStart(void)
@@ -101,7 +101,7 @@ u32 testKeysDown(void)
 	for (size_t i = 0; i < (rush ? sizeof(kRushSteps) : sizeof(kSteps)) / sizeof(Step); i++)
 		if (!strcmp(steps[i].screen, gScreen) && steps[i].frame == gFrame)
 			keys |= steps[i].keys;
-	if (!strcmp(gScreen, "mainmenu") && ((gFrame == SECOND_CAMPAIGN && (gStart.campaign == 2 || gStart.campaign == 6)) ||
+	if (!strcmp(gScreen, "mainmenu") && ((gFrame == SECOND_CAMPAIGN && gStart.campaign % 4 >= 2) || (gFrame == SECOND_CAMPAIGN - 15 && gStart.campaign % 4 == 3) ||
 	                                     (gFrame == SECOND_CAMPAIGN - 30 && rush && gStart.campaign > 4)))
 		keys |= KEY_DOWN;
 	if (!strcmp(gScreen, "charselect")) { // (hero, colors, then on once everyone's ready)
