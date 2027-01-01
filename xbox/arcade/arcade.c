@@ -12,6 +12,7 @@
 
 #include "actors.h"
 #include "autoscroll.h"
+#include "bossrush.h"
 #include "camera.h"
 #include "physics.h"
 #include "data.h"
@@ -73,6 +74,7 @@ enum { SPAWN_RANK = 0x0F, SPAWN_GROUP = 0x30, SPAWN_FROM_LEFT = 0x40 };
 #define ARC_RUN_STUCK    60    // frames against a wall before a run in is given up
 #define ARC_GIVE_UP      600   // frames with no one left before the count of enemies is no longer believed
 #define ARC_MAX_COLORS   32
+#define ARC_BOSS_LEAD    320   // how far before the screen's right edge the players start for a boss
 #define ARC_RANK_FRAMES  8192  // the rank goes up by one each time this many frames pass
 static const uint8_t kGroupSlots[ARC_GROUPS] = { 12, 8, 8, 8 }; // (0x47BDE)
 
@@ -167,6 +169,94 @@ int arcadeNextStage(int stage)
 	return next;
 }
 
+// ---- Boss Rush: where a stage's boss is in its list
+
+static const ArcSpawn* spawnsOf(const ArcHeader* h)
+{
+	return (const ArcSpawn*)((const uint8_t*)(h + 1) + h->poolCount * ARC_NAME + h->keyCount * 8 + h->stepCount * sizeof(ArcStep));
+}
+
+static bool isBossKind(int kind)
+{
+	switch (kind) {
+	case 0x0F: case 0x10: case 0x11: case 0x1D: case 0x1E: case 0x5C: case 0x65: case 0x68:
+	case ARC_SEQUEL + 0x13: case ARC_SEQUEL + 0x15: case ARC_SEQUEL + 0x16: case ARC_SEQUEL + 0x17: case ARC_SEQUEL + 0x1B:
+	case ARC_SEQUEL + 0x1C: case ARC_SEQUEL + 0x1D: case ARC_SEQUEL + 0x74: case ARC_SEQUEL + 0x77: case ARC_SEQUEL + 0x82:
+		return true;
+	default:
+		return false;
+	}
+}
+
+// The first of them in the list, or its end for one who comes once it's over (-1: no boss)
+static int bossRecord(const ArcHeader* h)
+{
+	const ArcSpawn* r = spawnsOf(h);
+	for (int i = 0; i < h->spawnCount; i++)
+		if (isBossKind(r[i].kind + (h->area >= ARC_TIME ? ARC_SEQUEL : 0)))
+			return i;
+	return h->lastKind ? h->spawnCount : -1;
+}
+
+// One who waits for the list's end and the screen's: the soldiers before him left out
+static bool bossWaits(const ArcHeader* h, int record)
+{
+	return record == h->spawnCount || (h->area >= ARC_TIME && (spawnsOf(h)[record].kind == 0x82 || spawnsOf(h)[record].kind == 0x74));
+}
+
+static int bossScroll(const ArcHeader* h, int record)
+{
+	int at = bossWaits(h, record) ? h->scrollEnd : spawnsOf(h)[record].scroll;
+	return at > h->scrollStart ? at : h->scrollStart;
+}
+
+bool arcadeHasBoss(int stage)
+{
+	size_t size;
+	ArcHeader* h = readHeader(stage, &size);
+	bool has = h && bossRecord(h) >= 0;
+	free(h);
+	return has;
+}
+
+bool arcadeBossPlace(int stage, float* x, float* y)
+{
+	size_t size;
+	ArcHeader* h = readHeader(stage, &size);
+	int k = h ? bossRecord(h) : -1;
+	bool placed = k >= 0 && !h->scrollRate; // (a screen that moves by itself is where it is)
+	if (placed) {
+		*x = (float)(bossScroll(h, k) - ARC_BOSS_LEAD);
+		if (*x < ARC_LEFT + 64)
+			*x = ARC_LEFT + 64;
+		*y = (float)(h->floorBase - (k < h->spawnCount ? spawnsOf(h)[k].depth : 64));
+	}
+	free(h);
+	return placed;
+}
+
+// On to the boss: nothing before him comes in
+static void skipToBoss(void)
+{
+	int k = bossRecord(gArc.head);
+	if (k < 0)
+		return;
+	gArc.nextObject = k;
+	gArc.next = bossWaits(gArc.head, k) ? gArc.head->spawnCount : k;
+	gArc.scroll = bossScroll(gArc.head, k);
+}
+
+void arcadeLinkPlayers(Scene* s)
+{
+	for (int i = 0; i < s->playerCount; i++) {
+		bool linked = false;
+		for (int k = 0; k < s->linkCount[MSG_LEVEL_COMPLETE]; k++)
+			linked |= s->links[MSG_LEVEL_COMPLETE][k] == &s->players[i]->c.obj;
+		if (!linked)
+			playerLinkMessages(s->players[i]);
+	}
+}
+
 void arcadeStop(void)
 {
 	actorsStop();
@@ -199,13 +289,9 @@ void arcadeStart(Scene* s, int stage)
 	}
 	gArc.scene = s;
 	gArc.scroll = gArc.head->scrollStart;
-	for (int i = 0; i < s->playerCount; i++) { // (the engine tells those an intro brings in of the level's end: these have none)
-		bool linked = false;
-		for (int k = 0; k < s->linkCount[MSG_LEVEL_COMPLETE]; k++)
-			linked |= s->links[MSG_LEVEL_COMPLETE][k] == &s->players[i]->c.obj;
-		if (!linked)
-			playerLinkMessages(s->players[i]);
-	}
+	if (gBossRush)
+		skipToBoss();
+	arcadeLinkPlayers(s);
 	actorsStart(s, gArc.head->area, gArc.head->floorBase, keys, gArc.head->keyCount, steps);
 	gWorld.sequel = gArc.head->area >= ARC_TIME;
 	for (int i = 0; i < 6 && gArc.head->area < 2; i++) // (the fire lane, and the smoke in the second)
@@ -587,8 +673,31 @@ bool arcadeHoldsGo(const Scene* s)
 	       (gArc.held || gWorld.riding || gArc.scroll >= gArc.head->scrollEnd || arcSoldiersIn() || actorsBosses() || gWorld.enemies > 0);
 }
 
+#ifdef ARCADE_TEST
+// Boss Rush through Shredder's Revenge's own stages: the same players who press their own buttons
+static void testOwnStage(const Scene* s)
+{
+	extern void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int next, int scroll);
+	SceneObject* in[32];
+	int count = 0;
+	for (int i = 0; i < s->objectCount && count < 32; i++)
+		if (s->objects[i]->kind == OBJ_ENEMY && s->objects[i]->active && !charIsDead(&((Enemy*)s->objects[i])->c))
+			in[count++] = s->objects[i];
+	arcadeTestPlay(s, in, count, 0, (int)s->camera->x);
+}
+#endif
+
 void arcadeTick(Scene* s, float dt)
 {
+#ifdef ARCADE_TEST
+	if (!gArc.blob && gBossRush && s->playerCount && !s->frozeThisFrame) {
+		extern void arcadeTestEnd(void);
+		if (s->levelCompleted)
+			arcadeTestEnd();
+		else
+			testOwnStage(s);
+	}
+#endif
 	if (!gArc.blob || s != gArc.scene)
 		return;
 	tickColors();

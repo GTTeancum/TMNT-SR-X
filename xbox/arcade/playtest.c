@@ -30,6 +30,12 @@ static const Step kSteps[] = {
 	{ "mainmenu", 540, KEY_A },    // Normal
 };
 #define SECOND_CAMPAIGN 360 // (the menu's frame for one more down, to Turtles in Time)
+// (Boss Rush has no tutorial: its steps)
+static const Step kRushSteps[] = {
+	{ "title", 120, KEY_A },
+	{ "mainmenu", 90, KEY_DOWN }, { "mainmenu", 110, KEY_DOWN }, { "mainmenu", 200, KEY_A },
+	{ "mainmenu", 420, KEY_A }, { "mainmenu", 540, KEY_A },
+};
 static const char* gScreen = "";
 static int gFrame;
 static bool gPlaying;
@@ -44,6 +50,7 @@ typedef struct {
 static Bot gBots[SCENE_MAX_PLAYERS]; // (by who plays, not by who's in)
 
 // The disc's start.txt: "START=<stage> <campaign> <players> <hero> <colors>", with 0 for the campaign's first stage.
+// campaign: 1 TMNT Arcade, 2 Turtles in Time; Boss Rush: 4 Shredder's Revenge, 5 and 6 those two.
 // 0 players: one, who can be beaten. hero: so many down from the first; colors: so many sets back from his usual
 static struct { int stage, campaign, players, hero, colors; } gStart = { -1, 1, 1, 0, 0 };
 static void readStart(void)
@@ -88,11 +95,14 @@ u32 testKeysDown(void)
 	static int calls;
 	if (!*gScreen) // (the logos and the opening video: skipped)
 		return ++calls % 60 ? keys : keys | KEY_A;
-	for (size_t i = 0; i < sizeof(kSteps) / sizeof(kSteps[0]); i++)
-		if (!strcmp(kSteps[i].screen, gScreen) && kSteps[i].frame == gFrame)
-			keys |= kSteps[i].keys;
 	readStart();
-	if (gStart.campaign == 2 && !strcmp(gScreen, "mainmenu") && gFrame == SECOND_CAMPAIGN)
+	const bool rush = gStart.campaign >= 4;
+	const Step* steps = rush ? kRushSteps : kSteps;
+	for (size_t i = 0; i < (rush ? sizeof(kRushSteps) : sizeof(kSteps)) / sizeof(Step); i++)
+		if (!strcmp(steps[i].screen, gScreen) && steps[i].frame == gFrame)
+			keys |= steps[i].keys;
+	if (!strcmp(gScreen, "mainmenu") && ((gFrame == SECOND_CAMPAIGN && (gStart.campaign == 2 || gStart.campaign == 6)) ||
+	                                     (gFrame == SECOND_CAMPAIGN - 30 && rush && gStart.campaign > 4)))
 		keys |= KEY_DOWN;
 	if (!strcmp(gScreen, "charselect")) { // (hero, colors, then on once everyone's ready)
 		int hero = 150 + 20 * gStart.hero, colors = hero + 30 + 60 * gStart.colors;
@@ -187,12 +197,20 @@ static void botPlay(Bot* b, const Scene* s, Player* p, SceneObject* const* enemi
 void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int next, int scroll)
 {
 	static int frame;
+	static int guarded; // (Chrome Dome's fists, Super Shredder's clones: what this player can't get past)
+	bool low = false;
 	gPlaying = true;
 	for (int i = 0; i < count; i++) { // (soldiers one blow each, or an area takes too long to see)
 		Character* c = &((Enemy*)enemies[i])->c;
-		if (!c->obj.keepFromPoolRemoval && c->hp > 1)
+		if (enemyIsBoss((Enemy*)enemies[i])) { // (Shredder's Revenge's own: a short fight)
+			c->hp = c->hp > 3 ? 3 : c->hp;
+			if (c->hp > 0 && guarded > 60 * 60)
+				enemyKill((Enemy*)enemies[i], (Scene*)s);
+			low |= c->hp > 0;
+		} else if (!c->obj.keepFromPoolRemoval && c->hp > 1)
 			c->hp = 1;
 	}
+	guarded = low && guarded <= 60 * 60 ? guarded + 1 : 0;
 	Bot* first = NULL;
 	Vec3 at = { 0, 0, 0 };
 	for (int i = 0; i < s->playerCount; i++) {

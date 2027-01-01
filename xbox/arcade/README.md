@@ -15,6 +15,7 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `boss_colors.py` | The bosses' arcade colors, for the campaigns' stages only |
 | `hero_colors.py` | More colors for the heroes at the character select; run it after the game's conversion |
 | `arcade.c` | The arcade's level logic: scroll-driven lists, slot limits, difficulty rank, when an area ends |
+| `bossrush.c` | Boss Rush: each level begun at its boss, for all three campaigns |
 | `actors.c` | The arcade's objects: animation steps, hits, damage, and the engine bodies that show them |
 | `hazards.c`, `bosses.c` | What each hazard and boss does, frame by frame, as the arcade's own code has it |
 | `time.c` | Turtles in Time's hazards and bosses, the same way |
@@ -22,9 +23,26 @@ them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtle
 | `arcade-test.c` | PC check: every area played through by one to four stand-in players |
 | `playtest.c` | A test build that plays the campaigns by itself, with one to four players |
 | `TURTLES-IN-TIME.md` | How the second arcade game is laid out, for its campaign |
-| `../patches/arcade.patch` | The engine's hooks, the campaign choice under Arcade Mode, areas that run on without a score screen |
+| `../patches/arcade.patch` | The engine's hooks, the campaign choice under Arcade Mode, Boss Rush in the main menu, areas that run on without a score screen |
 
 Rule: arcade behavior is kept; SR sprites are used where a move fits, the arcade's own where none does.
+
+## Boss Rush
+
+In the main menu, under Arcade: a campaign's bosses one after another, for one player or up to four.
+
+| Campaign | Fights |
+| --- | --- |
+| Shredder's Revenge | All 16 episodes' last bosses, and General Traag in episode 13 and the Statue of Tyranny in 16 on the way |
+| TMNT Arcade | The areas that have a boss: 2 to 5 and 8 to 10 |
+| Turtles in Time | All nine levels; level 3's is its last wave of Pizza Monsters, as in the arcade |
+
+- Lives, score and continues are Arcade Mode's and carry over. Health is full again at each boss.
+- A game over that's continued starts at the same boss.
+- The only score screen is after the last boss; its time is the whole run's.
+- Then the credits, or the arcade campaign's own ending. Arcade Mode's achievements for finishing it aren't given.
+- The bosses are as in their levels, with whoever they bring along. Only episode 3's first meeting with the Turtle
+  Tenderizer is left out: it comes back at the end.
 
 ## Colors
 

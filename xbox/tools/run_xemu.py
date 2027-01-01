@@ -99,6 +99,20 @@ def capture(pid, target):
     return f"{target.name} {w}x{h}, {len(image.getcolors(w * h))} colors{covers}"
 
 
+def profile(samples, symbols):
+    """Where the processor was, by function: a count of the program's own symbols (main.map)."""
+    import bisect
+    from collections import Counter
+    table = sorted({(int(m[2], 16), m[1]) for m in re.finditer(
+        r"^ 0001:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})\s", symbols.read_text(encoding="utf-8", errors="replace"), re.M)})
+    starts = [at for at, _ in table]
+    names = Counter()
+    for pc in samples:
+        i = bisect.bisect_right(starts, pc) - 1
+        names[table[i][1] if 0 <= i and pc < starts[-1] + 0x1000 else "(kernel)"] += 1
+    return [f"{100 * n / len(samples):5.1f}%  {name}" for name, n in names.most_common(40)]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--xemu", type=Path, required=True)
@@ -107,6 +121,8 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--seconds", type=float, default=40)
     p.add_argument("--shots", default="", help="seconds at which to take a screenshot, comma separated")
+    p.add_argument("--profile", type=Path, help="the build's main.map: sample the processor, to profile.txt")
+    p.add_argument("--profile-from", type=float, default=60, help="seconds after which to sample")
     a = p.parse_args()
     config = a.config.resolve(strict=True)
     if config.parent == a.xemu.resolve().parent:
@@ -126,9 +142,16 @@ def main():
         xemu = subprocess.Popen([str(c) for c in cmd], stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=out,
                                 env={**os.environ, "__COMPAT_LAYER": "HighDpiAware"})  # (else Windows enlarges the window)
     start = time.monotonic()
+    samples = []
     try:
         qmp = Qmp(port, start + 20)
         for when in sorted(float(s) for s in a.shots.split(",") if s) + [a.seconds]:
+            while a.profile and time.monotonic() - start < when - 0.1 and xemu.poll() is None:
+                if time.monotonic() - start >= a.profile_from:
+                    text = qmp.call("human-monitor-command", **{"command-line": "info registers"}).get("return", "")
+                    if m := re.search(r"EIP=([0-9a-f]{8})", text):
+                        samples.append(int(m[1], 16))
+                time.sleep(0.05)
             time.sleep(max(0, when - (time.monotonic() - start)))
             if xemu.poll() is not None:
                 print(f"xemu exited early with code {xemu.returncode}")
@@ -141,6 +164,8 @@ def main():
         if xemu.poll() is None:
             xemu.terminate()
             xemu.wait(10)
+    if samples:
+        (out / "profile.txt").write_text("\n".join([f"{len(samples)} samples", *profile(samples, a.profile)]), encoding="utf-8")
     text = serial.read_text(encoding="utf-8", errors="replace") if serial.is_file() else ""
     print(f"{len(text.splitlines())} log lines in {serial}")
     print("\n".join(text.splitlines()[-40:]))

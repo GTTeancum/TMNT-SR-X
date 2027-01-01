@@ -344,7 +344,7 @@ class Builder:
         items = [(p, obj / f"{p.stem}.obj",
                   shared + (["-include", "testinput.h"] if playtest and p.stem in ("logos", "video") else [])) for p in engine]
         items += [(XBOX / f"src/{k}.c", obj / f"{k}.obj", platform) for k in ("xbox_fs", "decimal")]
-        items += [(XBOX / f"arcade/{k}.c", obj / f"{k}.obj", shared) for k in ("arcade", "actors", "hazards", "bosses", "time", "film", *(["playtest"] if playtest else []))]
+        items += [(XBOX / f"arcade/{k}.c", obj / f"{k}.obj", shared) for k in ("arcade", "bossrush", "actors", "hazards", "bosses", "time", "film", *(["playtest"] if playtest else []))]
         items += [
             (XBOX / "src/memory.c", obj / "memory.obj", flags + ["-O2", "-fno-builtin"]),
             (XBOX / "src/runtime.c", obj / "runtime.obj",

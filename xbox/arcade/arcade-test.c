@@ -53,6 +53,7 @@ static int poolSize(int pool)
 }
 static StageCamera gCamera;
 static bool gHeld;
+bool gBossRush;
 void cameraSetBlock(StageCamera* c, const int zone[4], float a, float b) { (void)c; (void)zone; (void)a; (void)b; gHeld = true; }
 float cameraFlatRatio(const StageCamera* c, float x, float y) { (void)c; (void)x; (void)y; return 0; }
 void cameraClearBlock(StageCamera* c) { (void)c; gHeld = false; }
@@ -151,6 +152,8 @@ int main(int argc, char** argv)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	gRoot = argv[1];
 	int stage = atoi(argv[2]), trace = argc > 3 ? atoi(argv[3]) : 0, failed = 0;
+	gBossRush = stage < 0; // (-22: stage 22, its boss only)
+	stage = abs(stage);
 	static Scene s;
 	gSet.hdr = &gHeader;
 	gSet.anims = gAnims;
@@ -158,6 +161,12 @@ int main(int argc, char** argv)
 	for (int i = 0; i < 0x7FFF; i++)
 		gAnims[i].frameCount = 1;
 	gCharVT.isInStateKnockdown = gCharVT.canCurrentlyDoDamage = standing;
+	float bossX = 0, bossY = 0;
+	if (gBossRush && !arcadeHasBoss(stage)) {
+		printf("no player(s): no boss\n");
+		return 0;
+	}
+	bool placed = gBossRush && arcadeBossPlace(stage, &bossX, &bossY);
 	for (int players = 1; players <= 4; players++) {
 		memset(&s, 0, sizeof(s));
 		memset(gPlayers, 0, sizeof(gPlayers));
@@ -175,7 +184,7 @@ int main(int argc, char** argv)
 			s.players[i] = &gPlayers[i];
 			gPlayers[i].c.obj.kind = OBJ_PLAYER;
 			gPlayers[i].c.obj.active = true;
-			gPlayers[i].c.obj.pos = (Vec3){ 120 + 8.0f * i, 200, 0 };
+			gPlayers[i].c.obj.pos = placed ? (Vec3){ bossX + 8.0f * i, bossY, 0 } : (Vec3){ 120 + 8.0f * i, 200, 0 };
 			gPlayers[i].c.hp = 100;
 			gPlayers[i].c.cvt = &gCharVT;
 			gPlayers[i].currentCutscene = arcadeCutsceneLock(&s); // (as the engine brings one in: before the level starts)
@@ -186,6 +195,8 @@ int main(int argc, char** argv)
 		for (int i = 0; i < players; i++)
 			gBad += gPlayers[i].currentCutscene != NULL; // (still held by the last level's end)
 		int frames = 0, end = gArc.head->scrollRate ? 480 : gArc.head->scrollEnd, most = 0;
+		if (placed)
+			gCameraX = fminf(fmaxf(bossX - 240, 0), (float)(end - 480));
 		for (; frames < 60 * 900 && !s.levelCompletionRequested; frames++) {
 			for (int p = 0; p < POOLS; p++)
 				for (int i = 0; i < BODIES && gNames[p][0] && !arcadeOwn(p); i++)

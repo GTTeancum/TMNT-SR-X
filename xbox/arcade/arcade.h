@@ -25,6 +25,11 @@ bool arcadeInstalled(int campaign);
 int arcadeFirstStage(int campaign);
 // A stage's successor (0: the campaign's end)
 int arcadeNextStage(int stage);
+// Boss Rush (bossrush.h): whether a stage has a boss, and where the players start for him (false: as ever)
+bool arcadeHasBoss(int stage);
+bool arcadeBossPlace(int stage, float* x, float* y);
+// The engine tells those an intro brings in of the level's end: so are those who come in without one
+void arcadeLinkPlayers(Scene* s);
 // The stage's enemy list (arcade/Stage_NN.arc), read as the stage starts; nothing for the game's own stages
 void arcadeStart(Scene* s, int stage);
 // One frame, after the scene's
