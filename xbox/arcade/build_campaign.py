@@ -28,6 +28,8 @@ from tmnt_rom import TmntRom  # noqa: E402
 import areas as arcade_areas  # noqa: E402
 import boss_colors  # noqa: E402
 import manhattan  # noqa: E402
+import manhattan_story  # noqa: E402
+import modpack  # noqa: E402
 import scenes as arcade_scenes  # noqa: E402
 import sprites as arcade_sprites  # noqa: E402
 import time_areas  # noqa: E402
@@ -61,6 +63,10 @@ BOSSES = {
     0x11B: ("Bosses\\Tokka\\Tokka", 0, 1), 0x11C: ("Bosses\\Rahzar\\Rahzar", 0, 1),
     manhattan.ROCKSTEADY: ("Bosses\\Rocksteady\\Rocksteady", 0, 1), manhattan.GROUNDCHUCK: ("Bosses\\Groundchuck\\Groundchuck", 0, 1),
     manhattan.DIVER: ("Enemies\\Foot\\Foot", 7, 7),
+    0x283: ("Bosses\\Slash\\Slash", 0, 1), 0x284: ("Bosses\\Bebop\\Bebop", 0, 1), 0x285: ("Bosses\\Dirtbag\\Dirtbag", 0, 1),
+    0x286: ("Enemies\\Foot\\Foot", 7, 1), 0x28E: ("Enemies\\Foot\\Foot", 7, 1), 0x287: ("Bosses\\Leatherhead\\Leatherhead", 0, 1),
+    0x288: ("Bosses\\Rahzar\\Rahzar", 0, 1), 0x289: ("Bosses\\Shredder\\Shredder", 0, 1), 0x28A: ("Bosses\\Tokka\\Tokka", 0, 1),
+    0x28B: ("Bosses\\Krang\\Krang", 0, 2), 0x28C: ("Bosses\\SuperShredder\\SuperShredder", 0, 1), 0x28D: ("Bosses\\Shredder\\Shredder", 0, 1),
 }
 
 
@@ -232,7 +238,7 @@ def crowd_word(crowds):
 
 def spawn_file(spawns, area, pools, soldiers, animations, counts, following, offsets, cycles, sequel=False, crowds=(), third=False):
     road = bool(area.layers)
-    end = area.length if road else area.width
+    end = area.length if road or getattr(area, "endless", 0) and third else area.width
     base = manhattan.THIRD if third else SEQUEL if sequel else 0
     table = bytes(pools.index(ENEMIES[k]) if k in soldiers else 0xFF for k in range(base, base + 128))
     passing = (area.passing, area.back[0].shape[1]) if sequel and area.passing else (0, 0)
@@ -263,12 +269,24 @@ def road_pictures(area, number, data, pack_anims):
     pack_anims.pack_set(doc, "arcade-art", str(data), f"anim/Arcade/Road_{number}.anm", cache)
 
 
+# The Manhattan Project's levels by their first stages: each begins with its card
+LEVELS = {61: 1, 62: 2, 64: 3, 65: 4, 67: 5, 69: 6, 71: 7, 73: 8}
+
+
+def story(rom, pack, stage):
+    """Its film before a stage: the pack's panels, or the NES game's own pages"""
+    film = pack.film(stage) if pack else None
+    pages = [] if film else manhattan_story.pages(rom, stage, LEVELS.get(stage))
+    return film or (modpack.film(pages) if pages else None)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("rom", type=Path)
     parser.add_argument("--game", type=Path, required=True, help="the PC game (its sounds and music)")
     parser.add_argument("--work", type=Path, required=True, help="the converter's work folder (its JSON exports)")
     parser.add_argument("--data", type=Path, required=True, help="the converted TMN3DS data folder to add to")
+    parser.add_argument("--pack", type=Path, help="other art for The Manhattan Project (modpack.py)")
     parser.add_argument("--stages", type=int, nargs="+", help="only these again (the others built before)")
     options = parser.parse_args()
     work, data = options.work.resolve(), options.data.resolve()
@@ -282,6 +300,9 @@ def main():
         with zipfile.ZipFile(options.rom) as z:
             sequel = any(Path(n).name.startswith("063uaa") for n in z.namelist())
     rom = (manhattan.Tmnt3Rom if third else Tmnt2Rom if sequel else TmntRom)(options.rom)
+    if options.pack and not third:
+        parser.error("--pack is for The Manhattan Project")
+    pack = modpack.Pack(options.pack) if options.pack else None
     first = FIRST_THIRD_STAGE if third else FIRST_TIME_STAGE if sequel else FIRST_STAGE
     models = enemy_models(work)
     level_template = read_json(work / "level/Stage_01.json")
@@ -323,9 +344,15 @@ def main():
         if not sequel and not third:
             kinds |= ({0xF3, 0x11} if area.area == 1 else {0x54} if area.area == 7 else set()) | ({0xF0} if area.area < 2 else set())
         if third:
-            figures, animations, counts, names = manhattan.figures(area)
-            objects, soldiers, missing = {k for k in kinds if k & 0x80}, {manhattan.PLAIN}, []
-            objects |= {manhattan.DIVER} if manhattan.DIVERS in kinds else set()
+            figures, animations, counts, names = manhattan.figures(area, pack)
+            fighters = {k for k in kinds if k & 0x7F in manhattan.FIGHTERS and not k & 0x80}
+            objects, soldiers, missing = {k for k in kinds if k & 0x80} | fighters, {manhattan.PLAIN}, []
+            if manhattan.DIVERS in kinds or {k & 0xFF for k in kinds} & (manhattan.WITH_BODIES | {0xE4, 0xE6}):
+                objects.add(manhattan.DIVER)
+            if {k & 0xFF for k in kinds} & {0xC9, 0xCA, 0x72, 0x86, 0x8E}:
+                soldiers.add(manhattan.THIRD | 0x71)
+            if 0x28C in kinds:                  # (Shredder first)
+                objects.add(0x28D)
         else:
             figures, animations, counts, objects, soldiers, names, missing = arcade_sprites.area_sprites(
                 rom, area.area, kinds, [k for k in BOSSES if k not in (0x0F, 0x65)], clothes)  # (more doubles than bodies; Krang's head is the arcade's)
@@ -335,6 +362,9 @@ def main():
         (data / "arcade").mkdir(exist_ok=True)
         for ahead in range(1 if following else 2):   # (a film has the sounds of the stage it's before, the ending the last one's)
             before = area.area + ahead + (SEQUEL if sequel else 0)
+            if third:
+                shown, film = data / "arcade" / f"Stage_{number + ahead}.flm", story(rom, pack, number + ahead)
+                shown.write_bytes(film) if film else shown.unlink(missing_ok=True)   # (an earlier pack's)
             if not third and before in arcade_scenes.SCENES:
                 film, heard = arcade_scenes.film(rom, before, f"Stage_{number}")
                 (data / "arcade" / f"Stage_{number + ahead}.flm").write_bytes(film)

@@ -519,12 +519,19 @@ static Enemy* takePuppet(Scene* s, int pool)
 
 static const char* layerOf(const Arc* o) { return o->front ? "Foreground" : o->back ? BACK_LAYER : NULL; }
 
+// A body of Shredder's Revenge's free for it, if it has a look there now
+static Enemy* bossPuppet(const Arc* o)
+{
+	int kind = o->kind >= ARC_THIRD ? arcThirdBody(o->kind) : o->kind;
+	for (int i = 0; i < BOSS_KINDS && arcBossSprite(o); i++)
+		if (gActors.bossPuppets[i] && gActors.bossKinds[i] == kind && !arcOf(&gActors.bossPuppets[i]->c))
+			return gActors.bossPuppets[i];
+	return NULL;
+}
+
 static void findPuppet(Arc* o)
 {
-	Enemy* e = NULL;
-	for (int i = 0; i < BOSS_KINDS && !e && arcBossSprite(o); i++) // (without one, it looks as it did)
-		if (gActors.bossPuppets[i] && gActors.bossKinds[i] == o->kind && !arcOf(&gActors.bossPuppets[i]->c))
-			e = gActors.bossPuppets[i];
+	Enemy* e = bossPuppet(o); // (without one, it looks as it did)
 	o->ownSet = e != NULL;
 	for (int i = 0; i < gActors.puppetCount && !e; i++)
 		if (!arcOf(&gActors.puppets[i]->c))
@@ -550,6 +557,8 @@ static void show(Arc* o)
 {
 	bool shown = o->flags & AF_SHOWN && o->step >= 0;
 	if (o->puppet && o->ownSet && !arcBossSprite(o))
+		letGo(o);
+	else if (o->puppet && !o->ownSet && o->kind >= ARC_THIRD && bossPuppet(o)) // (one that came as a picture of its own)
 		letGo(o);
 	if (!o->puppet && (shown || o->flags & (AF_HURTABLE | AF_ATTACKS)))
 		findPuppet(o);
@@ -617,7 +626,7 @@ static ArcThink thinkOf(int kind)
 	return think ? think : arcBossThink(kind);
 }
 
-static bool onFloor(int x, int y)
+bool arcOnFloor(int x, int y)
 {
 	uint16_t flags;
 	const CollisionMap* map = gWorld.scene->map;
@@ -634,9 +643,9 @@ static void tick(Arc* o)
 	if (x >= zone.x + zone.w - 32)
 		o->coll |= AC_RIGHT;
 	if (o->kind == 0x11B || o->kind == 0x11C) { // (the ship's rails end their charges as the screen's edges do)
-		if (!onFloor(o->x - 0x800, o->y))
+		if (!arcOnFloor(o->x - 0x800, o->y))
 			o->coll |= AC_LEFT;
-		if (!onFloor(o->x + 0x800, o->y))
+		if (!arcOnFloor(o->x + 0x800, o->y))
 			o->coll |= AC_RIGHT;
 	}
 	if (!o->fresh && (x < zone.x - 64 || x > zone.x + zone.w + 96))
@@ -667,12 +676,12 @@ static void tick(Arc* o)
 		int low = (zone.x + 24) * 256, high = (zone.x + zone.w - 24) * 256;
 		o->x = o->x < low ? low : o->x > high ? high : o->x;
 	}
-	if (walled && !onFloor(o->x, o->y)) { // (along the wall, if he can)
-		if (onFloor(o->x, fromY)) {
+	if (walled && !arcOnFloor(o->x, o->y)) { // (along the wall, if he can)
+		if (arcOnFloor(o->x, fromY)) {
 			o->y = fromY;
 		} else {
 			o->x = fromX;
-			if (!onFloor(fromX, o->y))
+			if (!arcOnFloor(fromX, o->y))
 				o->y = fromY;
 		}
 	}
@@ -715,6 +724,21 @@ int actorsOf(int kind)
 	return n;
 }
 
+int actorsFighting(void)
+{
+	int n = 0;
+	for (int i = 0; i < ARC_OBJECTS; i++)
+		n += gActors.all[i].flags && gActors.all[i].kind >= ARC_THIRD && gActors.all[i].kind < ARC_THIRD + 0x80;
+	return n;
+}
+
+void actorsClear(void)
+{
+	for (int i = 0; i < ARC_OBJECTS; i++)
+		if (gActors.all[i].flags && gActors.all[i].kind >= ARC_THIRD && gActors.all[i].kind < ARC_THIRD + 0x80)
+			leave(&gActors.all[i]);
+}
+
 int actorsTargets(SceneObject** out, int max)
 {
 	int n = 0;
@@ -750,7 +774,7 @@ void actorsStart(Scene* s, int area, int floorBase, const uint32_t* keys, int ke
 	for (int kind = 0; kind < ARC_KINDS && n < BOSS_KINDS; kind++) {
 		char name[24];
 		snprintf(name, sizeof(name), "Arcade\\Boss%02x", kind);
-		int p = (kind < ARC_SEQUEL ? arcBossThink(kind) != NULL : kind < ARC_THIRD ? arcTimeBoss(kind) : arcThirdBoss(kind)) ? scenePoolIndex(s, name) : -1;
+		int p = (kind < ARC_SEQUEL ? arcBossThink(kind) != NULL : kind < ARC_THIRD ? arcTimeBoss(kind) : arcThirdBody(kind) == kind) ? scenePoolIndex(s, name) : -1;
 		Enemy* e;
 		while (p >= 0 && n < BOSS_KINDS && (e = takePuppet(s, p))) {
 			gActors.bossKinds[n] = (uint16_t)kind;
@@ -765,11 +789,18 @@ void actorsStop(void)
 	memset(&gWorld, 0, sizeof(gWorld));
 }
 
-#ifdef ARCADE_LIST
+#if defined(ARCADE_LIST) || defined(ARCADE_TEST)
+#ifndef ARCADE_LIST
+unsigned long DbgPrint(const char* format, ...);
+#define printf DbgPrint
+#endif
 void actorsList(void)
 {
 	for (int i = 0; i < ARC_OBJECTS; i++) {
 		const Arc* o = &gActors.all[i];
+		if (o->flags && o->kind >= ARC_THIRD && o->kind < ARC_THIRD + 0x90 && o->puppet)
+			printf("  body %02x: own %d %s%s anim %x sr %s at %d,%d,%d\n", o->kind, o->ownSet, o->puppet->c.visible ? "seen " : "", o->puppet->c.obj.visibleOnScreen ? "on screen" : "",
+			       (unsigned)o->anim, o->srAnim ? o->srAnim : "-", (int)o->puppet->c.obj.pos.x, (int)o->puppet->c.obj.pos.y, (int)o->puppet->c.obj.pos.z);
 		if (o->flags)
 			printf(" %02x(%d,%d,%d st %d.%d mv %x hp %d.%d)", o->kind, o->x >> 8, o->y >> 8, o->z >> 8, o->st, o->sub, o->move, o->life, o->stun);
 	}

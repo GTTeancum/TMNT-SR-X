@@ -2,6 +2,7 @@
 #pragma once
 #include <citro2d.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "scene.h"
 #include "stage.h"
@@ -20,7 +21,13 @@ extern int gArcadeCampaign;
 #define ARCADE_END(c)      ((c) == ARCADE_MANHATTAN ? ARCADE_THIRD_END : (c) == ARCADE_TURTLES_IN_TIME ? ARCADE_TIME_END : ARCADE_TMNT_END)
 #define ARCADE_STAGE(n)    ((n) >= ARCADE_TMNT_STAGE)
 // A stage's number in its own campaign
-#define ARCADE_LEVEL(n)    ((n) - ((n) >= ARCADE_THIRD_STAGE ? ARCADE_THIRD_STAGE - 1 : (n) >= ARCADE_TIME_STAGE ? ARCADE_TIME_STAGE - 1 : ARCADE_STAGE(n) ? ARCADE_TMNT_STAGE - 1 : 0))
+#define ARCADE_LEVEL(n)    ((n) >= ARCADE_THIRD_STAGE ? arcadeThirdLevel(n) : \
+                            (n) - ((n) >= ARCADE_TIME_STAGE ? ARCADE_TIME_STAGE - 1 : ARCADE_STAGE(n) ? ARCADE_TMNT_STAGE - 1 : 0))
+static inline int arcadeThirdLevel(int n) // (its eight levels have fifteen stages)
+{
+	static const uint8_t kLevels[] = { 1, 2, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 8 };
+	return n < ARCADE_THIRD_STAGE + 15 ? kLevels[n - ARCADE_THIRD_STAGE] : 8;
+}
 
 // Whether a campaign's data is installed
 bool arcadeInstalled(int campaign);

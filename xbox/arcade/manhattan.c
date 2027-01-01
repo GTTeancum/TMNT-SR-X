@@ -1,11 +1,7 @@
 // The Manhattan Project's own objects: what its scenery does, and its bosses, as the NES game's code has them, one and a
 // half times as large and as fast as there (its screen is 256 wide, this one 400). Addresses are bank:address in its ROM.
-#include "actors.h"
+#include "manhattan.h"
 
-#include <stdlib.h>
-
-enum { ENTERING = 1, ROAMING, STRIKING, BLOWN, DOWN };
-enum { PLAIN_FOOT = ARC_THIRD | 5 };
 // manhattan_art.py's figures
 enum { SIGN_UP = 1, SIGN_FALLS, DOORWAY, HOLE, BURSTS, HARPOON, HARPOON_UP,
        SPLASH = 0x20, MINE_UP, MINE_ARMED, BLAST, SHIP_FAR, LEAPS = 0x28, DIVES, DIVER_HIT,
@@ -13,13 +9,6 @@ enum { SIGN_UP = 1, SIGN_FALLS, DOORWAY, HOLE, BURSTS, HARPOON, HARPOON_UP,
        GATE_OPENS, GATE_CLOSES, BAY, SHUTTER_UP, SHUTTER_DOWN, TORN, PIPE_HELD, PIPE_LOW, PIPE_SWUNG,
        CHUCK_STANDS = 0x50, CHUCK_WALKS, CHUCK_READY, CHUCK_CHARGES, CHUCK_STOPS, CHUCK_SWINGS, CHUCK_HIT, CHUCK_FALLS, CHUCK_LIES, CHUCK_PULLS,
        ROCK_STANDS = 0x10, ROCK_WALKS, ROCK_KICKS, ROCK_FIRES, ROCK_READY, ROCK_CHARGES, ROCK_HIT, ROCK_FALLS, ROCK_LIES, ROCK_COMES };
-
-static bool count(int* t) { return --*t <= 0; }
-static void look(Arc* o, uint32_t anim) { if (o->anim != anim) arcAnim(o, anim); }
-
-// The screen waits while what's in the scenery has soldiers left to let out
-static void starts(Arc* o) { gWorld.enemies++; o->st = 1; }
-static void over(Arc* o) { gWorld.enemies--; o->st = 2; }
 
 // ---- The scenery
 
@@ -91,7 +80,7 @@ static void planks(Arc* o)
 	} else if (o->st == 1 && count(&o->timer)) {
 		on(o, AF_SHOWN);
 		arcAnim(o, HOLE);
-		arcNew(ARC_THIRD | 0x86, 0, o->x, o->y - 16 * 256, 0);
+		arcNew(ARC_THIRD | 0x99, 0, o->x, o->y - 16 * 256, 0);
 		sound("Object_Explosion_01");
 		shake(3);
 		if (!empty)
@@ -113,13 +102,13 @@ static void burst(Arc* o)
 
 // ---- Out at sea
 
-enum { DIVER = ARC_THIRD | 0x94, MINE = ARC_THIRD | 0x96, BLAST_AT, SPLASH_AT };
+enum { MINE = ARC_THIRD | 0x96 };
 enum { DOME_BALL = ARC_THIRD | 0x9A, GUN_SHOT, THE_BAY, SHUTTER, WALL_TORN, PIPE };
 
-static int leftEdge(void) { return sceneScreenZone(gWorld.scene).x; }
+int leftEdge(void) { return sceneScreenZone(gWorld.scene).x; }
 static int seaX(int x) { return (leftEdge() + 8) * 256 + x * 0x180; }             // (from the NES screen's)
 static int seaY(int depth) { return (gWorld.floorBase - 138 - (depth - 112) * 5 / 4) * 256; } // (its rows 112 to 191, on ours)
-static bool seen(const Arc* o, int margin) { return (o->x >> 8) > leftEdge() + margin && (o->x >> 8) < leftEdge() + 400 - margin; }
+bool seen(const Arc* o, int margin) { return (o->x >> 8) > leftEdge() + margin && (o->x >> 8) < leftEdge() + 400 - margin; }
 
 // 15: a soldier leaps out of the water and dives back in
 static void diver(Arc* o)
@@ -203,7 +192,7 @@ static void divers(Arc* o)
 	}
 }
 
-static void onceOnly(Arc* o, uint32_t anim)
+void onceOnly(Arc* o, uint32_t anim)
 {
 	if (!o->st) {
 		o->st = 1;
@@ -221,7 +210,7 @@ static void splash(Arc* o)
 	onceOnly(o, SPLASH);
 }
 
-static void blowsUp(Arc* o)
+void blowsUp(Arc* o)
 {
 	arcNew(BLAST_AT, 0, o->x, o->y - 2 * 256, o->z);
 	sound("Object_Explosion_01");
@@ -546,13 +535,13 @@ enum { ROCK_LIFE = 0x40, ROCK_PER_PLAYER = 0x18 };
 enum { KICK, FIRE, CHARGE };
 static bool weak(const Arc* o) { return o->life < ROCK_LIFE / 2; } // (he flashes from here on: a79e)
 
-static void face(Arc* o)
+void face(Arc* o)
 {
 	distTo(o, o->target);
 	right(o, playerX(o->target) > (o->x >> 8));
 }
 
-static void roam(Arc* o, int rest)
+void roam(Arc* o, int rest)
 {
 	off(o, AF_ATTACKS);
 	on(o, AF_HURTABLE);
@@ -561,7 +550,18 @@ static void roam(Arc* o, int rest)
 	o->timer = rest;
 }
 
-static void strike(Arc* o, int move)
+bool letsUp(Arc* o)
+{
+	enum { UP_AGAIN = 30 };
+	const Player* p = o->target;
+	if (playerIn(p) && (playerDown(p) || p->c.state == PLAYER_STATE_GET_UP)) // (one who's out of the game isn't waited for)
+		o->lets = UP_AGAIN;
+	else if (o->lets > 0)
+		o->lets--;
+	return o->lets > 0;
+}
+
+void strike(Arc* o, int move)
 {
 	face(o);
 	o->st = STRIKING;
@@ -692,7 +692,7 @@ static void rockRoams(Arc* o)
 }
 
 // a8f6, a909: beaten, he falls, lies there and is gone
-static void goesDown(Arc* o, uint32_t falls, uint32_t lies)
+void goesDown(Arc* o, uint32_t falls, uint32_t lies)
 {
 	if (!o->sub) {
 		off(o, AF_ATTACKS | AF_HURTABLE);
@@ -713,7 +713,7 @@ static void goesDown(Arc* o, uint32_t falls, uint32_t lies)
 		o->sub = 2;
 		arcAnim(o, lies);
 		sound("Boss_Land");
-		if (--gWorld.bosses <= 0) {
+		if (--gWorld.bosses <= 0 && gWorld.listDone) { // (level 3's first, and the sewer's, aren't the end of it)
 			gWorld.allClear = true;
 			if (gAudioHooks && gAudioHooks->stopMusic)
 				gAudioHooks->stopMusic(1);
@@ -1136,7 +1136,7 @@ ArcThink arcThirdThink(int kind)
 	switch (kind - ARC_THIRD) {
 	case 0x81: return rocksteady;
 	case 0x82: return groundchuck;
-	case 0x86: return burst;
+	case 0x99: return burst;
 	case 0x91: return harpoon;
 	case 0x94: return diver;
 	case 0x96: return mine;
@@ -1159,12 +1159,15 @@ ArcThink arcThirdThink(int kind)
 	case 0xD1: return hatch;
 	case 0xD6: return gate;
 	case 0xD7: return sighted;
-	default: return NULL;
 	}
+	ArcThink think = arcLaterBossThink(kind);
+	return think ? think : arcLevelThink(kind);
 }
 
-// (who has Shredder's Revenge's body: the bosses, and the divers)
-bool arcThirdBoss(int kind) { return kind == (ARC_THIRD | 0x81) || kind == (ARC_THIRD | 0x82) || kind == DIVER; }
+bool arcThirdBoss(int kind) { return kind >= (ARC_THIRD | 0x81) && kind <= (ARC_THIRD | 0x8E); }
+
+// Whose body of Shredder's Revenge's it has: a boss his own, every soldier with a way of his own the same
+int arcThirdBody(int kind) { return arcThirdBoss(kind) ? kind : DIVER; }
 
 const char* arcThirdSprite(const Arc* o)
 {
@@ -1173,7 +1176,7 @@ const char* arcThirdSprite(const Arc* o)
 	if (o->kind == (ARC_THIRD | 0x82))
 		return chuckSprite(o);
 	if (o->kind != (ARC_THIRD | 0x81))
-		return NULL;
+		return arcThirdBoss(o->kind) ? arcLaterBossSprite(o) : arcLevelSprite(o);
 	switch (o->anim) {
 	case ROCK_COMES: return "FallDescending";
 	case ROCK_WALKS: return "Walk";

@@ -40,6 +40,7 @@ struct Arc {
 	uint32_t serial, parentSerial; // (a slot is used again: its parent is the one it knew only while this matches)
 	int     depthW, floor, move, dir, distX, distY;
 	// the arcade's scratch fields, by their offsets
+	int     lets; // (frames a boss still leaves someone who was down alone)
 	int     timer, t23, v24, v26, phase, v2d, v2f, v30, v31, v40, v41, v44, v46, v47, v48, v49, v4a, v2a_safe;
 	bool    flag45;
 	uint32_t anim;           // its key
@@ -131,6 +132,7 @@ void setHurt(Arc* o, int react, int life, int stun, int dmgA, int dmgB, int dept
 void startAttack(Arc* o, int react, int dmgA, int dmgB);
 void moveAll(Arc* o);                            // by its speeds
 void moveFlat(Arc* o);
+bool arcOnFloor(int x, int y); // (in 256ths)
 bool landed(Arc* o);                             // at or under its floor: put on it
 void startKnock(Arc* o, int vx, int vz);
 void slowDown(Arc* o, int dx, int dz, int minZ);
@@ -156,6 +158,7 @@ ArcThink arcTimeThink(int kind);                 // time.c: Turtles in Time's, b
 bool arcTimeBoss(int kind);
 ArcThink arcThirdThink(int kind);                // manhattan.c: The Manhattan Project's
 bool arcThirdBoss(int kind);
+int  arcThirdBody(int kind);                      // (the pool of Shredder's Revenge's its body is from)
 const char* arcThirdSprite(const Arc* o);
 const char* arcTimeSprite(const Arc* o);
 const char* arcBossSprite(const Arc* o);            // the SR animation for a boss as it is now, NULL for none
@@ -167,6 +170,8 @@ void actorsTick(Scene* s);
 void actorsStop(void);
 int  actorsBosses(void);                         // the bosses still in
 int  actorsOf(int kind);                         // how many of a kind are in
+int  actorsFighting(void);                       // The Manhattan Project's enemies that are objects
+void actorsClear(void);                          // ...gone, all of them
 int  actorsTargets(SceneObject** out, int max);  // what can be hit (the test build's player)
 SceneObject* arcSpawnSoldier(Scene* s, int kind, float x, float y, float z, bool falls); // (arcade.c's)
 int  arcSoldiersIn(void);

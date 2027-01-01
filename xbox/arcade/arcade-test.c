@@ -185,7 +185,7 @@ int main(int argc, char** argv)
 			gPlayers[i].c.obj.kind = OBJ_PLAYER;
 			gPlayers[i].c.obj.active = true;
 			gPlayers[i].c.obj.pos = placed ? (Vec3){ bossX + 8.0f * i, bossY, 0 } : (Vec3){ 120 + 8.0f * i, 200, 0 };
-			gPlayers[i].c.hp = 100;
+			gPlayers[i].c.hp = gPlayers[i].c.maxHP = 100;
 			gPlayers[i].c.cvt = &gCharVT;
 			gPlayers[i].currentCutscene = arcadeCutsceneLock(&s); // (as the engine brings one in: before the level starts)
 		}

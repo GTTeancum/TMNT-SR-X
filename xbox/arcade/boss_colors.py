@@ -56,10 +56,40 @@ COLOURS = {
     # Groundchuck: pink, cream armour and horns, dark green in between
     0x282: _pairs("d34e42>ff5dcf 8b2d43>b83a94 440b24>5c1a4a b1bfba>e9e681 6e7076>a89c4c e5eaea>fffdd0 4e5756>5c5a24 323b40>244400 "
                   "5a8de8>4c7a14 4d4f96>244400 212346>122400 2a7200>3e6a0c 23401e>244400"),
+    # Slash: blue, his skin and his shell, a cream belly
+    0x283: _pairs("98bb0d>2cd5f6 418405>1b9fc4 004f21>003c76 b1b4d0>ffd59a dadada>fff0d8 7c87bf>c99a6a ffd640>7fe8fb ce8a2b>2cafd6 "
+                  "875403>1c6f9c 9b39cc>1b7fb0 3b3f68>00295a cc00a4>53aeff ff00cd>9be9ff ff0019>0d57a0 c60014>003c76 7f000d>00244a 1700c9>003c76"),
+    # Bebop: orange skin, blue trousers, yellow and white
+    0x284: _pairs("dfb494>ff9c7e ae726a>e86448 804555>a83c2c bd4f39>1c5c9e 75252b>003c76 300805>00203f 2c3338>003c76 4e5756>1f5e9c "
+                  "bb8511>e9e681 7f6224>a89c4c f0b523>fffdd0 453027>5c5628 ae52ac>ff7757 4b1a4a>7a2418 f5ecfe>f4f0c0 abadc2>e9e681"),
+    # Dirtbag: light green fur, dark green overalls
+    0x285: _pairs("b4b6c2>a9fac3 6e7076>62c48c 5d5c5c>3e6a0c 2f383d>244400 76a42c>3e6a0c 256400>244400 23401e>122400 8b2d43>c4503a "
+                  "d34e42>ff7757 440b24>6e2018 e28671>ffb09c"),
+    # Leatherhead: bright green, violet clothes, a red hat
+    0x287: _pairs("51dc7d>43f611 3f9058>20b000 094d26>005c00 4258a1>6a28d0 283a7a>5200b2 002249>2a0060 edc242>7a38e0 b07b00>5200b2 "
+                  "8a4a00>c72e00 a45043>c72e00 58232e>7a1800 de8a45>ff6a3c bddce9>b6fb9a 908da0>5cb050 56220d>5a1200"),
+    # Rahzar: orange fur, dark green
+    0x288: _pairs("c17634>d9480f 8d4518>a82800 40210c>3c1800 f9ce34>fa9e00 c4d0d6>fa9e00 8085a6>3e6a0c 3d4c6f>244400 4e8bbd>3e6a0c "
+                  "0f529a>244400 bfbd3f>fa9e00 5b8157>3e6a0c 1c4740>244400"),
+    # Shredder: magenta, white armour, green legs
+    0x289: _pairs("9650bb>ff57ff 513975>bc2cbc 30214e>1e3a00 7c8080>ff57ff 4a535c>c83cc8 4b504b>3e6a0c 272827>244400 dadada>ffffff "
+                  "a2a7c1>e8e8e8 6d7296>ababab 3d3457>626262"),
+    # Tokka: green, an olive shell
+    0x28A: _pairs("bfbd3f>26ef7e 5b8157>18b45c 1c4740>005324 8f7a71>bdc700 614321>1c7a3c c17634>8a9400 f9ce34>e0e850 8085a6>18b45c "
+                  "3d4c6f>005324 c4d0d6>a9fac3 ead98c>bdc700"),
+    # Krang: pink, red trunks, pale blue steel
+    0x28B: _pairs("ffcea6>ffc6c3 e68967>f09a98 93523c>a04858 d93b29>c72e00 d94129>c72e00 9c141b>7a1800 a9b5be>b6c8e8 707093>4f78b0 "
+                  "31304b>003c76 cddce7>ffffff ffeb69>ffffff e3ab42>9ab4dc af6c00>003c76"),
+    # Super Shredder: teal, white armour, dark green
+    0x28C: _pairs("7a3ec8>007db4 402b75>005a86 20074e>003c58 1f1928>244400 a2a7c1>e0e8d8 dadada>ffffff 6d7296>a8b89c 3d3457>3e6a0c "
+                  "4b504b>3e6a0c 272827>244400"),
 }
 
 
 COLOURS[0x114] = COLOURS[0x113]   # (he again)
+COLOURS[0x28D] = COLOURS[0x289]   # (before he's the other one)
+# Who sits in Mother Mouser: violet, and the second pink
+CLOTHES = {0x286: (0x8A74FF, 0x4B30FF, 0x2A1496), 0x28E: (0xFFA0E4, 0xFF5DCF, 0xA82C86)}
 
 
 def as_drawn(palette):
@@ -79,7 +109,7 @@ def _drawn(colour):
 
 def pack(data, art, kind):
     """The boss's set (art: its animations' path) in his arcade colours; its path"""
-    if kind not in COLOURS:
+    if kind not in COLOURS and kind not in CLOTHES:
         return art
     source = data / "anim" / (art.replace("\\", "/") + ".anm")
     blob = bytearray(source.read_bytes())
@@ -87,7 +117,16 @@ def pack(data, art, kind):
     at, size = HEAD.size + 4 * head[2], max(head[3], 1) * head[4] * 1024
     table = np.frombuffer(blob, np.uint8, size, at).reshape(-1, 4).copy()
     was = table.copy()
-    for old, new in COLOURS[kind].items():
+    if kind in CLOTHES:                     # (the types' own rows, every other one, differ only in their cloth: three colours, by how light they are)
+        rows = table.reshape(head[3], head[4], 256, 4)
+        cloth = [i for i in range(256) if (rows[1::2, :, i] != rows[1:2, :, i]).any()]
+        if len(cloth) != 3:
+            raise SystemExit(f"{source}'s rows differ in {len(cloth)} colors, not 3")
+        cloth.sort(key=lambda i: -int(rows[7, 0, i, :3].astype(int).sum()))
+        for i, new in zip(cloth, CLOTHES[kind]):
+            rows[:, :, i, :3] = _drawn(new)
+        table = rows.reshape(-1, 4)
+    for old, new in COLOURS.get(kind, {}).items():
         these = (was[:, :3] == _drawn(old)).all(1) & (was[:, 3] > 0)
         if not these.any():
             raise SystemExit(f"{source} has no color {old:06x}")

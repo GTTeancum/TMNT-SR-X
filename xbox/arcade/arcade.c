@@ -72,8 +72,11 @@ enum { SPAWN_RANK = 0x0F, SPAWN_GROUP = 0x30, SPAWN_FROM_LEFT = 0x40, SPAWN_WAIT
 #define ARC_FRAME_RATE   60
 #define ARC_MARGIN       16    // how far off the screen what comes in is placed (0x53A5E)
 #define ARC_FAR_LEAD     64    // how far before the view the far layer that goes by begins
+#define ARC_ASIDE        40    // how far off it The Manhattan Project's own enemies come in
 #define ARC_LOOSE        12    // the soldiers that come out of something, not off the list
 #define ARC_RUN_STUCK    60    // frames against a wall before a run in is given up
+#define ARC_AWAY         180   // frames a soldier may be off a held screen
+#define ARC_REACH        32    // how near a held screen's edge the players come
 #define ARC_GIVE_UP      600   // frames with no one left before the count of enemies is no longer believed
 #define ARC_MAX_COLORS   32
 #define ARC_BOSS_LEAD    320   // how far before the screen's right edge the players start for a boss
@@ -91,6 +94,7 @@ static struct {
 	uint8_t          runStill[ARC_GROUPS][ARC_GROUP_MAX];
 	SceneObject*     slots[ARC_GROUPS][ARC_GROUP_MAX]; // the enemies in, by the arcade's object groups
 	SceneObject*     loose[ARC_LOOSE];
+	uint8_t          away[ARC_GROUPS][ARC_GROUP_MAX], looseAway[ARC_LOOSE]; // how long each has waited off the screen
 	Scene*           scene;
 	int              next, nextObject, scroll; // (the list is gone through twice: the soldiers, the objects)
 	int              frames, alone;
@@ -107,7 +111,7 @@ static struct {
 	int              gone;
 	const uint8_t*   palettes;     // (the stage's)
 	int              paletteCount;
-	bool             waiting, ended, lastCame, exitCame, cleared, gaveUp, held, watching;
+	bool             waiting, ended, lastCame, exitCame, cleared, gaveUp, held, watching, bossIn;
 } gArc;
 
 static int gHero;
@@ -240,6 +244,20 @@ bool arcadeBossPlace(int stage, float* x, float* y)
 	}
 	free(h);
 	return placed;
+}
+
+// The stage's next boss after the one just beaten (Boss Rush: level 3 of The Manhattan Project has two); false: he was the last
+static bool nextBoss(void)
+{
+	for (int i = gArc.nextObject; i < gArc.head->spawnCount; i++)
+		if (isBossKind(gArc.spawns[i].kind + kindsOf(gArc.head))) {
+			gArc.nextObject = i;
+			gArc.next = gArc.head->spawnCount;
+			if (gArc.scroll < gArc.spawns[i].scroll) // (there and then)
+				gArc.scroll = gArc.spawns[i].scroll;
+			return true;
+		}
+	return false;
 }
 
 // On to the boss: nothing before him comes in
@@ -533,6 +551,9 @@ static SceneObject* spawn(Scene* s, const ArcSpawn* r)
 
 static int  kindOf(const ArcSpawn* r) { return r->kind + (gWorld.third ? ARC_THIRD : gWorld.sequel ? ARC_SEQUEL : 0); }
 static bool isObject(const ArcSpawn* r) { return arcKnown(kindOf(r)); }
+// The Manhattan Project's enemies with ways of their own: objects, but they come in waves as the soldiers do
+static bool isFighter(const ArcSpawn* r) { return gWorld.third && r->kind < 0x80 && isObject(r); }
+static bool roomForMore(void) { return !gArc.head->most || arcSoldiersIn() + actorsFighting() < gArc.head->most + gWorld.players - 1; }
 
 // The sequel's 32B26: how many can be in before the screen waits for them
 static int crowdNow(void) { return (gArc.head->crowd >> 3 * (gWorld.rank < 4 ? gWorld.rank : 4) & 7) + 1; }
@@ -581,7 +602,12 @@ static void holdScreen(Scene* s, bool hold)
 	gArc.held = hold;
 	StageCamera* c = s->camera;
 	int zone[4] = { (int)c->x, (int)c->y, CAMERA_FRAME_W, CAMERA_FRAME_H };
-	if (hold)
+	if (hold && gWorld.third && c->pathLength > 0) { // (its slopes: held sideways only, it still goes up and down with the players)
+		float way = CAMERA_FRAME_W / c->pathLength;
+		zone[1] -= CAMERA_FRAME_H;
+		zone[3] += 2 * CAMERA_FRAME_H;
+		cameraSetBlock(c, zone, fmaxf(0, c->pathRatio - way), fminf(1, c->pathRatio + way));
+	} else if (hold)
 		cameraSetBlock(c, zone, c->pathRatio, c->pathRatio);
 	else
 		cameraClearBlock(c);
@@ -600,7 +626,7 @@ static void nextSpawn(Scene* s)
 	// (35B9C: where the screen can't wait for them, those who are too many never come)
 	bool tooMany = gArc.head->scrollRate && gArc.head->crowd && !(r->flags & SPAWN_GROUP) && arcSoldiersIn() + gWorld.enemies >= crowdNow();
 	if ((r->flags & SPAWN_RANK) <= gWorld.rank && soldierPool(r->kind) >= 0 && !tooMany) {
-		if (gArc.head->most && arcSoldiersIn() >= gArc.head->most + gWorld.players - 1)
+		if (!roomForMore())
 			return;
 		gArc.waiting |= (r->flags & SPAWN_WAITS) != 0;
 		SceneObject** slot = freeSlot((r->flags & SPAWN_GROUP) >> 4);
@@ -622,7 +648,8 @@ static void nextObjects(Scene* s)
 	int edge = gWorld.riding ? z.x + z.w / 2 + 160 : gArc.head->scrollRate ? gArc.scroll : z.x + z.w > gArc.scroll ? z.x + z.w : gArc.scroll;
 	for (; gArc.nextObject < gArc.head->spawnCount; gArc.nextObject++) {
 		const ArcSpawn* r = &gArc.spawns[gArc.nextObject];
-		if (edge < r->scroll)
+		bool fighter = isFighter(r);
+		if ((fighter ? gArc.scroll : edge) < r->scroll)
 			return;
 		if (!isObject(r) || (r->flags & SPAWN_RANK) > gWorld.rank)
 			continue;
@@ -630,8 +657,12 @@ static void nextObjects(Scene* s)
 			return; // (the road's enemies are all objects: a group's worth at a time, as for the soldiers)
 		bool left = r->flags & SPAWN_FROM_LEFT;
 		int x = left ? z.x - r->offset : gArc.head->scrollRate ? z.x + z.w + r->offset : r->scroll + r->offset - (gWorld.sequel ? 0 : ARC_LAYER_DX);
-		if (gWorld.third) // (what's in the scenery is where its picture is)
-			x = r->height;
+		if (fighter && !roomForMore())
+			return;
+		if (gWorld.third) // (what's in the scenery is where its picture is; who comes from the side, just off it)
+			x = !fighter || r->height ? r->height : left ? z.x - ARC_ASIDE : z.x + z.w + ARC_ASIDE;
+		if (fighter)
+			gArc.waiting |= (r->flags & SPAWN_WAITS) != 0;
 		Arc* o = arcNew(kindOf(r), r->param, x * 256, r->depth * 256, gWorld.third ? 0 : r->height * 256);
 		if (!o)
 			return; // (full: when there's room)
@@ -642,6 +673,7 @@ static void nextObjects(Scene* s)
 static bool waveOn(void)
 {
 	bool due = gArc.next < gArc.head->spawnCount && gArc.spawns[gArc.next].scroll <= gArc.scroll;
+	due |= gArc.nextObject < gArc.head->spawnCount && gArc.spawns[gArc.nextObject].scroll <= gArc.scroll && isFighter(&gArc.spawns[gArc.nextObject]);
 	if (!due && !arcSoldiersIn() && gWorld.enemies <= 0)
 		gArc.waiting = false;
 	return gArc.waiting || gWorld.enemies > 0;
@@ -667,6 +699,41 @@ static bool everyoneGone(void)
 	return true; // (one that left without being counted out)
 }
 
+// A soldier beyond where the players can go while the screen's held would hold it for good: in he comes, beside whom
+// he's after. Whatever he's doing there: a spear soldier starts one charge after another
+static void fetch(Scene* s, SceneObject* o, uint8_t* away)
+{
+	Enemy* e = (Enemy*)o;
+	Rect z = sceneScreenZone(s);
+	float left = (float)(z.x + ARC_REACH), right = (float)(z.x + z.w - ARC_REACH);
+	bool lost = gArc.held && !charIsDead(&e->c) && e->c.state != ENEMY_RUN_IN && e->target && (o->pos.x < left || o->pos.x > right);
+	*away = lost ? *away + 1 : 0;
+	if (*away < ARC_AWAY)
+		return;
+	*away = 0;
+#ifdef ARCADE_TEST
+	printf("arcade: %s fetched from %d,%d; the screen from %d\n", o->name, (int)o->pos.x, (int)o->pos.y, z.x);
+#endif
+	const Vec3* to = &e->target->c.obj.pos;
+	o->pos.x = fminf(fmaxf(to->x, left + 16), right - 16);
+	o->pos.y = onFloor(s, o->pos.x, to->y);
+	o->pos.z = 0;
+	e->hasSeekDestination = false;
+	fightNow(e, s);
+	sceneInvalidate(s, o);
+}
+
+static void fetchLost(Scene* s)
+{
+	for (int g = 0; g < ARC_GROUPS; g++)
+		for (int i = 0; i < kGroupSlots[g]; i++)
+			if (!slotFree(gArc.slots[g][i]))
+				fetch(s, gArc.slots[g][i], &gArc.away[g][i]);
+	for (int i = 0; i < ARC_LOOSE; i++)
+		if (!slotFree(gArc.loose[i]))
+			fetch(s, gArc.loose[i], &gArc.looseAway[i]);
+}
+
 // 6131D: the last boss beaten, the soldiers with him go too
 static void clearSoldiers(Scene* s)
 {
@@ -677,6 +744,7 @@ static void clearSoldiers(Scene* s)
 	for (int i = 0; i < ARC_LOOSE; i++)
 		if (!slotFree(gArc.loose[i]))
 			enemyDespawn((Enemy*)gArc.loose[i], s);
+	actorsClear();
 }
 
 SceneObject* arcadeCutsceneLock(const Scene* s)
@@ -764,6 +832,8 @@ void arcadeTick(Scene* s, float dt)
 		holdScreen(s, gWorld.hold);
 	if (gArc.head->scrollRate)
 		rollOn(s);
+	else if (gWorld.third && gArc.head->endless) // (a lift: it's the screen that waits here, and the list goes on by itself)
+		gArc.scroll += !waveOn();
 	else
 		for (int i = 0; i < s->playerCount && !gArc.held; i++) {
 			int reach = (int)s->players[i]->c.obj.pos.x + ARC_LEAD;
@@ -777,12 +847,20 @@ void arcadeTick(Scene* s, float dt)
 	gWorld.scroll = gArc.head->scrollRate ? z.x + z.w : gArc.scroll;
 	gWorld.listDone = gArc.next >= gArc.head->spawnCount && gArc.nextObject >= gArc.head->spawnCount;
 	tickSlots(s);
+	if (gWorld.third)
+		fetchLost(s);
 	nextSpawn(s);
 	nextObjects(s);
 	actorsTick(s);
 	if (gWorld.watching && !gArc.watching) { // (the players look for a lock only when told of one)
 		gArc.watching = true;
 		sceneBroadcast(s, NULL, MSG_CUTSCENE_LOCK, NULL);
+	}
+	if (gBossRush && gWorld.third && !gWorld.allClear) {
+		if (gWorld.bosses > 0)
+			gArc.bossIn = true;
+		else if (gArc.bossIn && !(gArc.bossIn = false) && !nextBoss())
+			gWorld.allClear = true;
 	}
 	if (gWorld.allClear && !gArc.cleared) {
 		gArc.cleared = true;

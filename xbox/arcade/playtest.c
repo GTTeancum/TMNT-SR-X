@@ -158,6 +158,16 @@ void arcadeTestEnd(void)
 }
 
 // Toward the nearest enemy and at it; with none in, on to the right
+// Which way a slanting floor goes on, sideways of here: 1 down, -1 up, 0 neither or both
+static int slants(const Scene* s, Vec3 at, bool right)
+{
+	enum { STEP = 28, WALL = 1000 };
+	float x = at.x + (right ? STEP : -STEP);
+	uint16_t flags;
+	bool up = physicsHeightAt(s->map, x, at.y - STEP, &flags) < WALL, down = physicsHeightAt(s->map, x, at.y + STEP, &flags) < WALL;
+	return down - up;
+}
+
 static void botPlay(Bot* b, const Scene* s, Player* p, SceneObject* const* enemies, int count, int frame)
 {
 	Vec3 at = p->c.obj.pos;
@@ -178,19 +188,22 @@ static void botPlay(Bot* b, const Scene* s, Player* p, SceneObject* const* enemi
 		b->held |= dy > 0 ? KEY_DDOWN : KEY_DUP;
 	if (s->stageNumber == 42 && !near && b->planks < 150 && at.x > 762 && at.x < 786 && fabsf(at.y - 212) > 4) // (onto the planks over the hole)
 		b->held = at.y > 212 ? KEY_DUP : KEY_DDOWN, b->planks++;
-	b->still = fabsf(at.x - b->lastX) > 0.2f || (near && fabsf(dx) < 60) ? 0 : b->still + 1;
+	b->still = fabsf(at.x - b->lastX) > 0.2f || (near && fabsf(dx) < 60 && fabsf(dy) < 12) ? 0 : b->still + 1;
 	b->lastX = at.x;
 	if (b->still > 6)
 		b->around = 40;
-	if (b->around > 0) { // (against a wall: the slopes run down to the right)
+	if (b->around > 0) { // (against a wall: along it, where the floor goes on)
 		b->around--;
-		b->held = (b->held & ~(u32)(KEY_DUP | KEY_DDOWN)) | (b->still / 90 % 2 ? KEY_DUP : KEY_DDOWN);
+		int way = b->still < 90 && s->map ? slants(s, at, dx > 0) : 0;
+		b->held = (b->held & ~(u32)(KEY_DUP | KEY_DDOWN)) | ((way ? way < 0 : b->still / 90 % 2) ? KEY_DUP : KEY_DDOWN);
+		if (near && fabsf(dx) > 8)
+			b->held |= dx > 0 ? KEY_DRIGHT : KEY_DLEFT;
 	}
 	if (s->stageNumber == 29 && !near && at.x > 1600 && at.x < 4300) // (the shaft runs down to the right all the way)
 		b->held = KEY_DRIGHT | KEY_DDOWN;
 	if (near && fabsf(dz) > 24 && fabsf(dx) < 60 && frame % 60 == 0) // (up there)
 		b->held |= KEY_B, b->down |= KEY_B;
-	if (near && fabsf(dx) < 46 && fabsf(dy) < 12 && frame % 12 == 0)
+	if (near && fabsf(dx) < 60 && fabsf(dy) < 12 && frame % 12 == 0) // (a sword's reach)
 		b->held |= ATTACK, b->down |= ATTACK;
 }
 
@@ -236,6 +249,10 @@ void arcadeTestPlay(const Scene* s, SceneObject* const* enemies, int count, int 
 			       (int)e->c.obj.pos.z, e->c.state, (int)e->c.hp, e->target != NULL, e->hasSeekDestination, (int)e->seekDestination[0],
 			       (int)e->seekDestination[1], e->slot != NULL, e->spawnState);
 		}
+	if (frame % 300 == 0 && count <= 4 && ARCADE_STAGE(s->stageNumber)) {
+		extern void actorsList(void);
+		actorsList();
+	}
 	if (frame % 300 == 0)
 		printf("playtest: player %d,%d; %d enemies in; spawn %d; scroll %d; %d KB free\n", (int)at.x, (int)at.y, count, next, scroll,
 		       (int)(linearSpaceFree() / 1024));

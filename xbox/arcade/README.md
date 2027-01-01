@@ -5,8 +5,8 @@ Everything runs as native C in the shared engine: no emulation. Everything taken
 player's own ROM sets (`tmnt.zip`, World 4-player version X; `tmnt2.zip`, Turtles in Time, UK 4-player); nothing from
 them is in this repository. TMNT Arcade is complete, all ten areas. So is Turtles in Time, all nine levels.
 
-The Manhattan Project (TMNT III on the NES, USA) is being added the same way, from its `.nes` file, with places drawn
-anew in SR's manner. Levels 1 and 2 are in.
+The Manhattan Project (TMNT III on the NES, USA) is added the same way, from its `.nes` file, with places drawn
+anew in SR's manner. All eight levels are in.
 
 | File | What it does |
 | --- | --- |
@@ -23,7 +23,10 @@ anew in SR's manner. Levels 1 and 2 are in.
 | `hazards.c`, `bosses.c` | What each hazard and boss does, frame by frame, as the arcade's own code has it |
 | `time.c` | Turtles in Time's hazards and bosses, the same way |
 | `manhattan.py`, `manhattan_art.py` | The Manhattan Project: its enemy lists from the ROM, and its places, drawn by the script out of SR's own textures |
-| `manhattan.c` | Its scenery and bosses, the same way |
+| `manhattan_places.py`, `manhattan_figures.py` | The same from level 3 on: places, and whoever and whatever SR doesn't have |
+| `manhattan_story.py` | Its story pictures and words, read from the ROM |
+| `manhattan.c`, `manhattan_levels.c`, `manhattan_bosses.c` | Its scenery, soldiers and bosses, the same way |
+| `modpack.py` | Other art for it from a separate pack, blank sheets for one, and a check |
 | `scenes.py`, `film.c` | The scenes without players: the intro, the pictures between areas and both endings, drawn from the ROMs, and what plays them |
 | `arcade-test.c` | PC check: every area played through by one to four stand-in players |
 | `playtest.c` | A test build that plays the campaigns by itself, with one to four players |
@@ -41,6 +44,7 @@ In the main menu, under Arcade: a campaign's bosses one after another, for one p
 | Shredder's Revenge | All 16 episodes' last bosses, and General Traag in episode 13 and the Statue of Tyranny in 16 on the way |
 | TMNT Arcade | The areas that have a boss: 2 to 5 and 8 to 10 |
 | Turtles in Time | All nine levels; level 3's is its last wave of Pizza Monsters, as in the arcade |
+| The Manhattan Project | Every boss, Rocksteady to Super Shredder |
 
 - Lives, score and continues are Arcade Mode's and carry over. Health is full again at each boss.
 - A game over that's continued starts at the same boss.
@@ -67,6 +71,19 @@ here: no mod's files are used.
 
 The bosses have their arcade colors in the two campaigns; SR's own story keeps its own. Granitor's boots stay the color of
 his helmet (one color in SR's palette, two in the arcade), and TMNT Arcade's Krang is SR's as he is.
+
+## Art packs for The Manhattan Project
+
+Its pictures can come from a separate pack, a folder or a zip with a `pack.json` and PNG sheets. No pack is included, and
+what a pack leaves out keeps the campaign's own picture. Timing, movement and hit boxes never change.
+
+- `modpack.py names --game <PC game>`: the sprites a pack can replace, and how many frames each has
+- `modpack.py template <folder> --game <PC game>`: blank sheets with each frame's size, origin and body marked
+- `modpack.py check <pack> --game <PC game>`: everything that's wrong with a pack
+- `build_campaign.py ... --pack <pack>`: converts with it
+
+Panels (400x240) can be shown before any stage from 61 to 75, or after the last one (76). Soldiers and bosses that use SR's
+own sprites can't be replaced, nor can levels 1 and 2's objects. Whoever makes a pack needs the rights to its art.
 
 ## The gap list: where SR falls short
 
@@ -245,7 +262,7 @@ there: three soldiers in at once for one player, one more for each other player.
 | The holes in the pier | Scenery only, as there |
 | Rocksteady: kick, harpoons ahead and up, shoulder charge | The NES's behavior and colors with SR's sprite; the harpoons are drawn for this |
 | The turtles leaving on surfboards | Left out: the level ends with Rocksteady |
-| The story pictures before and after | Left out so far |
+| The story pictures before and after | The NES's own, see below |
 | Music | SR's |
 
 ### The Manhattan Project, level 2 (the sea and the battleship)
@@ -262,3 +279,24 @@ there: three soldiers in at once for one player, one more for each other player.
 | Purple, white and knife-throwing Foot Soldiers | SR's soldiers, katana and kunai Foot |
 | Groundchuck: the shutter, three charges in a row, the pipe off the wall, two swings of it | The NES's behavior and colors with SR's sprite; the pipe is drawn for this. He has no swing of his own, so he strikes with the pose SR ends his charge with |
 | Music | SR's |
+
+### The Manhattan Project, levels 3 to 8 (the bridge to Super Shredder)
+
+| NES | Now |
+| --- | --- |
+| All twelve stages, from the bridge to the last fight | Drawn by the script out of SR's textures, laid out as the NES has them |
+| Foot Soldiers and stone warriors | SR's, by what each one does |
+| Slash, Bebop, Dirtbag, Leatherhead, Rahzar, Shredder, Tokka, Krang, Super Shredder | The NES's behavior and colors with SR's sprites |
+| When someone's knocked down | From Slash on, a boss waits until they're up again, and half a second more. This is ours, not the NES's |
+| Mother Mouser | A Foot Soldier with jaws drawn for this: SR's machine is another one |
+| Fugitoid, the gold cyborg | The NES's own sprite, from the ROM; a pack can replace it |
+| Soldiers in flying pods | SR's jetpack Foot |
+| Dirtbag riding in his mine cart | The cart passes by itself, and he climbs out as it stops |
+| The rolling robot, the drone, the egg, trains, helicopter, doors, beams, barrels and every other hazard | Drawn for this |
+| Music | SR's |
+
+### The Manhattan Project, story
+
+The opening, each level's card and the end (the city comes down, "Congratulations") are the NES game's own stills and words,
+read from the ROM and shown twice as large. Left out: the bridge, the blimp, the short scenes after levels 2, 3 and 6, the cast and
+the staff.
